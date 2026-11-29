@@ -46,20 +46,7 @@ jobs:
         run: pod install
       - name: Test bundled client on iPhone simulator
         if: matrix.target == 'simulator'
-        working-directory: ios
-        run: |
-          set -euo pipefail
-          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(i["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for i in d[r] if i["name"].startswith("iPhone") and i["isAvailable"]))')
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          xcodebuild test -workspace LxMusicMobile.xcworkspace -scheme LxMusicMobile -configuration Release \
-            -destination "id=$udid" -parallel-testing-enabled NO -jobs 3 -quiet \
-            -resultBundlePath "$RUNNER_TEMP/smoke.xcresult" ENTRY_FILE=ios/LxMusicMobileTests/client.js || {
-              xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/smoke.xcresult" || true
-              xcrun xcresulttool get test-results test-details --path "$RUNNER_TEMP/smoke.xcresult" --test-id 'LxMusicMobileTests/testBundledMobileClientReachesHome()' || true
-              xcrun simctl spawn "$udid" log show --last 4m --style compact --predicate 'process == "LxMusicMobile" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "JavaScript" OR eventMessage CONTAINS[c] "exception")' | tail -160 || true
-              exit 1
-            }
+        run: bash scripts/test-ios-mobile-simulator.sh
       - name: Archive mobile client for self-signing
         if: matrix.target == 'device'
         working-directory: ios
@@ -92,5 +79,5 @@ jobs:
         if: failure() && matrix.target == 'simulator'
         with:
           name: iPhone-diagnostics
-          path: ${{ runner.temp }}/smoke.xcresult
+          path: ${{ runner.temp }}/mobile-simulator.png
           if-no-files-found: ignore

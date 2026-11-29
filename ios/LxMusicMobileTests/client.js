@@ -11,6 +11,7 @@ import { getCurrentTrack, playMusic } from '@/plugins/player/playList'
 import { setCurrentTime, setPause } from '@/plugins/player'
 import { setLyric, play as playLyric, useLrcPlay, pause as pauseLyric } from '@/plugins/lyric'
 import { getBootLog } from '@/utils/bootLog'
+import commonState from '@/store/common/state'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const diagnosticPath = FS.DocumentDirectoryPath + '/ios-smoke-progress.txt'
@@ -44,6 +45,7 @@ function wav() {
 
 let observedLyric = ''
 async function exerciseClient() {
+  await until(() => !!commonState.componentIds.home, '首页组件未完成挂载')
   clearInterval(startupTrace)
   await mark('native modules and settings')
   const text = '音乐🎵'
@@ -75,13 +77,16 @@ async function exerciseClient() {
   await until(async() => await TrackPlayer.getState() === State.Paused, '播放器未暂停')
 }
 
-function SmokeProbe() {
+let exerciseStarted = false
+function SmokeProbe({ children }) {
   const { text } = useLrcPlay()
   useEffect(() => { observedLyric = text }, [text])
   useEffect(() => {
+    if (exerciseStarted) return
+    exerciseStarted = true
     exerciseClient().then(() => 'ok', error => String(error?.stack ?? error))
       .then(result => FS.writeFile(FS.DocumentDirectoryPath + '/ios-smoke-result.txt', result))
   }, [])
-  return null
+  return <>{children}</>
 }
-AppRegistry.registerComponent('QMusicSimulatorProbe', () => SmokeProbe)
+AppRegistry.setWrapperComponentProvider(() => SmokeProbe)
