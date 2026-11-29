@@ -1,7 +1,7 @@
 // 仅由模拟器测试入口引用，真机使用仓库根目录的 index.js。
 import '../../index'
 import React, { useEffect } from 'react'
-import { AppRegistry } from 'react-native'
+import { AppRegistry, NativeModules } from 'react-native'
 import { Buffer } from 'buffer'
 import FS from 'react-native-fs'
 import TrackPlayer, { State } from 'react-native-track-player'
@@ -10,8 +10,12 @@ import { buildLocalMusicInfoByFilePath } from '@/screens/Home/Views/Mylist/MyLis
 import { getCurrentTrack, playMusic } from '@/plugins/player/playList'
 import { setCurrentTime, setPause } from '@/plugins/player'
 import { setLyric, play as playLyric, useLrcPlay, pause as pauseLyric } from '@/plugins/lyric'
+import { getBootLog } from '@/utils/bootLog'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const diagnosticPath = FS.DocumentDirectoryPath + '/ios-smoke-progress.txt'
+const mark = step => FS.writeFile(diagnosticPath, step + '\n' + getBootLog())
+const startupTrace = setInterval(() => { void mark('waiting for mounted home') }, 2000)
 async function until(check, description) {
   for (let i = 0; i < 100; i++) {
     if (await check()) return
@@ -40,11 +44,17 @@ function wav() {
 
 let observedLyric = ''
 async function exerciseClient() {
+  clearInterval(startupTrace)
+  await mark('native modules and settings')
+  const text = '音乐🎵'
+  if (Buffer.from(Buffer.from(text).toString('base64'), 'base64').toString() !== text) throw new Error('UTF-8 / base64 round trip failed')
+  if (!NativeModules.MusicRecognitionModule?.captureSignature || !NativeModules.LyricFontModule?.load) throw new Error('Missing recognition or lyric font native module')
   setNavActiveId('nav_love')
   await wait(200)
   setNavActiveId('nav_setting')
   const sample = wav()
   for (const name of ['第一首 sample.wav', '第二首 sample.wav']) {
+    await mark('playing ' + name)
     const path = FS.DocumentDirectoryPath + '/' + name
     await FS.writeFile(path, sample, 'base64')
     const song = buildLocalMusicInfoByFilePath({ path, name })
@@ -53,6 +63,7 @@ async function exerciseClient() {
       await TrackPlayer.getState() === State.Playing, '无法播放或切换至 ' + name)
   }
   const duration = await TrackPlayer.getDuration()
+  await mark('duration ' + duration)
   if (Math.abs(duration - 8) > 0.1) throw new Error('音频时长单位有误 ' + duration)
   await setCurrentTime(2)
   await until(async() => (await TrackPlayer.getPosition()) >= 1.9, '原生音频 seek 未生效')

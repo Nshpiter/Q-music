@@ -53,6 +53,9 @@ patch(metadataManager,
 
 // 此分支的 JS 封装按 Android 毫秒读取时间，AVPlayer 提供的单位是秒。
 const trackPlayerNative = 'react-native-track-player/ios/RNTrackPlayer/RNTrackPlayer.swift'
+// 删除前面的曲目会改变后续索引；倒序删除保持原生队列和 JS 歌单一致。
+patch(trackPlayerNative, '        for index in indexes {',
+  '        for index in Set(indexes).sorted(by: >) {')
 for (const time of ['duration', 'bufferedPosition', 'currentTime']) {
   patch(trackPlayerNative, `resolve(player.${time})`,
     `resolve(player.${time}.isFinite ? player.${time} * 1000 : 0)`)
