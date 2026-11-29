@@ -28,3 +28,5 @@ PY
 server=$!
 for i in {1..50}; do [[ -s "$temp/port" ]] && break; sleep 0.1; done
 "$temp/verify" android/app/src/main/assets/script/user-api-preload.js "http://127.0.0.1:$(cat "$temp/port")/"
+xcrun swiftc -parse-as-library ios/QMusicNative/QMCloudStorage.swift ios/SourceRuntimeTests/CloudInterop.swift -o "$temp/verify-cloud"
+node scripts/verify-ios-cloud-interop.cjs "$temp" "$temp/verify-cloud"

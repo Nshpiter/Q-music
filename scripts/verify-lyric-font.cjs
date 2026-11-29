@@ -5,10 +5,10 @@ const path = require('node:path')
 const vm = require('node:vm')
 const ts = require('typescript')
 
-function fixture(native) {
+function fixture(native, platform = 'android') {
   const changes = []
   const deps = {
-    'react-native': { NativeModules: { LyricFontModule: native } },
+    'react-native': { NativeModules: { LyricFontModule: native }, Platform: { OS: platform } },
     '@/core/common': { updateSetting: setting => changes.push(setting) },
   }
   const context = { exports: {}, require: name => {
@@ -41,6 +41,14 @@ test('文件丢失或旧测试包没有原生模块时安全回退默认字体',
     assert.equal(api.getLyricFontFamily('qmusic-lyric-a'), undefined)
     assert.equal(changes.length, 0)
   }
+})
+
+test('iOS 基础歌词字体映射到系统提供的字体，导入字体使用其 PostScript 名', async() => {
+  const { api } = fixture({ load: async() => ({ family: 'ExampleSans-Regular', name: 'Example Sans' }) }, 'ios')
+  await api.initLyricFont()
+  assert.equal(api.getLyricFontFamily('serif'), 'Georgia')
+  assert.equal(api.getLyricFontFamily('monospace'), 'Menlo')
+  assert.equal(api.getLyricFontFamily('ExampleSans-Regular'), 'ExampleSans-Regular')
 })
 
 test('只在原生导入成功后切换字体；失败保持旧字体和设置', async() => {

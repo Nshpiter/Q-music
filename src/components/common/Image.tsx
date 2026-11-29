@@ -2,10 +2,11 @@ import { useTheme } from '@/store/theme/hook'
 import { BorderRadius } from '@/theme'
 import { createStyle } from '@/utils/tools'
 import { type ComponentProps, memo, useCallback, useEffect, useMemo, useState } from 'react'
-import { View, type ViewProps, StyleSheet, Image as FastImage } from 'react-native'
+import { View, type ViewProps, StyleSheet, Image as FastImage, Platform } from 'react-native'
 // import FastImage, { type FastImageProps } from 'react-native-fast-image'
 import { Icon } from './Icon'
 import { useLayout } from '@/utils/hooks'
+import { secureCatalogRequest } from '@/utils/catalogTransport'
 // export type { OnLoadEvent } from 'react-native-fast-image'
 
 export interface ImageProps extends ViewProps {
@@ -47,6 +48,7 @@ const Image = memo(({ url, cache, resizeMode = 'cover', style, onError, nativeID
     : typeof url == 'string'
       ? url.startsWith('/') ? 'file://' + url : url
       : undefined
+  if (uri && Platform.OS == 'ios') uri = secureCatalogRequest(uri).url
   const showDefault = useMemo(() => !uri || isError, [isError, uri])
   return (
     showDefault ? <EmptyPic style={style} nativeID={nativeID} />
@@ -69,7 +71,7 @@ const Image = memo(({ url, cache, resizeMode = 'cover', style, onError, nativeID
 })
 
 export const getSize = (uri: string, success: (width: number, height: number) => void, failure?: (error: any) => void) => {
-  FastImage.getSize(uri, success, failure)
+  FastImage.getSize(Platform.OS == 'ios' ? secureCatalogRequest(uri).url : uri, success, failure)
 }
 export const clearMemoryCache = async() => {
   // return Promise.all([FastImage.clearMemoryCache(), FastImage.clearDiskCache()])

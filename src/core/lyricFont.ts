@@ -1,4 +1,4 @@
-import { NativeModules } from 'react-native'
+import { NativeModules, Platform } from 'react-native'
 import { updateSetting } from '@/core/common'
 
 export interface ImportedLyricFont { family: string, name: string }
@@ -9,6 +9,8 @@ const native = NativeModules.LyricFontModule as {
 let imported: ImportedLyricFont | null = null
 export const getImportedLyricFont = () => imported
 export const getLyricFontFamily = (font: string): string | undefined => {
+  if (Platform.OS == 'ios' && font == 'serif') return 'Georgia'
+  if (Platform.OS == 'ios' && font == 'monospace') return 'Menlo'
   if (font == 'serif' || font == 'monospace' || font == imported?.family) return font
   return undefined
 }

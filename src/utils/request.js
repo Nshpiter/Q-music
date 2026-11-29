@@ -1,6 +1,8 @@
 // import needle from 'needle'
 // import progress from 'request-progress'
 import BackgroundTimer from 'react-native-background-timer'
+import { Platform } from 'react-native'
+import { secureCatalogRequest } from './catalogTransport'
 import { requestMsg } from './message'
 import { bHh } from './musicSdk/options'
 import { deflateRaw } from 'pako'
@@ -167,6 +169,11 @@ const blobToBuffer = (blob) => {
 }
 
 const fetchData = (url, { timeout = 15000, ...options }) => {
+  if (Platform.OS == 'ios') {
+    const route = secureCatalogRequest(url)
+    url = route.url
+    if (route.router) options.headers = { ...options.headers, 'x-router': route.router }
+  }
   console.log('---start---', url)
 
   const controller = new global.AbortController()

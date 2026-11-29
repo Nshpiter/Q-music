@@ -48,7 +48,7 @@ export default () => {
     </View>
     <View style={styles.options}>
       {options.map(option => {
-        const selected = option.id == (currentFont ?? '')
+        const selected = option.id == (currentFont ? font : '')
         return <Button key={option.id} disabled={busy} accessibilityRole="radio" accessibilityState={{ checked: selected }}
           accessibilityLabel={option.label} onPress={() => { updateSetting({ 'playDetail.style.font': option.id }) }}
           style={[styles.option, { backgroundColor: selected ? theme['q-surface-tint'] : theme['q-surface-raised'], borderColor: selected ? theme['q-accent-text'] : theme['q-outline'] }]}>
