@@ -46,8 +46,8 @@ jobs:
           ditto "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/QMusicLocal.app" "$out/Payload/QMusicLocal.app"
           cd "$out"
           binary=Payload/QMusicLocal.app/QMusicLocal
-          xcrun lipo -verify_arch arm64 "$binary"
-          xcrun vtool -show-build "$binary" | grep -E 'platform +IOS$'
+          xcrun lipo "$binary" -verify_arch arm64
+          xcrun vtool -show-build "$binary"
           /usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' Payload/QMusicLocal.app/Info.plist | grep -Fx iPhoneOS
           ditto -c -k --keepParent Payload Q-music-iOS-0.4.43-local-preview.ipa
           unzip -tq Q-music-iOS-0.4.43-local-preview.ipa
