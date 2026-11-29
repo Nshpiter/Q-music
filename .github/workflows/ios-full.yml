@@ -79,5 +79,9 @@ jobs:
         if: failure() && matrix.target == 'simulator'
         with:
           name: iPhone-diagnostics
-          path: ${{ runner.temp }}/mobile-simulator.png
+          path: |
+            ${{ runner.temp }}/mobile-simulator.png
+            ${{ runner.temp }}/LxMusicMobile*.ips
+            ${{ runner.temp }}/mobile-stdout.txt
+            ${{ runner.temp }}/mobile-stderr.txt
           if-no-files-found: ignore

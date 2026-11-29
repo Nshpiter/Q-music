@@ -12,7 +12,7 @@ const credentials = load('qqCredentials.ts', {})
 const cookies = load('cookies.ts', { require: id => {
   if (id == './qqCredentials') return credentials
   if (id == './qqImportedSession') return { getQQImportedCookies: async () => null, clearQQImportedCookies: async () => {} }
-  if (id == 'react-native') return { NativeModules: { UtilsModule: { getWebCookie: async () => rawCookie } } }
+  if (id == 'react-native') return { Platform: { OS: 'android' }, NativeModules: { UtilsModule: { getWebCookie: async () => rawCookie } } }
   throw Error(id)
 } })
 for (const identifier of ['uin', 'qqmusic_uin', 'musicid']) {

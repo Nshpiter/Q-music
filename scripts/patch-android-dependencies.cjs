@@ -53,6 +53,22 @@ patch(metadataManager,
 
 // 此分支的 JS 封装按 Android 毫秒读取时间，AVPlayer 提供的单位是秒。
 const trackPlayerNative = 'react-native-track-player/ios/RNTrackPlayer/RNTrackPlayer.swift'
+// SwiftAudio 与系统播放回调在主线程更新队列，桥接的读写也必须串行在同一线程。
+const trackPlayerBridge = 'react-native-track-player/ios/RNTrackPlayer/RNTrackPlayerBridge.m'
+patch(trackPlayerBridge, 'RCT_EXTERN_METHOD(destroy);',
+  '- (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }\n\nRCT_EXTERN_METHOD(destroy);')
+patch(trackPlayerNative,
+  '        if let nextIndex = nextIndex {\n            let track = player.items[nextIndex]',
+  '        let items = player.items\n        if let nextIndex = nextIndex, items.indices.contains(nextIndex) {\n            let track = items[nextIndex]')
+for (const [signature, args] of [
+  ['handleAudioPlayerQueueIndexChange(previousIndex: Int?, nextIndex: Int?)', 'previousIndex: previousIndex, nextIndex: nextIndex'],
+  ['handleAudioPlayerPlaybackEnded(reason: PlaybackEndedReason)', 'reason: reason'],
+]) {
+  const method = signature.split('(')[0]
+  const start = '    func ' + signature + ' {'
+  patch(trackPlayerNative, start, start + '\n        if !Thread.isMainThread {\n' +
+    '            DispatchQueue.main.async { [weak self] in self?.' + method + '(' + args + ') }\n            return\n        }')
+}
 // 删除前面的曲目会改变后续索引；倒序删除保持原生队列和 JS 歌单一致。
 patch(trackPlayerNative, '        for index in indexes {',
   '        for index in Set(indexes).sorted(by: >) {')
