@@ -7,7 +7,9 @@ import FS from 'react-native-fs'
 import TrackPlayer, { State } from 'react-native-track-player'
 import { setNavActiveId } from '@/core/common'
 import { buildLocalMusicInfoByFilePath } from '@/screens/Home/Views/Mylist/MyList/listAction'
-import { getCurrentTrack, playMusic } from '@/plugins/player/playList'
+import { getCurrentTrack } from '@/plugins/player/playList'
+import { playAllFromPage } from '@/core/player/selection'
+import { playNext } from '@/core/player/player'
 import { setCurrentTime, setPause } from '@/plugins/player'
 import { setLyric, play as playLyric, useLrcPlay, pause as pauseLyric } from '@/plugins/lyric'
 import { getBootLog } from '@/utils/bootLog'
@@ -55,14 +57,23 @@ async function exerciseClient() {
   await wait(200)
   setNavActiveId('nav_setting')
   const sample = wav()
+  const songs = []
   for (const name of ['第一首 sample.wav', '第二首 sample.wav']) {
-    await mark('playing ' + name)
     const path = FS.DocumentDirectoryPath + '/' + name
     await FS.writeFile(path, sample, 'base64')
-    const song = buildLocalMusicInfoByFilePath({ path, name })
-    playMusic(song, path, 0)
-    await until(async() => (await getCurrentTrack())?.musicId === song.id &&
-      await TrackPlayer.getState() === State.Playing, '无法播放或切换至 ' + name)
+    songs.push(buildLocalMusicInfoByFilePath({ path, name }))
+  }
+  await playAllFromPage('ios-local-playback', songs, true)
+  for (const [index, song] of songs.entries()) {
+    await mark('playing ' + song.name)
+    if (index) await playNext()
+    try {
+      await until(async() => (await getCurrentTrack())?.musicId === song.id &&
+        await TrackPlayer.getState() === State.Playing, '无法播放或切换至 ' + song.name)
+    } catch (error) {
+      const current = await getCurrentTrack()
+      throw new Error(String(error) + ' state=' + await TrackPlayer.getState() + ' current=' + current?.title + ' queue=' + (await TrackPlayer.getQueue()).length)
+    }
   }
   const duration = await TrackPlayer.getDuration()
   await mark('duration ' + duration)
