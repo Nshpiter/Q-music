@@ -1,4 +1,4 @@
-import { NativeModules } from 'react-native'
+import { NativeModules, Platform } from 'react-native'
 import type { MusicAccountProvider } from './types'
 import { getQQCredentials } from './qqCredentials'
 import { getQQImportedCookies, clearQQImportedCookies } from './qqImportedSession'
@@ -31,6 +31,7 @@ export const getProviderCookies = async(provider: MusicAccountProvider): Promise
     const imported = await getQQImportedCookies()
     if (imported) return imported
   }
+  if (Platform.OS == 'ios') return NativeModules.MusicCredentialModule.readMusicSession(provider)
   const cookies: Record<string, string> = {}
   for (const url of COOKIE_URLS[provider]) {
     // Android WebView CookieManager 为全局存储，原生层读取，多个 URL 合并去重
@@ -57,6 +58,10 @@ export const isNeteaseLoginCookieValid = (cookies: Record<string, string>): bool
 
 export const clearProviderCookies = async(provider: MusicAccountProvider) => {
   if (provider == 'tx') await clearQQImportedCookies()
+  if (Platform.OS == 'ios') {
+    await NativeModules.MusicCredentialModule.clearMusicSession(provider)
+    return
+  }
   for (const url of COOKIE_URLS[provider]) {
     await UtilsModule.clearWebCookie(url)
   }

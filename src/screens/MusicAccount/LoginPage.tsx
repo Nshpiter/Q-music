@@ -30,7 +30,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
   const lastLaunch = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout>>()
   const wechatLogin = provider == 'tx' && isWechatLoginPage(initialUrl)
-  const supportsQQ = provider == 'tx' || provider == 'wy'
+  const supportsQQ = Platform.OS == 'android' && (provider == 'tx' || provider == 'wy')
   const [wechatBusy, setWechatBusy] = useState(false)
   const [wechatNotice, setWechatNotice] = useState('')
   const exportingQR = useRef(false)
@@ -187,10 +187,10 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
 
   return <View style={styles.loginPage}>
     {wechatLogin ? <View style={[styles.wechatActions, { backgroundColor: theme['q-surface-raised'] }]}>
-      <Button disabled={wechatBusy || loading || failed} style={[styles.wechatButton, { backgroundColor: theme['q-surface-tint'] }]} onPress={() => { void exportWechatQR().catch(() => { setWechatBusy(false) }) }}>
+      {Platform.OS == 'android' ? <Button disabled={wechatBusy || loading || failed} style={[styles.wechatButton, { backgroundColor: theme['q-surface-tint'] }]} onPress={() => { void exportWechatQR().catch(() => { setWechatBusy(false) }) }}>
         {wechatBusy ? <ActivityIndicator size="small" color={theme['q-accent']} /> : null}
         <Text size={13} color={theme['q-accent-text']}>{wechatBusy ? '正在准备二维码…' : '保存二维码，在另一台设备展示'}</Text>
-      </Button>
+      </Button> : null}
       <Text accessibilityLiveRegion="polite" size={11} color={theme['q-text-secondary']} style={styles.wechatTip}>{wechatNotice || '请用微信摄像头扫描另一块屏幕上的本页二维码，不要在微信相册内识别。确认后返回 Q-music，本页会继续接收登录结果。'}</Text>
     </View> : null}
     {appError ? <Text accessibilityLiveRegion="polite" size={12} color={theme['q-text-secondary']} style={styles.notice}>{t('music_account_app_unavailable')}</Text> : null}
@@ -206,7 +206,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
         source={{ uri: url }}
         style={styles.webview}
         originWhitelist={['*']}
-        userAgent={onDailyKey ? QQ_DAILY_USER_AGENT : 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'}
+        userAgent={onDailyKey ? QQ_DAILY_USER_AGENT : Platform.OS == 'ios' ? undefined : 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'}
         onShouldStartLoadWithRequest={request => {
           if (isQQCallback(request.url)) {
             const target = awaitingQQ.current && provider == 'wy' ? getQQCallbackUrl(request.url, provider) : null
