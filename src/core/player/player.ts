@@ -131,7 +131,8 @@ const applyLyricInfo = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, ly
  */
 const diffCurrentMusicInfo = (curMusicInfo: LX.Music.MusicInfo | LX.Download.ListItem): boolean => {
   // return curMusicInfo !== playerState.playMusicInfo.musicInfo || playerState.isPlay
-  return createGettingUrlId(curMusicInfo) != global.lx.gettingUrlId || curMusicInfo.id != playerState.playMusicInfo.musicInfo?.id || playerState.isPlay
+  // iOS 切歌时上一首的播放通知可能晚于新歌的取址请求。
+  return createGettingUrlId(curMusicInfo) != global.lx.gettingUrlId || curMusicInfo.id != playerState.playMusicInfo.musicInfo?.id || (Platform.OS != 'ios' && playerState.isPlay)
 }
 
 let cancelDelayRetry: (() => void) | null = null

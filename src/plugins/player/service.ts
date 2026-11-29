@@ -1,12 +1,14 @@
 /* eslint-disable @typescript-eslint/no-misused-promises */
 import TrackPlayer, { State as TPState, Event as TPEvent } from 'react-native-track-player'
+import { Platform } from 'react-native'
+import playerState from '@/store/player/state'
 // import { store } from '@/store'
 // import { action as playerAction, STATUS } from '@/store/modules/player'
 import { isTempId, isEmpty } from './utils'
 // import { play as lrcPlay, pause as lrcPause } from '@/core/lyric'
 import { exitApp } from '@/core/common'
 import { syncStatusBarLyricPlayback } from '@/core/statusBarLyric'
-import { getCurrentTrackId } from './playList'
+import { getCurrentTrack, isTempTrack } from './playList'
 import { pause, play, playNext, playPrev } from '@/core/player/player'
 
 let isInitialized = false
@@ -77,9 +79,17 @@ const registerPlaybackService = async() => {
     global.app_event.setProgress(position as number)
   })
 
+  let stateRevision = 0
+  let trackRevision = 0
+  let endedPlaceholder: string | undefined
   TrackPlayer.addEventListener(TPEvent.PlaybackState, async info => {
     void syncStatusBarLyricPlayback()
-    if (global.lx.gettingUrlId || isTempId()) return
+    if (Platform.OS == 'ios') {
+      const revision = ++stateRevision
+      const [track, nativeState] = await Promise.all([getCurrentTrack(), TrackPlayer.getState()])
+      if (revision !== stateRevision || nativeState !== info.state || !track ||
+        track.musicId !== playerState.playMusicInfo.musicInfo?.id || isTempId(String(track.id))) return
+    } else if (global.lx.gettingUrlId || isTempId()) return
     // let currentIsPlaying = false
 
     switch (info.state) {
@@ -114,15 +124,25 @@ const registerPlaybackService = async() => {
   })
   TrackPlayer.addEventListener(TPEvent.PlaybackTrackChanged, async info => {
     // console.log('PlaybackTrackChanged====>', info)
-    global.lx.playerTrackId = await getCurrentTrackId()
+    const revision = ++trackRevision
+    const track = await getCurrentTrack()
+    if (Platform.OS == 'ios' && revision !== trackRevision) return
+    const id = track?.id
+    global.lx.playerTrackId = id == null ? '' : String(id)
     void syncStatusBarLyricPlayback()
     if (info.track == null) return
     if (global.lx.isPlayedStop) return handleExitApp('Timeout Exit')
 
     // console.log('global.lx.playerTrackId====>', global.lx.playerTrackId)
+    if (Platform.OS == 'ios') {
+      // 队列重排也会发出此事件；只有选中歌曲对应的静音占位确实开始时才换下一首。
+      if (!track || typeof id !== 'string' || !isTempTrack(id) || track.musicId !== playerState.playMusicInfo.musicInfo?.id || endedPlaceholder === id) return
+      endedPlaceholder = id
+    }
     if (isEmpty()) {
       // console.log('====TEMP PAUSE====')
       await TrackPlayer.pause()
+      if (Platform.OS == 'ios' && track?.musicId !== playerState.playMusicInfo.musicInfo?.id) return
       global.app_event.playerPause()
       global.app_event.pause()
       global.app_event.playerEnded()

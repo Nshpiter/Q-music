@@ -1,5 +1,6 @@
 import { BILIBILI_HEADERS, isBilibiliMediaUrl } from '@/utils/bilibili'
 import TrackPlayer, { State } from 'react-native-track-player'
+import { Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import { defaultUrl } from '@/config'
 // import { action as playerAction } from '@/store/modules/player'
@@ -112,13 +113,17 @@ const buildTracks = (musicInfo: LX.Player.PlayMusic, url?: LX.Player.Track['url'
 export const isTempTrack = (trackId: string) => /\/\/default$/.test(trackId)
 
 
-export const getCurrentTrackId = async() => {
-  const currentTrackIndex = await TrackPlayer.getCurrentTrack()
-  return list[currentTrackIndex]?.id
-}
-export const getCurrentTrack = async() => {
-  const currentTrackIndex = await TrackPlayer.getCurrentTrack()
-  return list[currentTrackIndex]
+export const getCurrentTrack = async(): Promise<LX.Player.Track | undefined> => {
+  let index = await TrackPlayer.getCurrentTrack()
+  if (Platform.OS !== 'ios') return list[index]
+  // SwiftAudio 删除旧歌时会在 JS 队列更新前通知索引变化，直接读取原生曲目。
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (index == null || index < 0) return
+    const track = await TrackPlayer.getTrack(index)
+    const current = await TrackPlayer.getCurrentTrack()
+    if (current === index) return (track ?? undefined) as LX.Player.Track | undefined
+    index = current
+  }
 }
 
 export const updateMetaData = async(musicInfo: LX.Player.MusicInfo, isPlay: boolean, force = false) => {

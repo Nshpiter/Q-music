@@ -309,6 +309,7 @@ async function notificationCases() {
   const capability = { Play: 1, Pause: 2, Stop: 3, SeekTo: 4, SkipToNext: 5, SkipToPrevious: 6 }
   let options
   const api = load('plugins/player/utils.ts', {
+    'react-native': { Platform: { OS: 'android' } },
     'react-native-track-player': { default: { updateOptions: async value => { options = value } }, Capability: capability },
     'react-native-background-timer': {}, './playList': {}, '@/utils/fs': {}, '@/utils/tools': {}, './hook': {},
   })
@@ -329,10 +330,11 @@ async function notificationCases() {
   let temporaryTrack = false
   const lx = { playerStatus: {}, gettingUrlId: '' }
   const service = load('plugins/player/service.ts', {
+    'react-native': { Platform: { OS: 'android' } }, '@/store/player/state': { default: { playMusicInfo: {} } },
     'react-native-track-player': { default: {
       registerPlaybackService: callback => { factory = callback }, addEventListener: (key, callback) => events.set(key, callback),
     }, Event: eventNames, State: eventNames },
-    './utils': { isTempId: () => temporaryTrack }, './playList': { getCurrentTrackId: async () => 'tx_2__//real' }, '@/core/common': { exitApp: () => { exited++ } },
+    './utils': { isTempId: () => temporaryTrack }, './playList': { getCurrentTrack: async () => ({ id: 'tx_2__//real' }) }, '@/core/common': { exitApp: () => { exited++ } },
     '@/core/player/player': { pause: async () => { paused++ } },
     '@/core/statusBarLyric': { syncStatusBarLyricPlayback: async () => { lyricSync.push('refresh') } },
   }, { global: { lx, app_event: new Proxy({}, { get: (_, key) => () => appEvents.push(key) }) }, console: { log() {} } })
