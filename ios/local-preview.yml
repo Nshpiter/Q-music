@@ -1,0 +1,53 @@
+name: QMusicLocal
+options:
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    CLANG_ENABLE_OBJC_ARC: YES
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  QMusicLocal:
+    type: application
+    platform: iOS
+    sources:
+      - path: LocalPreview
+        excludes: ["Info.plist"]
+    settings:
+      base:
+        INFOPLIST_FILE: LocalPreview/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.nshpiter.qmusic.ios.preview
+        MARKETING_VERSION: "0.4.43"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: MediaPlayer.framework
+      - sdk: UniformTypeIdentifiers.framework
+  QMusicLocalTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [LocalPreviewTests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.nshpiter.qmusic.ios.preview.tests
+    dependencies:
+      - target: QMusicLocal
+  QMusicLocalUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [LocalPreviewUITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.nshpiter.qmusic.ios.preview.uitests
+    dependencies:
+      - target: QMusicLocal
+schemes:
+  QMusicLocal:
+    build:
+      targets:
+        QMusicLocal: all
+    test:
+      targets: [QMusicLocalTests, QMusicLocalUITests]

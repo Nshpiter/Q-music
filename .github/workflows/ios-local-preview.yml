@@ -1,0 +1,62 @@
+name: Build iPhone local playback preview
+
+on:
+  push:
+    branches: [ios-local-preview]
+    paths: ["ios/LocalPreview/**", "ios/LocalPreviewTests/**", "ios/LocalPreviewUITests/**", "ios/local-preview.yml", ".github/workflows/ios-local-preview.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate --spec local-preview.yml
+      - name: Test library, playback and file picker on iPhone simulator
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          runtimes = sorted((r for r in devices if ".iOS-" in r), key=lambda r: tuple(map(int,r.split(".iOS-")[1].split("-"))), reverse=True)
+          print(next(d["udid"] for r in runtimes for d in devices[r] if d["name"].startswith("iPhone") and d.get("isAvailable")))
+          ')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild test -project QMusicLocal.xcodeproj -scheme QMusicLocal -configuration Debug \
+            -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LocalPreviewTests.xcresult"
+      - name: Build a device application for local signing
+        run: |
+          set -euo pipefail
+          xcodebuild build -project QMusicLocal.xcodeproj -scheme QMusicLocal -configuration Release \
+            -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath "$RUNNER_TEMP/device" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          out="$RUNNER_TEMP/ios-preview"
+          mkdir -p "$out/Payload"
+          ditto "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/QMusicLocal.app" "$out/Payload/QMusicLocal.app"
+          cd "$out"
+          binary=Payload/QMusicLocal.app/QMusicLocal
+          xcrun lipo -verify_arch arm64 "$binary"
+          xcrun vtool -show-build "$binary" | grep -E 'platform +IOS$'
+          /usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' Payload/QMusicLocal.app/Info.plist | grep -Fx iPhoneOS
+          ditto -c -k --keepParent Payload Q-music-iOS-0.4.43-local-preview.ipa
+          unzip -tq Q-music-iOS-0.4.43-local-preview.ipa
+          shasum -a 256 *.ipa > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Q-music-iPhone-local-preview
+          path: |
+            ${{ runner.temp }}/ios-preview/*.ipa
+            ${{ runner.temp }}/ios-preview/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
