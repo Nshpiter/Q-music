@@ -117,6 +117,12 @@ export const getPosition = async() => TrackPlayer.getPosition()
 export const getDuration = async() => TrackPlayer.getDuration()
 export const setStop = async() => {
   cancelPlayMusic()
+  if (Platform.OS == 'ios') {
+    // SwiftAudio 停止后原生队列可能已经为空。暂停并归零，让下一次选歌按曲目 ID 切换。
+    await TrackPlayer.pause()
+    if (await TrackPlayer.getCurrentTrack() != null) await TrackPlayer.seekTo(0)
+    return
+  }
   await TrackPlayer.stop()
   if (!isEmpty()) await TrackPlayer.skipToNext()
 }
