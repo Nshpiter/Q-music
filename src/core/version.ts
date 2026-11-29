@@ -1,4 +1,5 @@
 import { compareVer } from '@/utils'
+import { Platform } from 'react-native'
 import { downloadNewVersion, getVersionInfo, updateApp } from '@/utils/version'
 import versionActions from '@/store/version/action'
 import versionState, { type InitState } from '@/store/version/state'
@@ -68,6 +69,7 @@ const doCheckUpdate = async() => {
 
 let checkPromise: Promise<void> | null = null
 export const checkUpdate = async() => {
+  if (Platform.OS == 'ios') return
   if (versionState.versionInfo.status == 'downloading') return
   if (!checkPromise) checkPromise = doCheckUpdate().finally(() => { checkPromise = null })
   return checkPromise

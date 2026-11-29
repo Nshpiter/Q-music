@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Animated, AppState, Keyboard, Linking, NativeModules, PermissionsAndroid, ScrollView, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Animated, AppState, Keyboard, Linking, NativeModules, PermissionsAndroid, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import WebView from 'react-native-webview'
 import BottomSheet from './common/BottomSheet'
 import Button from './common/Button'
@@ -14,12 +14,16 @@ import { requestSearch } from '@/core/search/navigation'
 import { RecognitionSession, parseKugouRecognitionResults, parseRecognitionResults, recognitionUrl, type RecognitionSample, type RecognitionSong } from '@/utils/musicRecognition'
 
 type Stage = 'idle' | 'permission' | 'recording' | 'matching' | 'result' | 'error'
+const isiOS = Platform.OS == 'ios'
 const native = NativeModules.MusicRecognitionModule as {
   record: () => Promise<RecognitionSample>
   match: (pcm: string) => Promise<string>
+  requestPermission: () => Promise<boolean>
+  captureSignature: () => Promise<void>
+  matchSignature: () => Promise<RecognitionSong[]>
   cancel: () => void
 }
-const errors = new Set(['recognition_permission', 'recognition_record_error', 'recognition_file_error', 'recognition_engine_error', 'recognition_service_error', 'recognition_silent', 'recognition_timeout', 'recognition_network_error', 'recognition_busy', 'recognition_interrupted'])
+const errors = new Set(['recognition_permission', 'recognition_record_error', 'recognition_file_error', 'recognition_engine_error', 'recognition_service_error', 'recognition_shazam_service', 'recognition_silent', 'recognition_timeout', 'recognition_network_error', 'recognition_busy', 'recognition_interrupted'])
 
 export default () => {
   const t = useI18n()
@@ -90,21 +94,33 @@ export default () => {
   }, [stage, motion, pulse])
 
   const start = async() => {
-    if (busy.current || !native) return
+    if (busy.current) return
     const id = session.begin()
+    if (!native) { fail(id, 'recognition_engine_error'); return }
     busy.current = true
     setSongs([]); setMessage('recognition_intro')
     try {
       setStage('permission')
-      const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO)
+      const granted = isiOS
+        ? await native.requestPermission()
+        : await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO) == PermissionsAndroid.RESULTS.GRANTED
       if (!session.current(id)) return
-      if (permission != PermissionsAndroid.RESULTS.GRANTED) { fail(id, 'recognition_permission'); return }
-      if (!session.current(id) || AppState.currentState != 'active') { fail(id, 'recognition_interrupted'); return }
+      if (!granted) { fail(id, 'recognition_permission'); return }
+      if (AppState.currentState != 'active' && !(isiOS && AppState.currentState == 'inactive')) { fail(id, 'recognition_interrupted'); return }
       // 避免把 Q-music 自己的播放声当作待识别歌曲；结束后由用户决定是否继续播放。
       await pause()
       if (!session.current(id)) return
       stageRef.current = 'recording'
       setStage(stageRef.current)
+      if (isiOS) {
+        await native.captureSignature()
+        if (!session.current(id)) return
+        stageRef.current = 'matching'; setStage('matching')
+        deadline.current = setTimeout(() => { fail(id, 'recognition_timeout') }, 30000)
+        const result = await native.matchSignature()
+        if (session.current(id)) complete(result)
+        return
+      }
       const sample = await native.record()
       if (!session.current(id)) return
       if (!sample) { busy.current = false; setStage('idle'); return }
@@ -176,9 +192,9 @@ export default () => {
           {stage == 'matching' ? <ActivityIndicator size="large" color={theme['q-accent-text']} /> : <Animated.View style={{ transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.15] }) }] }}><Icon name="mic" rawSize={36} color={theme['q-accent-text']} /></Animated.View>}
         </Button>
         <Text accessibilityLiveRegion="polite" size={16} style={styles.status}>{t(status)}{stage == 'recording' ? ` ${remaining}s` : ''}</Text>
-        <Text size={12} color={theme['q-text-secondary']} style={styles.description}>{t('recognition_privacy')}</Text>
+        <Text size={12} color={theme['q-text-secondary']} style={styles.description}>{t(isiOS ? 'recognition_privacy_ios' : 'recognition_privacy')}</Text>
         {songs.map(song => <Button key={song.id} accessibilityLabel={`${t('recognition_search')} · ${song.name} · ${song.singer}`} style={[styles.result, { backgroundColor: theme['q-surface-tint'] }]} onPress={() => {
-          close(); requestSearch({ source: song.source ?? 'wy', keyword: `${song.name} ${song.singer}`.trim() })
+          close(); requestSearch({ source: song.source ?? (isiOS ? 'all' : 'wy'), keyword: `${song.name} ${song.singer}`.trim() })
         }}>
           <View style={styles.song}><Text size={15} numberOfLines={2}>{song.name}</Text><Text size={12} color={theme['q-text-secondary']} numberOfLines={2}>{[song.singer, song.album].filter(Boolean).join(' · ')}</Text></View>
           <Text size={12} color={theme['q-accent-text']}>{t('recognition_search')}</Text>
@@ -189,7 +205,7 @@ export default () => {
           <Button style={[styles.action, { backgroundColor: theme['q-surface-tint'] }]} onPress={() => { void start() }}><Text color={theme['q-accent-text']}>{t('recognition_start')}</Text></Button>
         </>}
       </ScrollView>
-      {visible ? <View style={styles.engine} pointerEvents="none" importantForAccessibility="no-hide-descendants"><WebView<{}> key={engineKey} ref={engine} source={{ uri: 'file:///android_asset/recognition/index.html' }}
+      {visible && !isiOS ? <View style={styles.engine} pointerEvents="none" importantForAccessibility="no-hide-descendants"><WebView<{}> key={engineKey} ref={engine} source={{ uri: 'file:///android_asset/recognition/index.html' }}
         originWhitelist={['file://*']} javaScriptEnabled allowFileAccess allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
         domStorageEnabled={false} mixedContentMode="never" setSupportMultipleWindows={false}
         onShouldStartLoadWithRequest={request => request.url == 'file:///android_asset/recognition/index.html'}

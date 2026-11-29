@@ -15,11 +15,11 @@ function load(file, dependencies, extra = {}) {
   }).outputText, context)
   return context.exports
 }
-function directoryFixture() {
+function directoryFixture(os = 'android') {
   const state = { setting: { 'download.directory': '' } }, files = new Set(), updates = [], writes = []
   const controls = { granted: true, writable: true, directory: true }
   const native = {
-    ExternalStorageDirectoryPath: '/storage/emulated/0', CachesDirectoryPath: '/cache',
+    ExternalStorageDirectoryPath: '/storage/emulated/0', CachesDirectoryPath: '/cache', DocumentDirectoryPath: '/app/Documents',
     mkdir: async() => {}, stat: async() => ({ isDirectory: () => controls.directory }),
     exists: async file => files.has(file), unlink: async file => { files.delete(file) },
     writeFile: async file => { if (!controls.writable) throw Error('EACCES'); files.add(file); writes.push(file) },
@@ -27,6 +27,8 @@ function directoryFixture() {
   const deps = {
     '@/utils/bilibili': require('./load-pure-module.cjs')('src/utils/bilibili.ts'),
     'react-native-fs': native,
+    'react-native': { Platform: { OS: os } },
+    '@/utils/fs': { resolveDocumentPath: path => path },
     '@/store/setting/state': state,
     '@/core/common': { updateSetting: update => { updates.push(update); Object.assign(state.setting, update) } },
     '@/utils/tools': { requestStoragePermission: async() => controls.granted },
@@ -69,7 +71,7 @@ test('下载开始后切换目录不改变该任务；后续任务使用新目�
   const deps = {
     ...f.deps,
     'react-native-fs': { ...f.native, downloadFile: () => ({ promise: Promise.resolve({ statusCode: 200 }) }), moveFile: async(from, to) => { moved.push(to); f.files.add(to) } },
-    'react-native': { NativeModules: { UtilsModule: { scanMediaFile: async() => {} } } },
+    'react-native': { Platform: { OS: 'android' }, NativeModules: { UtilsModule: { scanMediaFile: async() => {} } } },
     '@/core/music/online': { getMusicPlayUrlInfo: async() => { if (++requests == 1) await gate; return { url: 'https://example.test/song' } } },
     './location': f,
     './store': {
@@ -97,6 +99,7 @@ test('设置搜索命中实际控件：目录、双语、后台、音源及多�
   const file = 'src/screens/Home/Views/Setting/searchItems.ts'
   const imports = [...fs.readFileSync(path.join(root, file), 'utf8').matchAll(/^import \w+ from '([^']+)'/gm)]
   const deps = Object.fromEntries(imports.map(match => [match[1], () => null]))
+  deps['react-native'] = { Platform: { OS: 'android' } }
   const { SETTINGS_SEARCH_ITEMS: items } = load(file, deps)
   const { matchSettings } = load('src/screens/Home/Views/Setting/searchMatch.ts', {})
   for (const language of ['zh-cn', 'zh-tw', 'en-us']) {
@@ -114,6 +117,16 @@ test('设置搜索命中实际控件：目录、双语、后台、音源及多�
     assert.equal(matchSettings('does-not-exist', items, t).length, 0)
     assert.equal(items.some(item => /LyricDesktop/.test(item.id)), true)
   }
+})
+
+test('iOS 仅允许下载到自身 Documents，恢复跨设备配置时回到默认位置', async() => {
+  const f = directoryFixture('ios')
+  assert.equal(f.DEFAULT_DOWNLOAD_DIRECTORY, '/app/Documents/Music/QMusic')
+  f.state.setting['download.directory'] = '/storage/emulated/0/Music'
+  assert.equal(f.getDownloadDirectory(), f.DEFAULT_DOWNLOAD_DIRECTORY)
+  await assert.rejects(f.saveDownloadDirectory('/app/DocumentsOutside'))
+  await f.saveDownloadDirectory('/app/Documents/Radio')
+  assert.equal(f.getDownloadDirectory(), '/app/Documents/Radio')
 })
 
 test('搜索打开具体设置后返回保留关键词，再选分类不会遗留原搜索控件', () => {

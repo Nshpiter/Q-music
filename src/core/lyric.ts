@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import { setStatusBarLyric, syncStatusBarLyricPlayback, setStatusBarLyricOptions } from './statusBarLyric'
 import {
   play as lrcPlay,
@@ -36,8 +37,8 @@ export const init = async() => {
 const handleSetLyric = async(lyric: string, translation = '', romalrc = '') => {
   lrcSetLyric(lyric, translation, romalrc)
   void setStatusBarLyric(lyric, translation, romalrc)
-  await setDesktopLyric(lyric, translation, romalrc)
-  if (settingState.setting['player.isShowBluetoothFullLyric']) {
+  if (Platform.OS == 'android') await setDesktopLyric(lyric, translation, romalrc)
+  if (Platform.OS == 'android' && settingState.setting['player.isShowBluetoothFullLyric']) {
     void updateNowPlayingTitles({
       lyric,
     })
@@ -51,7 +52,7 @@ const handleSetLyric = async(lyric: string, translation = '', romalrc = '') => {
 export const handlePlay = (time: number) => {
   lrcPlay(time)
   void syncStatusBarLyricPlayback()
-  void playDesktopLyric(time)
+  if (Platform.OS == 'android') void playDesktopLyric(time)
 }
 
 /**
@@ -61,7 +62,7 @@ export const pause = () => {
   lyricPlayRequest++
   lrcPause()
   void syncStatusBarLyricPlayback()
-  void pauseDesktopLyric()
+  if (Platform.OS == 'android') void pauseDesktopLyric()
 }
 
 /**
@@ -79,7 +80,7 @@ export const stop = () => {
 export const setPlaybackRate = async(playbackRate: number) => {
   lrcSetPlaybackRate(playbackRate)
   setStatusBarLyricOptions()
-  await setDesktopLyricPlaybackRate(playbackRate)
+  if (Platform.OS == 'android') await setDesktopLyricPlaybackRate(playbackRate)
   if (playerState.isPlay) play()
 }
 
@@ -90,7 +91,7 @@ export const setPlaybackRate = async(playbackRate: number) => {
 export const toggleTranslation = async(isShowTranslation: boolean) => {
   lrcToggleTranslation(isShowTranslation)
   setStatusBarLyricOptions()
-  await toggleDesktopLyricTranslation(isShowTranslation)
+  if (Platform.OS == 'android') await toggleDesktopLyricTranslation(isShowTranslation)
   if (playerState.isPlay) play()
 }
 
@@ -101,7 +102,7 @@ export const toggleTranslation = async(isShowTranslation: boolean) => {
 export const toggleRoma = async(isShowLyricRoma: boolean) => {
   lrcToggleRoma(isShowLyricRoma)
   setStatusBarLyricOptions()
-  await toggleDesktopLyricRoma(isShowLyricRoma)
+  if (Platform.OS == 'android') await toggleDesktopLyricRoma(isShowLyricRoma)
   if (playerState.isPlay) play()
 }
 

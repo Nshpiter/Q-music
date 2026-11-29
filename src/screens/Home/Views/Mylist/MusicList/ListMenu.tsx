@@ -4,7 +4,7 @@ import { type Position } from '@/components/common/Menu'
 import SongMenuSheet, { type SongMenuActionItem } from '@/components/SongMenuSheet'
 import { buildAndroidSongMenus } from '@/utils/songMenu'
 import { hasDislike } from '@/core/dislikeList'
-import { existsFile } from '@/utils/fs'
+import { existsFile, resolveDocumentPath } from '@/utils/fs'
 import musicSdk from '@/utils/musicSdk'
 
 export interface SelectInfo {
@@ -41,7 +41,7 @@ export type {
 
 const hasEditMetadata = async(musicInfo: LX.Music.MusicInfo) => {
   if (musicInfo.source != 'local') return false
-  return existsFile(musicInfo.meta.filePath)
+  return existsFile(resolveDocumentPath(musicInfo.meta.filePath))
 }
 
 export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {

@@ -4,7 +4,7 @@ import RNFS from 'react-native-fs'
 // 下载只解析在线地址，不能复用播放器的本地文件优先策略。
 import { getMusicPlayUrlInfo } from '@/core/music/online'
 import { requestStoragePermission } from '@/utils/tools'
-import { NativeModules } from 'react-native'
+import { NativeModules, Platform } from 'react-native'
 import {
   getDownloadTask,
   removeDownloadTask,
@@ -62,6 +62,7 @@ const patchTask = (id: string, patch: Partial<DownloadTaskInfo>) => {
 }
 
 const scanMediaFile = async(filePath: string) => {
+  if (Platform.OS != 'android') return
   try {
     await UtilsModule.scanMediaFile(filePath)
   } catch (err) {

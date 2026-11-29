@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import { enableStatusBarLyric } from '@/core/statusBarLyric'
 import { init as initLyricPlayer, toggleTranslation, toggleRoma, play, pause, stop, setLyric, setPlaybackRate } from '@/core/lyric'
 import { updateSetting } from '@/core/common'
@@ -31,6 +32,14 @@ export default async(setting: LX.AppSetting) => {
     toggleRoma(setting['player.isShowLyricRoma']),
   ])
 
+  global.app_event.on('play', play)
+  global.app_event.on('pause', pause)
+  global.app_event.on('stop', stop)
+  global.app_event.on('error', pause)
+  global.app_event.on('musicToggled', stop)
+  global.app_event.on('lyricUpdated', setLyric)
+
+  if (Platform.OS != 'android') return
   // 内置提供端随播放器初始化，旧测试版的开关值不再参与判断。
   void enableStatusBarLyric(true)
 
@@ -57,12 +66,4 @@ export default async(setting: LX.AppSetting) => {
       void updateRemoteLyric(text)
     }
   })
-
-
-  global.app_event.on('play', play)
-  global.app_event.on('pause', pause)
-  global.app_event.on('stop', stop)
-  global.app_event.on('error', pause)
-  global.app_event.on('musicToggled', stop)
-  global.app_event.on('lyricUpdated', setLyric)
 }

@@ -1,4 +1,4 @@
-import { Platform, ToastAndroid, BackHandler, Linking, Dimensions, Alert, Appearance, PermissionsAndroid, AppState, StyleSheet, type ScaledSize } from 'react-native'
+import { Platform, NativeModules, ToastAndroid, BackHandler, Linking, Dimensions, Alert, Appearance, PermissionsAndroid, AppState, StyleSheet, type ScaledSize } from 'react-native'
 // import ExtraDimensions from 'react-native-extra-dimensions-android'
 import Clipboard from '@react-native-clipboard/clipboard'
 import { storageDataPrefix } from '@/config/constant'
@@ -24,8 +24,7 @@ export const getDeviceLanguage = async() => {
 
 
 export const isAndroid = Platform.OS === 'android'
-// @ts-expect-error
-export const osVer = Platform.constants.Release as string
+export const osVer = Platform.OS == 'android' ? Platform.constants.Release : String(Platform.Version)
 
 export const isActive = () => AppState.currentState == 'active'
 
@@ -55,9 +54,12 @@ export const TEMP_FILE_PATH = temporaryDirectoryPath + '/tempFile'
 //   // return windowSize
 // }
 
-export const checkStoragePermissions = async() => Number(Platform.Version) >= 30
-  ? isExternalStorageManager()
-  : PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE)
+export const checkStoragePermissions = async() => {
+  if (Platform.OS == 'ios') return true
+  return Number(Platform.Version) >= 30
+    ? isExternalStorageManager()
+    : PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE)
+}
 
 let storageRequest: Promise<boolean | null> | undefined
 
@@ -122,6 +124,10 @@ const requestStoragePermissionInternal = async(): Promise<boolean | null> => {
  * @param position 位置
  */
 export const toast = (message: string, duration: 'long' | 'short' = 'short', position: 'top' | 'center' | 'bottom' = 'bottom') => {
+  if (Platform.OS == 'ios') {
+    NativeModules.QMSystem.showToast(message, duration == 'long' ? 3.5 : 2)
+    return
+  }
   let _duration
   switch (duration) {
     case 'long':
@@ -260,6 +266,7 @@ export const clipboardWriteText = (str: string) => {
 
 const permissionPrompts = new Map<string, Promise<void>>()
 const checkPlaybackPermission = async(battery: boolean): Promise<void> => {
+  if (!isAndroid) return
   const key = battery ? storageDataPrefix.ignoringBatteryOptimizationTipEnable : storageDataPrefix.notificationTipEnable
   const existing = permissionPrompts.get(key)
   if (existing) return existing

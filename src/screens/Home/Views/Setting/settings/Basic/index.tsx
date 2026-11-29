@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { Platform } from 'react-native'
 
 import Section from '../../components/Section'
 import Language from './Language'
@@ -20,7 +21,7 @@ export default memo(() => {
       <IsAutoHidePlayBar />
       <IsHomePageScroll />
       <IsAllowProgressBarSeek />
-      <IsUseSystemFileSelector />
+      {Platform.OS == 'android' && <IsUseSystemFileSelector />}
       <IsAlwaysKeepStatusbarHeight />
       <ShareType />
     </Section>

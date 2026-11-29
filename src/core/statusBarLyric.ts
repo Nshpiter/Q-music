@@ -16,7 +16,7 @@ const native = NativeModules.StatusBarLyricModule as {
 
 // 自动接入；仅应用退出时停止推送，不依赖设置页或历史开关值。
 let active = true
-const enabled = () => active
+const enabled = () => active && !!native
 const ignoreError = (error: unknown) => { console.warn('Status bar lyrics:', error) }
 
 // 事件用于触发复查；界面状态与曲目缓存可能晚于原生播放事件更新。
@@ -42,7 +42,7 @@ export const syncStatusBarLyricPlayback = async() => {
   } catch (error) { ignoreError(error) }
 }
 
-export const getStatusBarLyricStatus = async(): Promise<StatusBarLyricStatus> => native.getStatus().catch(() => 'unavailable')
+export const getStatusBarLyricStatus = async(): Promise<StatusBarLyricStatus> => native ? native.getStatus().catch(() => 'unavailable') : 'unsupported'
 
 export const setStatusBarLyricOptions = () => {
   if (!enabled()) return
@@ -68,6 +68,7 @@ export const setStatusBarLyric = async(lyric: string, translation = '', roma = '
 }
 
 export const enableStatusBarLyric = async(value: boolean): Promise<StatusBarLyricStatus> => {
+  if (!native) return 'unsupported'
   active = value
   playbackRequest++
   songRequest++

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import Section from '../components/Section'
 import Theme from './Theme'
 import FontSize from './Basic/FontSize'
@@ -8,5 +9,5 @@ import { useI18n } from '@/lang'
 
 export default () => {
   const t = useI18n()
-  return <Section title={t('setting_appearance')}><DisplayMode /><LargeScreenNavigation /><PredictiveBack /><Theme /><FontSize /></Section>
+  return <Section title={t('setting_appearance')}><DisplayMode /><LargeScreenNavigation />{Platform.OS == 'android' && <PredictiveBack />}<Theme /><FontSize /></Section>
 }

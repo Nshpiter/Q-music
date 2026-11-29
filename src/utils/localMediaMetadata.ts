@@ -1,16 +1,14 @@
-import { temporaryDirectoryPath, readDir, unlink, extname } from '@/utils/fs'
-import { readPic as _readPic } from 'react-native-local-media-metadata'
-export {
-  type MusicMetadata,
-  type MusicMetadataFull,
-  readMetadata,
-  writeMetadata,
-  writePic,
-  readLyric,
-  writeLyric,
-} from 'react-native-local-media-metadata'
+import { temporaryDirectoryPath, readDir, unlink, extname, resolveDocumentPath } from '@/utils/fs'
+import * as media from 'react-native-local-media-metadata'
+export type { MusicMetadata, MusicMetadataFull } from 'react-native-local-media-metadata'
 
-let cleared = false
+export const readMetadata = async(path: string) => media.readMetadata(resolveDocumentPath(path))
+export const readLyric = async(path: string, sidecar = true) => media.readLyric(resolveDocumentPath(path), sidecar)
+export const writeMetadata = async(path: string, info: media.MusicMetadata, overwrite = false) => media.writeMetadata(resolveDocumentPath(path), info, overwrite)
+export const writePic = async(path: string, picture: string) => media.writePic(resolveDocumentPath(path), picture)
+export const writeLyric = async(path: string, lyric: string) => media.writeLyric(resolveDocumentPath(path), lyric)
+
+let clearingCache: Promise<void> | undefined
 const picCachePath = temporaryDirectoryPath + '/local-media-metadata'
 
 export const scanAudioFiles = async(dirPath: string) => {
@@ -24,12 +22,12 @@ export const scanAudioFiles = async(dirPath: string) => {
 
 const clearPicCache = async() => {
   await unlink(picCachePath)
-  cleared = true
 }
 
 export const readPic = async(dirPath: string): Promise<string> => {
-  if (!cleared) await clearPicCache()
-  return _readPic(dirPath, picCachePath)
+  clearingCache ??= clearPicCache().catch(error => { clearingCache = undefined; throw error })
+  await clearingCache
+  return media.readPic(resolveDocumentPath(dirPath), picCachePath)
 }
 
 // export interface MusicMetadata {

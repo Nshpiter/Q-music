@@ -1,4 +1,4 @@
-import { StyleSheet, View } from 'react-native'
+import { Platform, StyleSheet, View } from 'react-native'
 import { useState } from 'react'
 import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
@@ -34,7 +34,7 @@ export default () => {
     {groups.map(group => <View key={group.title} style={styles.group}>
       <Text size={12} style={styles.groupTitle} color={theme['q-text-secondary']}>{t(group.title)}</Text>
       <View style={[styles.card, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
-        {group.items.map(([id, icon], index) => <Button key={id} pressScale={0.985} onPress={() => { selectSettingSection(id as SettingScreenIds) }} style={styles.row}>
+        {group.items.filter(([id]) => Platform.OS == 'android' || id != 'background').map(([id, icon], index) => <Button key={id} pressScale={0.985} onPress={() => { selectSettingSection(id as SettingScreenIds) }} style={styles.row}>
           <View style={[styles.iconBadge, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}>
             <Icon accessible={false} name={icon} rawSize={18} color={theme['q-text-secondary']} />
           </View>

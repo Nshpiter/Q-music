@@ -1,21 +1,26 @@
 import RNFS from 'react-native-fs'
+import { Platform } from 'react-native'
 import settingState from '@/store/setting/state'
 import { updateSetting } from '@/core/common'
 import { requestStoragePermission } from '@/utils/tools'
+import { resolveDocumentPath } from '@/utils/fs'
 
-export const DEFAULT_DOWNLOAD_DIRECTORY = `${RNFS.ExternalStorageDirectoryPath}/Music/QMusic`
+const storageRoot = Platform.OS == 'ios' ? RNFS.DocumentDirectoryPath : RNFS.ExternalStorageDirectoryPath
+export const DEFAULT_DOWNLOAD_DIRECTORY = `${storageRoot}/Music/QMusic`
 
 export const normalizeDownloadDirectory = (path: string) => {
   const value = path.trim().replace(/\/+$/, '')
   // 文件夹选择器返回本地绝对路径；content URI 不能交给 RNFS 的移动文件接口。
   if (!value.startsWith('/') || value.includes('\\') || /[\u0000-\u001f]/.test(value) || value.split('/').some(part => part == '..' || part == '.')) throw new Error('download_directory_invalid') // eslint-disable-line no-control-regex
-  return value.replace(/\/{2,}/g, '/')
+  const normalized = value.replace(/\/{2,}/g, '/')
+  if (Platform.OS == 'ios' && normalized != storageRoot && !normalized.startsWith(storageRoot + '/')) throw new Error('download_directory_invalid')
+  return normalized
 }
 
 export const getDownloadDirectory = () => {
   const selected = settingState.setting['download.directory']
   if (!selected) return DEFAULT_DOWNLOAD_DIRECTORY
-  try { return normalizeDownloadDirectory(selected) } catch { return DEFAULT_DOWNLOAD_DIRECTORY }
+  try { return normalizeDownloadDirectory(Platform.OS == 'ios' ? resolveDocumentPath(selected) : selected) } catch { return DEFAULT_DOWNLOAD_DIRECTORY }
 }
 
 export const saveDownloadDirectory = async(path: string) => {

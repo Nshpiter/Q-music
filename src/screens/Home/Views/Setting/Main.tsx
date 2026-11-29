@@ -1,4 +1,5 @@
 import { forwardRef, memo, useImperativeHandle, useMemo } from 'react'
+import { Platform } from 'react-native'
 
 import Basic from './settings/Basic'
 import Cloud from './settings/Cloud'
@@ -19,7 +20,7 @@ import Download from './settings/Download'
 import SettingSearchTarget from './SettingSearchTarget'
 import { selectSettingSection, useSettingSection, useSettingTarget } from '@/store/setting/navigation'
 
-export const SETTING_SCREENS = [
+const screens = [
   'overview',
   'appearance',
   'sources',
@@ -38,7 +39,8 @@ export const SETTING_SCREENS = [
   'about',
 ] as const
 
-export type SettingScreenIds = typeof SETTING_SCREENS[number] | 'lyric_desktop'
+export type SettingScreenIds = typeof screens[number] | 'lyric_desktop'
+export const SETTING_SCREENS = Platform.OS == 'ios' ? screens.filter(id => id != 'background') : screens
 
 // interface MainProps {
 //   onUpdateActiveId: (id: string) => void

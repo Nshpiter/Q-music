@@ -29,7 +29,7 @@ function load(file, dependencies, globals = {}) {
   return context.exports
 }
 let rawCookie = 'uin=123; qm_keyst=test-key; MUSIC_U=test-netease; __csrf=test-csrf'
-const cookies = load('core/musicAccount/cookies.ts', { 'react-native': { NativeModules: { UtilsModule: { getWebCookie: async () => rawCookie } } } })
+const cookies = load('core/musicAccount/cookies.ts', { 'react-native': { Platform: { OS: 'android' }, NativeModules: { UtilsModule: { getWebCookie: async () => rawCookie } } } })
 let secret
 const encryption = load('utils/musicSdk/wy/utils/crypto.js', {
   'react-native-quick-base64': { btoa: text => Buffer.from(text).toString('base64') },

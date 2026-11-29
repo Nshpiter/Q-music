@@ -1,7 +1,7 @@
 import { useRef, useImperativeHandle, forwardRef, useState } from 'react'
 import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
 import Text from '@/components/common/Text'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 import { TEMP_FILE_PATH, createStyle, toast } from '@/utils/tools'
 import {
   readMetadata,
@@ -126,6 +126,7 @@ export default forwardRef<MetadataEditType, MetadataEditProps>((props, ref) => {
         >
           <View style={styles.renameContent}>
             <Text style={styles.title}>{global.i18n.t('metadata_edit_modal_title')}</Text>
+            {Platform.OS == 'ios' && <Text size={12}>{global.i18n.t('metadata_edit_library_only')}</Text>}
             <MetadataForm ref={metadataFormRef} />
           </View>
         </ConfirmAlert>

@@ -1,13 +1,12 @@
 import RNFS from 'react-native-fs'
+import { Platform } from 'react-native'
 import {
   Dirs,
   FileSystem,
   AndroidScoped,
-  type OpenDocumentOptions,
-  type Encoding,
-  type HashAlgorithm,
   getExternalStoragePaths as _getExternalStoragePaths,
-} from 'react-native-file-system'
+} from './storageBackend'
+import type { Encoding, HashAlgorithm, OpenDocumentOptions } from 'react-native-file-system'
 
 export type {
   FileType,
@@ -20,6 +19,11 @@ export const extname = (name: string) => name.lastIndexOf('.') > 0 ? name.substr
 export const temporaryDirectoryPath = Dirs.CacheDir
 export const externalStorageDirectoryPath = Dirs.SDCardDir
 export const privateStorageDirectoryPath = Dirs.DocumentDir
+
+// iOS 原位更新会改变应用容器的 UUID，已保存的文件仍位于当前 Documents 下。
+export const resolveDocumentPath = (path: string) => Platform.OS == 'ios'
+  ? path.replace(/^.*\/Containers\/Data\/Application\/[a-f\d-]{36}\/Documents(?=\/|$)/i, Dirs.DocumentDir)
+  : path
 
 export const getExternalStoragePaths = async(is_removable?: boolean) => _getExternalStoragePaths(is_removable)
 

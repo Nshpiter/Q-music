@@ -283,12 +283,14 @@ if (!mobile) {
 }
 
 if (mobile) {
-  test('安卓微信凭证进入真实请求路径，切换身份后拒绝导入', async () => {
+  for (const os of ['android', 'ios']) test(`${os} 微信凭证进入真实请求路径，切换身份后拒绝导入`, async () => {
     let current = { login_type: '2', wxuin: '9876', qm_keyst: 'W_X_key', uin: '1234' }
     const cookies = load(`${base}/cookies.ts`, {
       './qqCredentials': qq,
       './qqImportedSession': { getQQImportedCookies: async () => null },
-      'react-native': { NativeModules: { UtilsModule: { getWebCookie: async () => Object.entries(current).map(([k, v]) => `${k}=${v}`).join('; ') } } },
+      'react-native': { Platform: { OS: os }, NativeModules: os === 'ios'
+        ? { MusicCredentialModule: { readMusicSession: async provider => { assert.equal(provider, 'tx'); return { ...current } } } }
+        : { UtilsModule: { getWebCookie: async () => Object.entries(current).map(([k, v]) => `${k}=${v}`).join('; ') } } },
     })
     let comm
     const requests = load(`${base}/requests.ts`, { './cookies': cookies, './qqCredentials': qq, '@/utils/musicSdk/wy/utils/crypto': {} }, {

@@ -1,5 +1,5 @@
 import { useState, useRef, forwardRef, useImperativeHandle } from 'react'
-import { Platform } from 'react-native'
+import { NativeModules, Platform } from 'react-native'
 // import { StyleSheet, View, Text, StatusBar, ScrollView } from 'react-native'
 
 // import { useGetter, useDispatch } from '@/store'
@@ -53,7 +53,14 @@ export default forwardRef<ChoosePathType, ChoosePathProps>(({
 
   useImperativeHandle(ref, () => ({
     show(options) {
-      if (!settingState.setting['common.useSystemFileSelector'] || options.dirOnly) {
+      if (Platform.OS == 'ios' && options.isPersist && options.dirOnly) {
+        const picker = NativeModules.QMFiles as { pickAudio: () => Promise<string | null> }
+        void picker.pickAudio().then(path => {
+          if (path && !isUnmounted.current) onConfirm(path)
+        }).catch((error: Error) => { if (!isUnmounted.current) toast(error.message, 'long') })
+        return
+      }
+      if ((Platform.OS != 'ios' && !settingState.setting['common.useSystemFileSelector']) || options.dirOnly) {
         // if (options.isPersist) {
         void handleOpenExternalStorage(options)
         // } else {
@@ -78,6 +85,10 @@ export default forwardRef<ChoosePathType, ChoosePathProps>(({
         }).catch(err => {
           if (isUnmounted.current) return
           log.warn('open document failed: ' + err.message)
+          if (Platform.OS == 'ios') {
+            toast(String(err.message), 'long')
+            return
+          }
           void confirmDialog({
             message: t('storage_file_no_select_file_failed_tip'),
             bgClose: false,

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import type { ComponentType } from 'react'
 import type { SettingScreenIds } from './Main'
 import type { SettingLabel } from './searchMatch'
@@ -73,7 +74,7 @@ interface SettingSearchItem {
 }
 
 // 搜索结果复用原设置控件，避免维护两套保存逻辑。
-export const SETTINGS_SEARCH_ITEMS: SettingSearchItem[] = [
+const items: SettingSearchItem[] = [
   { id: 'Player/PlaybackFallback', title: 'playback_fallback_title', section: 'player', keywords: '智能 换源 降级 降音质 跨平台 平台优先级 策略 順序 換源 降級 音質 fallback quality priority', component: PlaybackFallback },
   { id: 'LyricDesktop', title: 'setting_lyric_desktop', section: 'lyrics', keywords: '悬浮歌词 桌面歌词 懸浮歌詞 桌面歌詞 overlay floating lyric', component: LyricDesktop, standalone: true },
   { id: 'Theme/LiquidGlass', title: 'setting_liquid_glass', section: 'appearance', keywords: '液态玻璃 液態玻璃 底栏 底欄 迷你 播放条 卡顿 卡頓 性能 glass blur performance', component: LiquidGlass },
@@ -135,3 +136,6 @@ export const SETTINGS_SEARCH_ITEMS: SettingSearchItem[] = [
   { id: 'Version', title: 'setting_version', section: 'version', keywords: '升级 更新 版本 升級 update mirror 镜像 鏡像', component: Control50, standalone: true },
   { id: 'About', title: 'setting_about', section: 'about', keywords: '帮助 帮助说明 幫助 關於 开源 開源 help', component: Control51, standalone: true },
 ]
+
+const androidOnly = new Set(['LyricDesktop', 'Basic/PredictiveBack', 'Basic/IsUseSystemFileSelector', 'Player/StatusBarLyric', 'Player/IsShowBluetoothLyric', 'Player/IsShowBluetoothFullLyric'])
+export const SETTINGS_SEARCH_ITEMS = Platform.OS == 'ios' ? items.filter(item => item.section != 'background' && !androidOnly.has(item.id)) : items

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import Section from '../components/Section'
 import LyricFontSelector from '@/components/player/LyricFontSelector'
 import IsShowLyricTranslation from './Player/IsShowLyricTranslation'
@@ -13,7 +14,9 @@ export default () => {
   const t = useI18n()
   return <>
     <Section title={t('setting_lyrics')}><LyricFontSelector /><IsShowLyricTranslation /><IsShowLyricRoma /><IsS2T /></Section>
-    <Section title={t('setting_lyrics_external')}><StatusBarLyric /><IsShowBluetoothLyric /><IsShowBluetoothFullLyric /></Section>
-    <LyricDesktop />
+    {Platform.OS == 'android' && <>
+      <Section title={t('setting_lyrics_external')}><StatusBarLyric /><IsShowBluetoothLyric /><IsShowBluetoothFullLyric /></Section>
+      <LyricDesktop />
+    </>}
   </>
 }
