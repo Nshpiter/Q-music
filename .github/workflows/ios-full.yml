@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - name: Install mobile dependencies
         run: npm ci --legacy-peer-deps --no-audit --no-fund
+      - name: Test iOS source and crypto runtime
+        run: bash scripts/test-ios-source-runtime.sh
       - name: Cache Pod downloads
         uses: actions/cache@v4
         with:
@@ -45,7 +47,10 @@ jobs:
           xcrun simctl bootstatus "$udid" -b
           xcodebuild test -workspace LxMusicMobile.xcworkspace -scheme LxMusicMobile -configuration Release \
             -destination "id=$udid" -parallel-testing-enabled NO -jobs 3 -quiet \
-            -resultBundlePath "$RUNNER_TEMP/smoke.xcresult"
+            -resultBundlePath "$RUNNER_TEMP/smoke.xcresult" ENTRY_FILE=ios/LxMusicMobileTests/client.js || {
+              xcrun simctl spawn "$udid" log show --last 3m --style compact --predicate 'process == "LxMusicMobile" AND (messageType == error OR messageType == fault)' | tail -160
+              exit 1
+            }
       - name: Archive mobile client for self-signing
         working-directory: ios
         run: |

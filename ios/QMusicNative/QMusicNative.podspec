@@ -7,7 +7,8 @@ Pod::Spec.new do |s|
   s.author = 'Nshpiter'
   s.source = { :git => 'https://github.com/Nshpiter/Q-music.git', :tag => "v#{s.version}" }
   s.platform = :ios, '15.0'
-  s.source_files = '**/*.{h,m,mm}'
-  s.frameworks = 'JavaScriptCore', 'Security', 'AVFoundation', 'MediaPlayer', 'UniformTypeIdentifiers', 'WebKit'
+  s.source_files = '**/*.{h,m,mm,swift}'
+  s.swift_version = '5.0'
+  s.frameworks = 'JavaScriptCore', 'Security', 'AVFoundation', 'MediaPlayer', 'UniformTypeIdentifiers', 'WebKit', 'ShazamKit', 'CoreText'
   s.dependency 'React-Core'
 end

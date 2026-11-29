@@ -50,3 +50,35 @@ patch(metadataManager,
 patch(metadataManager,
   '        updatePlayback(isPlaying);',
   '        updatePlayback(Utils.isPlaying(playback.getState()));')
+
+// 此分支的 JS 封装按 Android 毫秒读取时间，AVPlayer 提供的单位是秒。
+const trackPlayerNative = 'react-native-track-player/ios/RNTrackPlayer/RNTrackPlayer.swift'
+for (const time of ['duration', 'bufferedPosition', 'currentTime']) {
+  patch(trackPlayerNative, `resolve(player.${time})`,
+    `resolve(player.${time}.isFinite ? player.${time} * 1000 : 0)`)
+}
+
+// iOS 的系统媒体信息更新只有 metadata 参数，且必须结束桥接 Promise。
+const trackPlayerJS = 'react-native-track-player/lib/trackPlayer.js'
+patch(trackPlayerJS,
+  '    return TrackPlayer.updateNowPlayingMetadata(metadata, playing);',
+  "    if (react_native_1.Platform.OS === 'ios') return TrackPlayer.updateNowPlayingMetadata(metadata);\n" +
+  '    return TrackPlayer.updateNowPlayingMetadata(metadata, playing);')
+patch(trackPlayerNative,
+  '        Metadata.update(for: player, with: metadata)\n    }',
+  '        Metadata.update(for: player, with: metadata)\n        resolve(NSNull())\n    }')
+patch(trackPlayerNative,
+  '        player.nowPlayingInfoController.clear()\n    }',
+  '        player.nowPlayingInfoController.clear()\n        resolve(NSNull())\n    }')
+
+// 空封面和包含中文或空格的本地文件都可能从 React Native 传入。
+const mediaURL = 'react-native-track-player/ios/RNTrackPlayer/Models/MediaURL.swift'
+patch(mediaURL,
+  'var url = localObject["uri"] as? String ?? localObject["url"] as! String',
+  'guard var url = (localObject["uri"] ?? localObject["url"]) as? String else { return nil }')
+patch(mediaURL,
+  'let url = object as! String\n            isLocal = url.lowercased().hasPrefix("file://")\n            value = RCTConvert.nsurl(url)',
+  'guard let url = object as? String, !url.isEmpty else { return nil }\n' +
+  '            isLocal = url.lowercased().hasPrefix("file://") || url.hasPrefix("/")\n' +
+  '            guard let resolved = RCTConvert.nsurl(url) else { return nil }\n' +
+  '            value = resolved')

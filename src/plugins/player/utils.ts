@@ -1,4 +1,5 @@
 import TrackPlayer, { Capability, Event, RepeatMode, State } from 'react-native-track-player'
+import { Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import { playMusic as handlePlayMusic, cancelPlayMusic } from './playList'
 import { existsFile, moveFile, privateStorageDirectoryPath, temporaryDirectoryPath } from '@/utils/fs'
@@ -137,15 +138,23 @@ export interface NowPlayingTitles {
 }
 export const updateNowPlayingTitles = async(titles: NowPlayingTitles) => {
   console.log('set playing titles', titles)
+  if (Platform.OS === 'ios') {
+    // iOS 通过同一个 Now Playing 接口局部更新锁屏标题。
+    return TrackPlayer.updateNowPlayingMetadata(titles as Parameters<typeof TrackPlayer.updateNowPlayingMetadata>[0], false)
+  }
   return TrackPlayer.updateNowPlayingTitles(titles)
 }
 
 export const resetPlay = async() => Promise.all([setPause(), setCurrentTime(0)])
 
-export const isCached = async(url: string) => TrackPlayer.isCached(url)
-export const getCacheSize = async() => TrackPlayer.getCacheSize()
-export const clearCache = async() => TrackPlayer.clearCache()
+// ExoPlayer 有独立的媒体缓存；iOS 的缓存由应用的资源缓存目录统一统计和清理。
+export const isCached = async(url: string) => Platform.OS === 'android' && TrackPlayer.isCached(url)
+export const getCacheSize = async() => Platform.OS === 'android' ? TrackPlayer.getCacheSize() : 0
+export const clearCache = async() => {
+  if (Platform.OS === 'android') await TrackPlayer.clearCache()
+}
 export const migratePlayerCache = async() => {
+  if (Platform.OS !== 'android') return
   const newCachePath = privateStorageDirectoryPath + '/TrackPlayer'
   if (await existsFile(newCachePath)) return
   const oldCachePath = temporaryDirectoryPath + '/TrackPlayer'
