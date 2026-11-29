@@ -1,4 +1,6 @@
 import { getFavoriteListId } from '@/core/localFavorite'
+import { Platform } from 'react-native'
+import { getCurrentTrack } from '@/plugins/player/playList'
 import { playbackSession } from './session'
 import { isInitialized, initial as playerInitial, isEmpty, setPause, setPlay, setResource, setStop, initTrackInfo } from '@/plugins/player'
 import {
@@ -744,12 +746,22 @@ export const playPrev = async(isAutoToggle = false): Promise<void> => {
 export const play = () => {
   if (playerState.isPlayPending) return
   global.lx.isPlayedStop = false
-  playbackRecovery.begin()
+  const token = playbackRecovery.begin()
   playbackRecovery.resetFailures()
-  if (playerState.playMusicInfo.musicInfo == null) return
+  const selected = playerState.playMusicInfo.musicInfo
+  if (!selected) return
   if (!isInitialized()) { void handlePlay(); return }
+  if (Platform.OS == 'ios') {
+    // iOS 为切歌保留原生队列，加载中暂停时原生曲目可能仍是上一首。
+    void getCurrentTrack().catch(() => null).then(track => {
+      if (!playbackRecovery.isCurrent(token) || playerState.playMusicInfo.musicInfo !== selected) return
+      if (track?.musicId === selected.id && !isEmpty(String(track.id))) void setPlay()
+      else if (createGettingUrlId(selected) != global.lx.gettingUrlId) void handlePlay()
+    })
+    return
+  }
   if (isEmpty()) {
-    if (createGettingUrlId(playerState.playMusicInfo.musicInfo) != global.lx.gettingUrlId) setMusicUrl(playerState.playMusicInfo.musicInfo)
+    if (createGettingUrlId(selected) != global.lx.gettingUrlId) setMusicUrl(selected)
     return
   }
   void setPlay()

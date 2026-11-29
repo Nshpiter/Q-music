@@ -9,11 +9,12 @@ import { setNavActiveId } from '@/core/common'
 import { buildLocalMusicInfoByFilePath } from '@/screens/Home/Views/Mylist/MyList/listAction'
 import { getCurrentTrack } from '@/plugins/player/playList'
 import { playAllFromPage } from '@/core/player/selection'
-import { playNext } from '@/core/player/player'
-import { setCurrentTime, setPause } from '@/plugins/player'
+import { play, pause, playNext, stop } from '@/core/player/player'
+import { setCurrentTime } from '@/plugins/player'
 import { setLyric, play as playLyric, useLrcPlay, pause as pauseLyric } from '@/plugins/lyric'
 import { getBootLog } from '@/utils/bootLog'
 import commonState from '@/store/common/state'
+import playerState from '@/store/player/state'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const diagnosticPath = FS.DocumentDirectoryPath + '/ios-smoke-progress.txt'
@@ -46,6 +47,19 @@ function wav() {
 }
 
 let observedLyric = ''
+async function waitForSong(song, staleSong) {
+  try {
+    await until(async() => {
+      const track = await getCurrentTrack()
+      const state = await TrackPlayer.getState()
+      if (staleSong && track?.musicId === staleSong.id && state === State.Playing) throw new Error('恢复时播放了上一首')
+      return track?.musicId === song.id && state === State.Playing
+    }, '无法播放或切换至 ' + song.name)
+  } catch (error) {
+    const current = await getCurrentTrack()
+    throw new Error(String(error) + ' state=' + await TrackPlayer.getState() + ' current=' + current?.title + ' queue=' + (await TrackPlayer.getQueue()).length)
+  }
+}
 async function exerciseClient() {
   await until(() => !!commonState.componentIds.home, '首页组件未完成挂载')
   clearInterval(startupTrace)
@@ -58,23 +72,20 @@ async function exerciseClient() {
   setNavActiveId('nav_setting')
   const sample = wav()
   const songs = []
-  for (const name of ['第一首 sample.wav', '第二首 sample.wav']) {
+  for (const name of ['第一首 sample.wav', '第二首 sample.wav', '第三首 sample.wav']) {
     const path = FS.DocumentDirectoryPath + '/' + name
     await FS.writeFile(path, sample, 'base64')
     songs.push(buildLocalMusicInfoByFilePath({ path, name }))
   }
   await playAllFromPage('ios-local-playback', songs, true)
-  for (const [index, song] of songs.entries()) {
-    await mark('playing ' + song.name)
-    if (index) await playNext()
-    try {
-      await until(async() => (await getCurrentTrack())?.musicId === song.id &&
-        await TrackPlayer.getState() === State.Playing, '无法播放或切换至 ' + song.name)
-    } catch (error) {
-      const current = await getCurrentTrack()
-      throw new Error(String(error) + ' state=' + await TrackPlayer.getState() + ' current=' + current?.title + ' queue=' + (await TrackPlayer.getQueue()).length)
-    }
-  }
+  await mark('playing first track')
+  await waitForSong(songs[0])
+  await mark('pause while selecting second track, then resume')
+  await playNext()
+  await pause()
+  if (playerState.playMusicInfo.musicInfo?.id !== songs[1].id || (await getCurrentTrack())?.musicId !== songs[0].id) throw new Error('未进入选中第二首、原生仍保留第一首的状态')
+  play()
+  await waitForSong(songs[1], songs[0])
   const duration = await TrackPlayer.getDuration()
   await mark('duration ' + duration)
   if (Math.abs(duration - 8) > 0.1) throw new Error('音频时长单位有误 ' + duration)
@@ -83,9 +94,20 @@ async function exerciseClient() {
   setLyric('[00:00.00]第一行\n[00:02.00]第二行')
   playLyric((await TrackPlayer.getPosition()) * 1000)
   await until(() => observedLyric === '第二行', '播放器歌词未推进至第二行')
-  await setPause()
+  await pause()
   pauseLyric()
   await until(async() => await TrackPlayer.getState() === State.Paused, '播放器未暂停')
+  await mark('resume second track and let it end naturally')
+  play()
+  await waitForSong(songs[1])
+  await setCurrentTime(7)
+  await waitForSong(songs[2])
+  await mark('stop third track and restart')
+  await stop()
+  await until(async() => await TrackPlayer.getState() === State.Paused && (await TrackPlayer.getPosition()) < 0.2, '显式停止未归零')
+  play()
+  await waitForSong(songs[2])
+  await pause()
 }
 
 let exerciseStarted = false

@@ -61,6 +61,8 @@ function harness() {
   const playbackSession = new PlaybackSession()
   const common = { [mobile ? '@/core/localFavorite' : '@renderer/core/localFavorite']: { getFavoriteListId: () => 'love' }, './session': { playbackSession }, './recovery': recovery, './utils': { filterList: (...args) => filter(...args) } }
   const dep = mobile ? {
+    'react-native': { Platform: { OS: 'android' } },
+    '@/plugins/player/playList': {},
     '@/utils/data': { savePlayInfo: async info => { savedPlayInfo.push(info) } },
     ...common, '@/store/player/action': { updatePlayIndex: (_, index) => { state.playInfo.playerPlayIndex = index } }, '@/plugins/player': plugins, '@/core/player/playStatus': { setStatusText: val => { status = val }, setIsPlayPending: val => { state.isPlayPending = val } },
     '@/store/player/state': state, '@/store/setting/state': { setting }, '@/core/player/playInfo': info,
