@@ -14,6 +14,11 @@ concurrency:
 
 jobs:
   build:
+    name: iPhone ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [simulator, device]
     runs-on: macos-15
     timeout-minutes: 85
     env:
@@ -29,6 +34,7 @@ jobs:
       - name: Install mobile dependencies
         run: npm ci --legacy-peer-deps --no-audit --no-fund
       - name: Test iOS source and crypto runtime
+        if: matrix.target == 'simulator'
         run: bash scripts/test-ios-source-runtime.sh
       - name: Cache Pod downloads
         uses: actions/cache@v4
@@ -39,6 +45,7 @@ jobs:
         working-directory: ios
         run: pod install
       - name: Test bundled client on iPhone simulator
+        if: matrix.target == 'simulator'
         working-directory: ios
         run: |
           set -euo pipefail
@@ -48,16 +55,19 @@ jobs:
           xcodebuild test -workspace LxMusicMobile.xcworkspace -scheme LxMusicMobile -configuration Release \
             -destination "id=$udid" -parallel-testing-enabled NO -jobs 3 -quiet \
             -resultBundlePath "$RUNNER_TEMP/smoke.xcresult" ENTRY_FILE=ios/LxMusicMobileTests/client.js || {
-              xcrun simctl spawn "$udid" log show --last 3m --style compact --predicate 'process == "LxMusicMobile" AND (messageType == error OR messageType == fault)' | tail -160
+              xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/smoke.xcresult" || true
+              xcrun xcresulttool get test-results test-details --path "$RUNNER_TEMP/smoke.xcresult" --test-id 'LxMusicMobileTests/testBundledMobileClientReachesHome()' || true
+              xcrun simctl spawn "$udid" log show --last 4m --style compact --predicate 'process == "LxMusicMobile" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "JavaScript" OR eventMessage CONTAINS[c] "exception")' | tail -160 || true
               exit 1
             }
       - name: Archive mobile client for self-signing
+        if: matrix.target == 'device'
         working-directory: ios
         run: |
           set -euo pipefail
           xcodebuild build -workspace LxMusicMobile.xcworkspace -scheme LxMusicMobile -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios-device" -jobs 3 -quiet \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ENTRY_FILE=index.js
           app="$RUNNER_TEMP/ios-device/Build/Products/Release-iphoneos/LxMusicMobile.app"
           xcrun lipo "$app/LxMusicMobile" -verify_arch arm64
           /usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -Fx iPhoneOS
@@ -71,6 +81,7 @@ jobs:
           ditto -c -k --keepParent Payload "Q-music-iOS-$version.ipa"
           shasum -a 256 *.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
+        if: matrix.target == 'device'
         with:
           name: Q-music-iPhone
           path: |
@@ -78,7 +89,7 @@ jobs:
             ${{ runner.temp }}/mobile-ipa/SHA256SUMS.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() && matrix.target == 'simulator'
         with:
           name: iPhone-diagnostics
           path: ${{ runner.temp }}/smoke.xcresult
