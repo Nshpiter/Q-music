@@ -17,7 +17,7 @@ export default () => {
   const hideDock = !wide && keyboardShown
   return (
     <DockInsetContext.Provider value={wide || hideDock ? 0 : dockHeight}>
-      <View style={styles.shell}>
+      <View testID="qmusic-mobile-home" style={styles.shell}>
         {navigationPosition == 'left' ? <Aside /> : null}
         <View style={styles.main}>
           <Content />

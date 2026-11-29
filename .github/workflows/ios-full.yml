@@ -1,0 +1,80 @@
+name: Build Q-music mobile for iPhone
+on:
+  push:
+    branches: [ios-local-preview]
+    paths: ['ios/**', 'src/**', 'scripts/**', '*.js', 'package*.json', '.github/workflows/ios-full.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qmusic-mobile-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 85
+    env:
+      RCT_NEW_ARCH_ENABLED: '0'
+      NO_FLIPPER: '1'
+      COCOAPODS_DISABLE_STATS: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install mobile dependencies
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
+      - name: Cache Pod downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: qmusic-ios-pods-v1-${{ runner.arch }}-${{ hashFiles('package-lock.json','ios/Podfile') }}
+      - name: Resolve Xcode workspace
+        working-directory: ios
+        run: pod install
+      - name: Test bundled client on iPhone simulator
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(i["udid"] for r in sorted(d,reverse=True) if ".iOS-" in r for i in d[r] if i["name"].startswith("iPhone") and i["isAvailable"]))')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild test -workspace LxMusicMobile.xcworkspace -scheme LxMusicMobile -configuration Release \
+            -destination "id=$udid" -parallel-testing-enabled NO -jobs 3 -quiet \
+            -resultBundlePath "$RUNNER_TEMP/smoke.xcresult"
+      - name: Archive mobile client for self-signing
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild build -workspace LxMusicMobile.xcworkspace -scheme LxMusicMobile -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios-device" -jobs 3 -quiet \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          app="$RUNNER_TEMP/ios-device/Build/Products/Release-iphoneos/LxMusicMobile.app"
+          xcrun lipo "$app/LxMusicMobile" -verify_arch arm64
+          /usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -Fx iPhoneOS
+          test -s "$app/main.jsbundle"
+          test -s "$app/user-api-preload.js"
+          test -s "$app/icomoon.ttf"
+          mkdir -p "$RUNNER_TEMP/mobile-ipa/Payload"
+          ditto "$app" "$RUNNER_TEMP/mobile-ipa/Payload/LxMusicMobile.app"
+          version=$(node -p "require('../package.json').version")
+          cd "$RUNNER_TEMP/mobile-ipa"
+          ditto -c -k --keepParent Payload "Q-music-iOS-$version.ipa"
+          shasum -a 256 *.ipa > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Q-music-iPhone
+          path: |
+            ${{ runner.temp }}/mobile-ipa/*.ipa
+            ${{ runner.temp }}/mobile-ipa/SHA256SUMS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: iPhone-diagnostics
+          path: ${{ runner.temp }}/smoke.xcresult
+          if-no-files-found: ignore
