@@ -13,6 +13,7 @@ import SettingPopup, { type SettingPopupType } from '../../components/SettingPop
 import { useStatusbarHeight } from '@/store/common/hook'
 import Btn from './Btn'
 import TimeoutExitBtn from './TimeoutExitBtn'
+import PlaybackQualityBadge from '../../components/PlaybackQualityBadge'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 
@@ -43,6 +44,7 @@ export default memo(() => {
       <StatusBar />
       <View style={styles.container}>
         <Btn icon="chevron-down" accessibilityLabel={global.i18n.t('back')} onPress={back} />
+        <PlaybackQualityBadge compact />
         <View style={styles.spacer} />
         <TimeoutExitBtn />
         <Btn icon="slider" accessibilityLabel={global.i18n.t('play_detail_setting_title')} onPress={showSetting} />
