@@ -1163,5 +1163,11 @@
   "search_sort_tip": "Match relevance comes first, then available quality. Comparable popularity and original-artist data are unavailable.",
   "home_hot_artists": "Popular artists",
   "home_hot_artists_source": "From the NetEase artist chart",
-  "history_source_local": "Local music"
+  "history_source_local": "Local music",
+  "download_quality": "Download quality",
+  "download_file_name": "File name",
+  "download_file_name_1": "Title - Artist",
+  "download_file_name_2": "Artist - Title",
+  "download_file_name_3": "Title",
+  "download_settings_hint": "Applies only to downloads started afterwards. Active and completed files are unaffected."
 }

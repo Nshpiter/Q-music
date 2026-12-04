@@ -1,5 +1,6 @@
 import { BILIBILI_HEADERS, isBilibiliMediaUrl } from '@/utils/bilibili'
 import RNFS from 'react-native-fs'
+import settingState from '@/store/setting/state'
 
 // 下载只解析在线地址，不能复用播放器的本地文件优先策略。
 import { getMusicPlayUrlInfo } from '@/core/music/online'
@@ -38,8 +39,17 @@ const formatSpeed = (bytesPerSecond: number) => {
   return mb >= 1 ? `${mb.toFixed(1)}M/s` : `${Math.max(bytesPerSecond / 1024, 1).toFixed(0)}K/s`
 }
 
+const buildFileName = (musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality) => {
+  const ext = musicInfo.source == 'bi' ? 'm4a' : QUALITY_EXT[quality]
+  switch (settingState.setting['download.fileName']) {
+    case '歌手 - 歌名': return `${musicInfo.singer} - ${musicInfo.name}.${ext}`
+    case '歌名': return `${musicInfo.name}.${ext}`
+    default: return `${musicInfo.name} - ${musicInfo.singer}.${ext}`
+  }
+}
+
 const buildTask = (musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality): DownloadTaskInfo => {
-  const fileName = `${musicInfo.singer} - ${musicInfo.name}.${(musicInfo.source == 'bi' ? 'm4a' : QUALITY_EXT[quality])}`
+  const fileName = buildFileName(musicInfo, quality)
   return {
     id: `${musicInfo.id}_${quality}`,
     status: 'waiting',

@@ -390,6 +390,7 @@ declare global {
        * 文件命名方式
        */
       'download.fileName': '歌名 - 歌手' | '歌手 - 歌名' | '歌名'
+      'download.quality': LX.Quality
       'download.directory': string
 
       /**
