@@ -54,6 +54,11 @@ export default ({
         disabled: !menuControl.local_file,
       },
       {
+        name: t('lists__add_local_folder'),
+        action: 'local_folder',
+        disabled: !menuControl.local_file,
+      },
+      {
         name: t('lists__sync'),
         action: 'sync',
         disabled: !menuControl.sync,
@@ -162,7 +167,8 @@ export default ({
         handleSortList(listInfo)
         break
       case 'local_file':
-        addLocalFile(listInfo)
+      case 'local_folder':
+        void addLocalFile(listInfo, action.action == 'local_folder')
         break
       case 'sourceDetail':
         handleOpenSourceDetailPage(listInfo)

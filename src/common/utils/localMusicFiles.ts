@@ -4,6 +4,11 @@ import { createHash } from 'node:crypto'
 
 export const localAudioExtensions = ['mp3', 'flac', 'ogg', 'oga', 'opus', 'wav', 'm4a', 'aac']
 
+export const localAlbumPlaylist = (name: string) => ({
+  id: 'localalbum_' + createHash('md5').update(name.normalize('NFC').toLowerCase()).digest('hex'),
+  name,
+})
+
 export const localFolderPlaylist = (filePath: string) => {
   const directory = dirname(resolve(filePath))
   const key = process.platform == 'win32' ? normalize(directory).toLowerCase() : directory

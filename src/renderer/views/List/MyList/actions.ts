@@ -1,7 +1,7 @@
 import { addListMusics, createUserList, getListMusics, setFetchingListStatus } from '@renderer/store/list/action'
 import { defaultList, loveList, userLists } from '@renderer/store/list/state'
 import { showSelectDialog } from '@renderer/utils/ipc'
-import { localAudioExtensions, localFolderPlaylist } from '@common/utils/localMusicFiles'
+import { localAlbumPlaylist, localAudioExtensions, localFolderPlaylist } from '@common/utils/localMusicFiles'
 import { dialog } from '@renderer/plugins/Dialog'
 
 
@@ -10,6 +10,7 @@ const listExists = (id: string) => [defaultList, loveList, ...userLists].some(li
 export const importLocalMusicFiles = async(filePaths: string[], options: {
   listId?: string
   folderFiles?: ReadonlySet<string>
+  byAlbum?: boolean
   onProgress?: (current: number, total: number) => void
 }) => {
   const paths = [...new Set(filePaths)]
@@ -20,9 +21,12 @@ export const importLocalMusicFiles = async(filePaths: string[], options: {
   }
   const groups = new Map<string, { name: string, music: LX.Music.MusicInfoLocal[] }>()
   for (const song of music) {
-    const folder = options.folderFiles?.has(song.meta.filePath) ? localFolderPlaylist(song.meta.filePath) : { id: options.listId ?? 'local_music', name: window.i18n.t('local_import_title') }
-    let group = groups.get(folder.id)
-    if (!group) groups.set(folder.id, group = { name: folder.name, music: [] })
+    let target = { id: options.listId ?? 'local_music', name: window.i18n.t('local_import_title') }
+    const album = song.meta.albumName?.trim()
+    if (options.byAlbum && album) target = localAlbumPlaylist(album)
+    else if (options.folderFiles?.has(song.meta.filePath)) target = localFolderPlaylist(song.meta.filePath)
+    let group = groups.get(target.id)
+    if (!group) groups.set(target.id, group = { name: target.name, music: [] })
     group.music.push(song)
   }
   let added = 0
@@ -44,23 +48,21 @@ export const importLocalMusicFiles = async(filePaths: string[], options: {
   }
   return { added, duplicates, skipped: paths.length - music.length, lists: groups.size, firstListId: groups.keys().next().value }
 }
-export const addLocalFile = async(listInfo: LX.List.MyListInfo) => {
+export const addLocalFile = async(listInfo: LX.List.MyListInfo, folder = false) => {
   const { canceled, filePaths } = await showSelectDialog({
-    title: window.i18n.t('lists__add_local_file_desc'),
-    properties: ['openFile', 'multiSelections'],
-    filters: [
-      // https://support.google.com/chromebook/answer/183093
-      // 3gp, .avi, .mov, .m4v, .m4a, .mp3, .mkv, .ogm, .ogg, .oga, .webm, .wav
-      { name: 'Audio', extensions: localAudioExtensions },
-      // { name: 'All Files', extensions: ['*'] },
-    ],
+    title: window.i18n.t(folder ? 'lists__add_local_folder' : 'lists__add_local_file_desc'),
+    properties: [folder ? 'openDirectory' : 'openFile', 'multiSelections'],
+    ...(folder ? {} : { filters: [{ name: 'Audio', extensions: localAudioExtensions }] }),
   })
   if (canceled || !filePaths.length) return
 
   setFetchingListStatus(listInfo.id, true)
   try {
-    const result = await importLocalMusicFiles(filePaths, { listId: listInfo.id })
-    await dialog(window.i18n.t('local_import_result', { added: result.added, duplicates: result.duplicates, skipped: result.skipped }))
+    const scanned = folder ? await window.lx.worker.main.scanLocalMusicFolders(filePaths, true) : { files: filePaths, unreadableFolders: 0 }
+    const result = await importLocalMusicFiles(scanned.files, { listId: listInfo.id })
+    let message = scanned.files.length ? window.i18n.t('local_import_result', { added: result.added, duplicates: result.duplicates, skipped: result.skipped }) : window.i18n.t('local_import_empty')
+    if (scanned.unreadableFolders) message += ' ' + window.i18n.t('local_import_unreadable', { count: scanned.unreadableFolders })
+    await dialog(message)
   } catch {
     await dialog(window.i18n.t('local_import_failed'))
   } finally { setFetchingListStatus(listInfo.id, false) }

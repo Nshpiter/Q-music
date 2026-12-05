@@ -12,9 +12,15 @@
       </div>
       <div :class="$style.options">
         <base-checkbox id="local-import-recursive" v-model="recursive" :disabled="busy" :label="$t('local_import_recursive')" />
-        <base-checkbox id="local-import-group" v-model="byFolder" :disabled="busy" :label="$t('local_import_by_folder')" />
+        <label>{{ $t('local_import_group') }}
+          <select v-model="grouping" :disabled="busy">
+            <option value="folder">{{ $t('local_import_by_folder') }}</option>
+            <option value="album">{{ $t('local_import_by_album') }}</option>
+            <option value="none">{{ $t('local_import_no_group') }}</option>
+          </select>
+        </label>
       </div>
-      <p>{{ $t('local_import_target', { name: targetName }) }}</p>
+      <p>{{ $t(grouping == 'album' ? 'local_import_album_target' : 'local_import_target', { name: targetName }) }}</p>
       <p :class="$style.hint">{{ $t('local_import_hint') }}</p>
       <div v-if="message" :class="$style.status">
         <p role="status">{{ message }}</p>
@@ -41,7 +47,7 @@ const t = useI18n()
 const busy = ref(false)
 const dragging = ref(false)
 const recursive = ref(true)
-const byFolder = ref(true)
+const grouping = ref('folder')
 const message = ref('')
 const firstListId = ref('')
 const targetName = computed(() => userLists.find(item => item.id == 'local_music')?.name ?? t('local_import_title'))
@@ -74,7 +80,8 @@ const runImport = async(getSelection: () => Selection | Promise<Selection | unde
       message.value = t('local_import_empty')
     } else {
       const imported = await importLocalMusicFiles(paths, {
-        folderFiles: byFolder.value ? new Set(scanned.files) : undefined,
+        folderFiles: grouping.value == 'folder' ? new Set(scanned.files) : undefined,
+        byAlbum: grouping.value == 'album',
         onProgress: (current, total) => { message.value = t('local_import_progress', { current, total }) },
       })
       message.value = t('local_import_result', { added: imported.added, duplicates: imported.duplicates, skipped: imported.skipped })
@@ -172,7 +179,11 @@ onBeforeUnmount(() => {
   &.dragging { border-color: var(--color-primary); background: rgb(from var(--color-primary) r g b / .12); }
 }
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.options { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.options {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px;
+  label { display: inline-flex; align-items: center; gap: 6px; }
+  select { font: inherit; color: var(--color-font); background: var(--color-content-background); border: 1px solid var(--q-outline); border-radius: 6px; padding: 3px 4px; }
+}
 .hint { color: var(--color-font-label); }
 .status { padding-top: 12px; border-top: 1px solid var(--q-outline); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 </style>

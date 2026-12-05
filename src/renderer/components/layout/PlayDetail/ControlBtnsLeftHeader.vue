@@ -1,9 +1,9 @@
 <template lang="pug">
 div(:class="$style.header")
   div(ref="dom_btns" :class="$style.controBtn")
-    button(v-if="detailActionEnabled" type="button" :class="$style.hide" :aria-label="$t('player__hide_detail_tip')" ignore-tip :title="$t('player__hide_detail_tip')" @click="hide")
-      svg(:class="$style.controBtnIcon" version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="80%" viewBox="0 0 30.727 30.727" space="preserve")
-        use(xlink:href="#icon-window-hide")
+    button(type="button" :class="$style.hide" :aria-label="$t('player__hide_detail_tip')" ignore-tip :title="$t('player__hide_detail_tip')" @dblclick.stop @click="hide")
+      svg(width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true")
+        path(d="M6.5 9.5 12 15l5.5-5.5")
     button(type="button" :class="$style.fullscreenExit" :aria-label="$t('fullscreen_exit')" ignore-tip :title="$t('fullscreen_exit')" @click="fullscreenExit")
       svg(:class="$style.controBtnIcon" version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" width="100%")
         use(xlink:href="#icon-fullscreen-exit")
@@ -24,13 +24,6 @@ import { ref, onMounted, onBeforeUnmount, useCssModule } from '@common/utils/vue
 import { isFullscreen } from '@renderer/store'
 import { setShowPlayerDetail } from '@renderer/store/player/action'
 import { closeWindow, maxWindow, minWindow, setFullScreen } from '@renderer/utils/ipc'
-
-defineProps({
-  detailActionEnabled: {
-    type: Boolean,
-    default: true,
-  },
-})
 
 const dom_btns = ref()
 
@@ -163,7 +156,10 @@ const fullscreenExit = () => {
       }
 
       &.hide {
-        background-color: var(--color-btn-hide);
+        width: 24px;
+        height: 24px;
+        &:hover, &:focus-visible { background: var(--color-button-background-hover); }
+        &:focus-visible { outline: 2px solid currentColor; }
       }
       &.min, &.fullscreenExit {
         background-color: var(--color-btn-min);

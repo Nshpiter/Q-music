@@ -228,9 +228,7 @@ onBeforeUnmount(() => {
   border-radius: 18px;
   box-sizing: border-box;
   background-color: var(--color-content-background);
-  background-color: var(--q-menu-bg);
   box-shadow: var(--q-menu-border), var(--q-shadow-float);
-  backdrop-filter: blur(var(--q-menu-blur)) saturate(1.7);
   opacity: 0;
   transform: translateY(-6px) scale(.96);
   transform-origin: var(--arrow-left) 0;

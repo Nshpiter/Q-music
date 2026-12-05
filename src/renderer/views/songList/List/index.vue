@@ -163,6 +163,8 @@ export default {
 }
 .header {
   flex: none;
+  // 工具栏的毛玻璃会创建独立层叠上下文，分类弹层需要随工具栏盖住后面的歌单。
+  z-index: 1;
   margin-right: var(--song-grid-end-inset);
   display: flex;
   flex-flow: row wrap;

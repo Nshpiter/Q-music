@@ -36,13 +36,13 @@ test('目录扫描支持大小写扩展名、自然顺序、递归、重叠根�
   assert.notEqual(folderUtils.localFolderPlaylist(path.join(root, 'a', 'same', 'song.mp3')).id, folderUtils.localFolderPlaylist(path.join(root, 'b', 'same', 'song.mp3')).id)
 })
 
-function fixture() {
+function fixture(albums = {}) {
   const lists = []
   const tracks = new Map()
   let parseHook = () => {}
   const worker = { createLocalMusicInfos: async paths => {
     parseHook()
-    return paths.filter(p => !p.endsWith('bad.mp3')).map(p => ({ id: p, source: 'local', name: path.basename(p), meta: { filePath: p } }))
+    return paths.filter(p => !p.endsWith('bad.mp3')).map(p => ({ id: p, source: 'local', name: path.basename(p), meta: { filePath: p, albumName: albums[p] } }))
   } }
   const actions = load('src/renderer/views/List/MyList/actions.ts', {
     '@renderer/store/list/state': { defaultList: { id: 'default' }, loveList: { id: 'love' }, userLists: lists },
@@ -71,6 +71,18 @@ test('同名不同目录分别建歌单，重复导入只新增，坏文件不�
   assert.equal(second.added, 1)
   assert.equal(second.duplicates, 2)
   assert.equal(f.lists.length, 2)
+})
+
+test('专辑标签可合并多碟并保留无标签歌曲，重扫不重复添加', async() => {
+  const albums = { 'album/CD1/1.flac': ' Live ', 'album/CD2/2.flac': 'live', 'loose.wav': '' }
+  const f = fixture(albums)
+  const files = Object.keys(albums)
+  const result = await f.importLocalMusicFiles(files, { byAlbum: true })
+  assert.equal(result.added, 3)
+  assert.equal(result.lists, 2)
+  assert.equal(f.tracks.get(folderUtils.localAlbumPlaylist('Live').id).length, 2)
+  assert.equal(f.tracks.get('local_music')[0].id, 'loose.wav')
+  assert.equal((await f.importLocalMusicFiles(files, { byAlbum: true })).duplicates, 3)
 })
 
 test('选择单曲使用独立本地歌单，既不覆盖平台歌单也不重复添加', async() => {
