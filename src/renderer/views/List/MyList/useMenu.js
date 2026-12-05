@@ -168,8 +168,7 @@ export default ({
         break
       case 'local_file':
       case 'local_folder':
-        void addLocalFile(listInfo, action.action == 'local_folder')
-        break
+        return addLocalFile(listInfo, action.action == 'local_folder')
       case 'sourceDetail':
         handleOpenSourceDetailPage(listInfo)
         break
