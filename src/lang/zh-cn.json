@@ -1163,5 +1163,12 @@
   "search_sort_tip": "按匹配度分组，再比较可用音质；平台未提供可比的热度与原唱数据。",
   "home_hot_artists": "热门歌手",
   "home_hot_artists_source": "来自网易云歌手榜",
-  "history_source_local": "本地音乐"
+  "history_source_local": "本地音乐",
+  "download_quality_follow": "跟随播放音质",
+  "download_quality": "下载音质",
+  "download_file_name": "文件命名",
+  "download_file_name_1": "歌名 - 歌手",
+  "download_file_name_2": "歌手 - 歌名",
+  "download_file_name_3": "歌名",
+  "download_settings_hint": "仅影响之后开始的下载，正在下载和已完成的文件不受影响。"
 }

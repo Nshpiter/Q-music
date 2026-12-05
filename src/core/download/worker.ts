@@ -1,5 +1,6 @@
 import { BILIBILI_HEADERS, isBilibiliMediaUrl } from '@/utils/bilibili'
 import RNFS from 'react-native-fs'
+import settingState from '@/store/setting/state'
 
 // 下载只解析在线地址，不能复用播放器的本地文件优先策略。
 import { getMusicPlayUrlInfo } from '@/core/music/online'
@@ -38,8 +39,17 @@ const formatSpeed = (bytesPerSecond: number) => {
   return mb >= 1 ? `${mb.toFixed(1)}M/s` : `${Math.max(bytesPerSecond / 1024, 1).toFixed(0)}K/s`
 }
 
+const buildFileName = (musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality) => {
+  const ext = musicInfo.source == 'bi' ? 'm4a' : QUALITY_EXT[quality]
+  switch (settingState.setting['download.fileName']) {
+    case '歌手 - 歌名': return `${musicInfo.singer} - ${musicInfo.name}.${ext}`
+    case '歌名': return `${musicInfo.name}.${ext}`
+    default: return `${musicInfo.name} - ${musicInfo.singer}.${ext}`
+  }
+}
+
 const buildTask = (musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality): DownloadTaskInfo => {
-  const fileName = `${musicInfo.singer} - ${musicInfo.name}.${(musicInfo.source == 'bi' ? 'm4a' : QUALITY_EXT[quality])}`
+  const fileName = buildFileName(musicInfo, quality)
   return {
     id: `${musicInfo.id}_${quality}`,
     status: 'waiting',
@@ -69,6 +79,23 @@ const scanMediaFile = async(filePath: string) => {
   }
 }
 
+// 下载可并行，落盘串行检查重名，保留同名歌曲及用户原有文件。
+let pendingSave = Promise.resolve()
+const saveDownload = (directory: string, fileName: string, temporaryFile: string) => {
+  const save = pendingSave.then(async() => {
+    const cleanName = fileName.replace(/[\\/]/g, '_')
+    const extension = cleanName.lastIndexOf('.')
+    let target = directory + '/' + cleanName
+    for (let suffix = 2; await RNFS.exists(target); suffix++) {
+      target = directory + '/' + cleanName.slice(0, extension) + ' (' + suffix + ')' + cleanName.slice(extension)
+    }
+    await RNFS.moveFile(temporaryFile, target)
+    return target
+  })
+  pendingSave = save.then(() => {}, () => {})
+  return save
+}
+
 const runTask = async(taskId: string) => {
   const task = getDownloadTask(taskId)
   if (!task) return
@@ -78,7 +105,7 @@ const runTask = async(taskId: string) => {
   try {
     // 开始任务时固定目录，解析地址或下载期间修改设置不影响当前任务。
     const directory = getDownloadDirectory()
-    const { url } = await getMusicPlayUrlInfo({
+    const { url, quality: actualQuality } = await getMusicPlayUrlInfo({
       musicInfo: task.musicInfo,
       quality: task.quality,
       isRefresh: false,
@@ -88,7 +115,6 @@ const runTask = async(taskId: string) => {
     const dirExists = await RNFS.exists(directory)
     if (!dirExists) await RNFS.mkdir(directory)
 
-    const filePath = `${directory}/${task.fileName.replace(/[\\/]/g, '_')}`
     const toFile = `${RNFS.CachesDirectoryPath}/download_${taskId}.tmp`
 
     let lastEmit = 0
@@ -120,8 +146,9 @@ const runTask = async(taskId: string) => {
     const result = await downloadPromise.promise
     if (result.statusCode && result.statusCode >= 400) throw new Error(`download failed: ${result.statusCode}`)
 
-    if (await RNFS.exists(filePath)) await RNFS.unlink(filePath)
-    await RNFS.moveFile(toFile, filePath)
+    const extension = task.musicInfo.source == 'bi' ? 'm4a' : QUALITY_EXT[actualQuality]
+    const fileName = task.fileName.slice(0, task.fileName.lastIndexOf('.') + 1) + extension
+    const filePath = await saveDownload(directory, fileName, toFile)
     await scanMediaFile(filePath)
 
     patchTask(taskId, {
@@ -129,6 +156,7 @@ const runTask = async(taskId: string) => {
       progress: 100,
       statusText: '',
       filePath,
+      fileName: filePath.slice(filePath.lastIndexOf('/') + 1),
     })
   } catch (err: any) {
     patchTask(taskId, {

@@ -96,13 +96,14 @@ test('已有本地版本时下载另一音质仍使用在线地址，不把本�
     'react-native-fs': {
       ExternalStorageDirectoryPath: '/storage',
       CachesDirectoryPath: '/cache',
-      exists: async() => false,
+      exists: async path => path === '/storage/Music/QMusic/Song.flac',
       mkdir: async() => {},
       moveFile: async() => {},
       downloadFile: options => { downloads.push(options); return { promise: Promise.resolve({ statusCode: 200 }) } },
     },
     'react-native': { NativeModules: { UtilsModule: { scanMediaFile: async() => {} } } },
     '@/utils/tools': { requestStoragePermission: async() => true },
+    '@/store/setting/state': { setting: { 'download.fileName': '歌名' } },
     '@/core/music': { getMusicPlayUrlInfo: async() => ({ url: '/existing/song.mp3', quality: '128k' }) },
     '@/core/music/online': { getMusicPlayUrlInfo: async options => { requests.push(options); return { url: 'https://audio.example/song.flac', quality: 'flac' } } },
     './location': { getDownloadDirectory: () => '/storage/Music/QMusic' },
@@ -119,6 +120,7 @@ test('已有本地版本时下载另一音质仍使用在线地址，不把本�
   assert.equal(await context.exports.downloadMusics([{ id: 'song', source: 'tx', name: 'Song', singer: 'Artist' }], 'flac'), true)
   const task = await complete
   assert.equal(task.status, 'completed')
+  assert.equal(task.filePath, '/storage/Music/QMusic/Song (2).flac')
   assert.equal(requests.length, 1)
   assert.equal(requests[0].quality, 'flac')
   assert.equal(downloads.length, 1)

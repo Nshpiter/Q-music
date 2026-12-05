@@ -1163,5 +1163,12 @@
   "search_sort_tip": "依匹配度分組，再比較可用音質；平台未提供可比較的熱度與原唱資料。",
   "home_hot_artists": "熱門歌手",
   "home_hot_artists_source": "來自網易雲歌手榜",
-  "history_source_local": "本機音樂"
+  "history_source_local": "本機音樂",
+  "download_quality_follow": "跟隨播放音質",
+  "download_quality": "下載音質",
+  "download_file_name": "檔案命名",
+  "download_file_name_1": "歌名 - 歌手",
+  "download_file_name_2": "歌手 - 歌名",
+  "download_file_name_3": "歌名",
+  "download_settings_hint": "僅影響之後開始的下載，正在下載和已完成的檔案不受影響。"
 }

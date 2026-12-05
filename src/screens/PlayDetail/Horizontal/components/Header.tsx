@@ -11,6 +11,7 @@ import commonState from '@/store/common/state'
 import CommentBtn from './CommentBtn'
 import Btn from './Btn'
 import SettingPopup, { type SettingPopupType } from '../../components/SettingPopup'
+import PlaybackQualityBadge from '../../components/PlaybackQualityBadge'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 
@@ -21,7 +22,10 @@ const Title = () => {
 
   return (
     <View style={styles.titleContent}>
-      <Text numberOfLines={1} style={styles.title} size={14}>{musicInfo.name}</Text>
+      <View style={styles.titleRow}>
+        <Text numberOfLines={1} style={styles.title} size={14}>{musicInfo.name}</Text>
+        <PlaybackQualityBadge compact />
+      </View>
       <Text numberOfLines={1} style={styles.title} size={12} color={theme['c-font-label']}>{musicInfo.singer}</Text>
     </View>
   )
@@ -64,10 +68,11 @@ const styles = StyleSheet.create({
     // alignItems: 'center',
     justifyContent: 'center',
   },
-  title: {
-    // flex: 1,
-    // textAlign: 'center',
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
+  title: { flexShrink: 1 },
   icon: {
     paddingLeft: 4,
     paddingRight: 4,

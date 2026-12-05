@@ -66,11 +66,12 @@ test('下载开始后切换目录不改变该任务；后续任务使用新目�
   let release
   const gate = new Promise(resolve => { release = resolve })
   let requests = 0
+  f.state.setting['download.fileName'] = '歌手 - 歌名'
   const deps = {
     ...f.deps,
     'react-native-fs': { ...f.native, downloadFile: () => ({ promise: Promise.resolve({ statusCode: 200 }) }), moveFile: async(from, to) => { moved.push(to); f.files.add(to) } },
     'react-native': { NativeModules: { UtilsModule: { scanMediaFile: async() => {} } } },
-    '@/core/music/online': { getMusicPlayUrlInfo: async() => { if (++requests == 1) await gate; return { url: 'https://example.test/song' } } },
+    '@/core/music/online': { getMusicPlayUrlInfo: async({ quality }) => { if (++requests == 1) await gate; return { url: 'https://example.test/song', quality } } },
     './location': f,
     './store': {
       getDownloadTask: id => tasks.get(id), removeDownloadTask: id => tasks.delete(id),

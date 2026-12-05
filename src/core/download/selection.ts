@@ -8,7 +8,9 @@ let queue = Promise.resolve(false)
 export const downloadSelection = async(musics: LX.Music.MusicInfo[]): Promise<boolean> => {
   const targets = [...new Map(musics.filter((music): music is LX.Music.MusicInfoOnline => music.source != 'local').map(music => [`${music.source}:${music.id}`, music])).values()]
   if (!targets.length) { toast(global.i18n.t('download_selection_local')); return false }
-  const quality = settingState.setting['player.playQuality']
+  // 2026-12-04: 下载音质独立于播放音质，未设置过时回退到播放音质。
+  const preference = settingState.setting['download.quality']
+  const quality = !preference || preference == 'follow' ? settingState.setting['player.playQuality'] : preference
   const key = `${quality}:${targets.map(music => `${music.source}:${music.id}`).sort().join('|')}`
   const running = pending.get(key)
   if (running) return running
