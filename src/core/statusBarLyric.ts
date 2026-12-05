@@ -50,7 +50,7 @@ export const setStatusBarLyricOptions = () => {
   void native.setOptions(setting['player.playbackRate'], setting['player.isShowLyricTranslation'], setting['player.isShowLyricRoma']).catch(ignoreError)
 }
 
-export const setStatusBarLyric = async(lyric: string, translation = '', roma = '') => {
+export const setStatusBarLyric = async(lyric: string, translation = '', roma = '', timedLyric = '') => {
   if (!enabled()) return
   const request = ++songRequest
   playbackRequest++
@@ -61,7 +61,7 @@ export const setStatusBarLyric = async(lyric: string, translation = '', roma = '
     name: info.name,
     artist: info.singer,
     duration,
-    lines: buildStatusBarLyrics(lyric, translation, roma, duration),
+    lines: buildStatusBarLyrics(lyric, translation, roma, duration, timedLyric),
   } : null).then(async() => {
     if (request == songRequest && lyric && info.id) await syncStatusBarLyricPlayback()
   }).catch(ignoreError)
@@ -75,7 +75,7 @@ export const enableStatusBarLyric = async(value: boolean): Promise<StatusBarLyri
   if (value && active && status != 'unsupported' && status != 'unavailable') {
     setStatusBarLyricOptions()
     const info = playerState.musicInfo
-    await setStatusBarLyric(info.lrc ?? '', info.tlrc ?? '', info.rlrc ?? '')
+    await setStatusBarLyric(info.lrc ?? '', info.tlrc ?? '', info.rlrc ?? '', info.lxlrc ?? '')
     return getStatusBarLyricStatus()
   }
   return status

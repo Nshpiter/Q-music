@@ -110,3 +110,46 @@ test('重复插播保留独立历史；回听后的新选择截断旧前进路�
   assert.equal(session.history.length, 500)
   assert.equal(session.back(), 598)
 })
+
+test('暂停选句、切换译文和重新加载歌词都停在所选的播放时间', async t => {
+  const frames = new Set()
+  global.window = {
+    requestAnimationFrame(callback) { frames.add(callback); return callback },
+    cancelAnimationFrame(callback) { frames.delete(callback) },
+  }
+  t.after(() => { delete global.window })
+  let now = 0
+  const engine = loadAndroid('src/plugins/lyric.ts', { 'lrc-file-parser': await import('lrc-file-parser') }, { performance: { now: () => now } })
+  await engine.init()
+  const state = {
+    musicInfo: { id: 'demo', lrc: '[00:00.00]start\n[00:06.00]old\n[00:20.00]selected\n[00:30.00]next' },
+    isPlay: false,
+    progress: { nowPlayTime: 6 },
+  }
+  const resolved = () => Promise.resolve()
+  const lyrics = loadAndroid('src/core/lyric.ts', {
+    '@/plugins/lyric': engine,
+    '@/core/desktopLyric': { setDesktopLyric: resolved, toggleDesktopLyricTranslation: resolved },
+    './statusBarLyric': { setStatusBarLyric: resolved, setStatusBarLyricOptions: () => {} },
+    '@/store/player/state': { default: state },
+    '@/store/setting/state': { default: { setting: {} } },
+  })
+  await lyrics.setLyric()
+  assert.equal(engine.getCurrentLyricLine(), 1)
+  state.progress.nowPlayTime = 20
+  lyrics.seek(20)
+  assert.equal(engine.getCurrentLyricLine(), 2)
+  await lyrics.toggleTranslation(true)
+  await lyrics.setLyric()
+  assert.equal(engine.getCurrentLyricLine(), 2)
+  assert.equal(frames.size, 0)
+  now += 500
+  assert.equal(engine.lyricClock().time, 20000)
+  engine.play(10000)
+  now += 450
+  engine.setPlaybackRate(2)
+  now += 200
+  engine.pause()
+  now += 1000
+  assert.deepEqual({ ...engine.lyricClock() }, { time: 10850, rate: 0 })
+})

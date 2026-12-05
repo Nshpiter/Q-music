@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Navigation } from 'react-native-navigation'
 
 import Vertical from './Vertical'
@@ -16,7 +16,14 @@ import { getPlayerTheme } from '@/theme/playerAppearance'
 import { getStatusBarStyle } from '@/navigation/utils'
 import { SongActionsProvider } from './components/SongActions'
 
+export interface PagedPlayerProps {
+  componentId: string
+  page: number
+  onPageChange: (page: number) => void
+}
+
 export default ({ componentId }: { componentId: string }) => {
+  const [page, setPage] = useState(0)
   const { wide } = useAdaptiveLayout()
   const baseTheme = useTheme()
   const layout = useSettingValue('playDetail.style.layout')
@@ -38,7 +45,7 @@ export default ({ componentId }: { componentId: string }) => {
     <ThemeContext.Provider value={theme}>
       <SongActionsProvider><PageContent>
         <StatusBar />
-        {layout == 'immersive' ? <Immersive componentId={componentId} /> : wide ? <Wide componentId={componentId} /> : <Vertical componentId={componentId} />}
+        {layout == 'immersive' ? <Immersive componentId={componentId} page={page} onPageChange={setPage} /> : wide ? <Wide componentId={componentId} /> : <Vertical componentId={componentId} page={page} onPageChange={setPage} />}
       </PageContent></SongActionsProvider>
     </ThemeContext.Provider>
   )

@@ -22,6 +22,7 @@ declare global {
       }
 
       interface LyricInfo extends LX.Music.LyricInfo {
+        retrySourceTranslation?: boolean
         rawlrcInfo: LX.Music.LyricInfo
       }
 

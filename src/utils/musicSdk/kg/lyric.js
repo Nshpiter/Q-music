@@ -13,17 +13,14 @@ const parseLyric = str => {
   let tlyric
   if (trans) {
     str = str.replace(/\[language:[\w=\\/+]+\]\n/, '')
-    let json = JSON.parse(Buffer.from(trans[1], 'base64').toString())
-    for (const item of json.content) {
-      switch (item.type) {
-        case 0:
-          rlyric = item.lyricContent
-          break
-        case 1:
-          tlyric = item.lyricContent
-          break
+    try {
+      const language = JSON.parse(Buffer.from(trans[1], 'base64').toString())
+      for (const item of language.content) {
+        if (!Array.isArray(item.lyricContent)) continue
+        if (item.type === 0) rlyric = item.lyricContent
+        if (item.type === 1) tlyric = item.lyricContent
       }
-    }
+    } catch { /* 损坏的翻译标签不影响原文和逐字时间。 */ }
   }
   let i = 0
   let lxlyric = str.replace(/\[((\d+),\d+)\].*/g, str => {
@@ -34,14 +31,14 @@ const parseLyric = str => {
     let m = parseInt(time / 60).toString().padStart(2, '0')
     time %= 60
     let s = parseInt(time).toString().padStart(2, '0')
-    time = `${m}:${s}.${ms}`
-    if (rlyric) rlyric[i] = `[${time}]${rlyric[i]?.join('') ?? ''}`
-    if (tlyric) tlyric[i] = `[${time}]${tlyric[i]?.join('') ?? ''}`
+    time = `${m}:${s}.${String(ms).padStart(3, '0')}`
+    if (rlyric) rlyric[i] = Array.isArray(rlyric[i]) && rlyric[i].join('').trim() ? `[${time}]${rlyric[i].join('')}` : ''
+    if (tlyric) tlyric[i] = Array.isArray(tlyric[i]) && tlyric[i].join('').trim() ? `[${time}]${tlyric[i].join('')}` : ''
     i++
     return str.replace(result[1], time)
   })
-  rlyric = rlyric ? rlyric.join('\n') : ''
-  tlyric = tlyric ? tlyric.join('\n') : ''
+  rlyric = rlyric ? rlyric.slice(0, i).filter(Boolean).join('\n') : ''
+  tlyric = tlyric ? tlyric.slice(0, i).filter(Boolean).join('\n') : ''
   lxlyric = lxlyric.replace(/<(\d+,\d+),\d+>/g, '<$1>')
   lxlyric = decodeName(lxlyric)
   lyric = lxlyric.replace(/<\d+,\d+>/g, '')
@@ -104,7 +101,7 @@ export default {
         requestObj.cancelHttp = tryRequestObj.cancelHttp.bind(tryRequestObj)
         return tryRequestObj.promise
       }
-      if (body.candidates.length) {
+      if (body?.candidates?.length) {
         let info = body.candidates[0]
         return { id: info.id, accessKey: info.accesskey, fmt: (info.krctype == 1 && info.contenttype != 1) ? 'krc' : 'lrc' }
       }
@@ -123,7 +120,7 @@ export default {
     requestObj.promise = requestObj.promise.then(({ body, statusCode }) => {
       if (statusCode !== 200) {
         if (tryNum > 5) return Promise.reject(new Error('歌词获取失败'))
-        let tryRequestObj = this.getLyric(id, accessKey, fmt, ++tryNum)
+        let tryRequestObj = this.getLyricDownload(id, accessKey, fmt, ++tryNum)
         requestObj.cancelHttp = tryRequestObj.cancelHttp.bind(tryRequestObj)
         return tryRequestObj.promise
       }

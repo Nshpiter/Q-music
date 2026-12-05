@@ -13,6 +13,8 @@ import { useInteractionMotion } from '@/utils/useMotion'
 import PlayLine, { type PlayLineType } from '../components/PlayLine'
 import { getLyricFontFamily } from '@/core/lyricFont'
 import LyricCopy, { copyLyricLine } from '../components/LyricCopy'
+import TimedLyricText, { matchingWords, useTimedLines } from '../components/TimedLyricText'
+import type { LyricWord } from '@/utils/wordLyric'
 import { isInstrumental } from '@/utils/lyricStatus'
 import { usePlayerMusicInfo } from '@/store/player/hook'
 import { useI18n } from '@/lang'
@@ -23,12 +25,13 @@ import { useI18n } from '@/lang'
 type FlatListType = FlatListProps<Line>
 
 interface LineProps {
+  words?: LyricWord[]
   line: Line
   lineNum: number
   activeLine: number
   onLayout: (lineNum: number, height: number, width: number) => void
 }
-const LrcLine = memo(({ line, lineNum, activeLine, onLayout }: LineProps) => {
+const LrcLine = memo(({ line, words, lineNum, activeLine, onLayout }: LineProps) => {
   const theme = useTheme()
   const lrcFontSize = useSettingValue('playDetail.horizontal.style.lrcFontSize')
   const textAlign = useSettingValue('playDetail.style.align')
@@ -57,12 +60,14 @@ const LrcLine = memo(({ line, lineNum, activeLine, onLayout }: LineProps) => {
   // https://stackoverflow.com/a/72822360
   return (
     <Pressable onLongPress={() => { copyLyricLine(line) }} accessibilityHint={global.i18n.t('lyric_copy_line_hint')} style={styles.line} onLayout={handleLayout}>
-      <AnimatedColorText style={{
-        ...styles.lineText,
-        textAlign,
-        fontFamily,
-        lineHeight,
-      }} textBreakStrategy="simple" color={colors[0]} opacity={colors[2]} size={size}>{line.text}</AnimatedColorText>
+      <TimedLyricText words={words} time={line.time}>
+        <AnimatedColorText style={{
+          ...styles.lineText,
+          textAlign,
+          fontFamily,
+          lineHeight,
+        }} textBreakStrategy="simple" color={colors[0]} opacity={colors[2]} size={size}>{line.text}</AnimatedColorText>
+      </TimedLyricText>
       {
         line.extendedLyrics.map((lrc, index) => {
           return (<AnimatedColorText style={{
@@ -76,7 +81,7 @@ const LrcLine = memo(({ line, lineNum, activeLine, onLayout }: LineProps) => {
     </Pressable>
   )
 }, (prevProps, nextProps) => {
-  return prevProps.line === nextProps.line &&
+  return prevProps.line === nextProps.line && prevProps.words === nextProps.words &&
     prevProps.activeLine != nextProps.lineNum &&
     nextProps.activeLine != nextProps.lineNum
 })
@@ -87,6 +92,7 @@ export default () => {
   const edgeFade = useSettingValue('playDetail.lyricEdgeFade')
   const rawLines = useLrcSet()
   const music = usePlayerMusicInfo()
+  const timed = useTimedLines(music.lxlrc)
   const theme = useTheme()
   const t = useI18n()
   const instrumental = isInstrumental({ title: music.name, lyric: music.lrc })
@@ -207,7 +213,7 @@ export default () => {
 
   const renderItem: FlatListType['renderItem'] = ({ item, index }) => {
     return (
-      <LrcLine line={item} lineNum={index} activeLine={line} onLayout={handleLineLayout} />
+      <LrcLine line={item} words={index === line ? matchingWords(timed, item) : undefined} lineNum={index} activeLine={line} onLayout={handleLineLayout} />
     )
   }
   const getkey: FlatListType['keyExtractor'] = (item, index) => `${index}${item.text}`

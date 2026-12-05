@@ -22,6 +22,7 @@ import com.facebook.react.bridge.ReadableMap;
 import java.util.ArrayList;
 import java.io.ByteArrayOutputStream;
 
+import io.github.proify.lyricon.lyric.model.LyricWord;
 import io.github.proify.lyricon.lyric.model.RichLyricLine;
 import io.github.proify.lyricon.lyric.model.Song;
 import io.github.proify.lyricon.provider.LyriconFactory;
@@ -172,6 +173,7 @@ public class StatusBarLyricModule extends ReactContextBaseJavaModule implements 
           song.setDuration((long) data.getDouble("duration"));
           ReadableArray lines = data.getArray("lines");
           ArrayList<RichLyricLine> lyrics = new ArrayList<>();
+          int timedWordCount = 0;
           for (int i = 0; lines != null && i < lines.size(); i++) {
             ReadableMap line = lines.getMap(i);
             RichLyricLine lyric = new RichLyricLine();
@@ -181,12 +183,27 @@ public class StatusBarLyricModule extends ReactContextBaseJavaModule implements 
             lyric.setText(line.getString("text"));
             lyric.setTranslation(line.getString("translation"));
             lyric.setRoma(line.getString("roma"));
+            if (line.hasKey("words")) {
+              ReadableArray timings = line.getArray("words");
+              ArrayList<LyricWord> words = new ArrayList<>(timings.size());
+              for (int j = 0; j < timings.size(); j++) {
+                ReadableMap timing = timings.getMap(j);
+                LyricWord word = new LyricWord();
+                word.setText(timing.getString("text"));
+                word.setBegin((long) timing.getDouble("begin"));
+                word.setEnd((long) timing.getDouble("end"));
+                word.setDuration(word.getEnd() - word.getBegin());
+                words.add(word);
+              }
+              lyric.setWords(words);
+              timedWordCount += words.size();
+            }
             lyrics.add(lyric);
           }
           song.setLyrics(lyrics);
           if (song.getDuration() <= 0 && !lyrics.isEmpty()) song.setDuration(lyrics.get(lyrics.size() - 1).getEnd());
           provider.getPlayer().setSong(song);
-          Log.i(TAG, "Lyric timeline cached: lines=" + lyrics.size() + ", connected=" + provider.getService().isActive());
+          Log.i(TAG, "Lyric timeline cached: lines=" + lyrics.size() + ", words=" + timedWordCount + ", connected=" + provider.getService().isActive());
         }
       }
       promise.resolve(null);

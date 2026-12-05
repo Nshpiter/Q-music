@@ -6,7 +6,7 @@ import { confirmDialog, handleReadFile, handleSaveFile, showImportTip, toast } f
 import listState from '@/store/list/state'
 
 
-const getAllLists = async() => {
+export const getAllLists = async() => {
   const lists = []
   lists.push(await getListMusics(listState.defaultList.id).then(musics => ({ ...listState.defaultList, list: musics })))
   lists.push(await getListMusics(listState.loveList.id).then(musics => ({ ...listState.loveList, list: musics })))

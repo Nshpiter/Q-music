@@ -1,16 +1,16 @@
-import { memo, useState, useRef, useEffect } from 'react'
-import { Animated, View, AppState } from 'react-native'
+import { memo, useRef, useEffect } from 'react'
+import { Animated, View } from 'react-native'
 
 import Header from './components/Header'
 // import Aside from './components/Aside'
 // import Main from './components/Main'
 import Player from './Player'
-import PagerView, { type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
+import PagerView from 'react-native-pager-view'
 import Pic from './Pic'
 import Lyric from './Lyric'
 import PlayBg from './PlayBg'
-import { screenkeepAwake, screenUnkeepAwake } from '@/utils/nativeModules/utils'
-import commonState, { type InitState as CommonState } from '@/store/common/state'
+import useKeepLyricsAwake from '../useKeepLyricsAwake'
+import type { PagedPlayerProps } from '../index'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
@@ -36,49 +36,10 @@ const PageDot = ({ active }: { active: boolean }) => {
   }} />
 }
 
-// global.iskeep = false
-export default memo(({ componentId }: { componentId: string }) => {
+export default memo(({ componentId, page: pageIndex, onPageChange }: PagedPlayerProps) => {
   const t = useI18n()
-  const [pageIndex, setPageIndex] = useState(0)
-  const showLyricRef = useRef(false)
   const pagerViewRef = useRef<PagerView>(null)
-
-  const onPageSelected = ({ nativeEvent }: PagerViewOnPageSelectedEvent) => {
-    setPageIndex(nativeEvent.position)
-    showLyricRef.current = nativeEvent.position == 1
-    if (showLyricRef.current) {
-      screenkeepAwake()
-    } else {
-      screenUnkeepAwake()
-    }
-  }
-
-  useEffect(() => {
-    let appstateListener = AppState.addEventListener('change', (state) => {
-      switch (state) {
-        case 'active':
-          if (showLyricRef.current && !commonState.componentIds.comment) screenkeepAwake()
-          break
-        case 'background':
-          screenUnkeepAwake()
-          break
-      }
-    })
-
-    const handleComponentIdsChange = (ids: CommonState['componentIds']) => {
-      if (ids.comment) screenUnkeepAwake()
-      else if (showLyricRef.current && AppState.currentState == 'active') screenkeepAwake()
-    }
-
-    global.state_event.on('componentIdsUpdated', handleComponentIdsChange)
-
-    return () => {
-      global.state_event.off('componentIdsUpdated', handleComponentIdsChange)
-      appstateListener.remove()
-      screenUnkeepAwake()
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  useKeepLyricsAwake(pageIndex == 1)
 
   return (
     <>
@@ -87,7 +48,8 @@ export default memo(({ componentId }: { componentId: string }) => {
       <View style={styles.container}>
         <PagerView
           ref={pagerViewRef}
-          onPageSelected={onPageSelected}
+          initialPage={pageIndex}
+          onPageSelected={({ nativeEvent }) => { onPageChange(nativeEvent.position) }}
           // onPageScrollStateChanged={onPageScrollStateChanged}
           style={styles.pagerView}
         >

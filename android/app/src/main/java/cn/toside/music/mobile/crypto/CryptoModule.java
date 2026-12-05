@@ -32,6 +32,15 @@ public class CryptoModule extends ReactContextBaseJavaModule {
   }
 
   @ReactMethod
+  public void decodeQrcLyric(String hex, Promise promise) {
+    try {
+      promise.resolve(QrcLyric.decode(hex));
+    } catch (java.io.IOException e) {
+      promise.reject("INVALID_QRC", e);
+    }
+  }
+
+  @ReactMethod
   public void verificationNonce(Promise promise) {
     byte[] bytes = new byte[16];
     new java.security.SecureRandom().nextBytes(bytes);

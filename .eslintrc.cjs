@@ -82,6 +82,7 @@ module.exports = {
     'node_modules',
     '/artifacts/',
     '/android/app/build-*/',
+    '/android/**/build/**',
     '*.min.js',
     'test.js',
     '*Test.ts',

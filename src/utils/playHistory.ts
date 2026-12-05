@@ -61,6 +61,23 @@ export class PlayHistory<T extends HistoryTrack> {
   }
 
   async remove(track: T) { return this.mutate(state => ({ ...state, entries: state.entries.filter(item => item.track.source != track.source || item.track.id != track.id) })) }
+  async merge(entries: Array<HistoryEntry<T>>) {
+    return this.mutate(state => {
+      const merged = new Map(state.entries.map(entry => [entry.track.source + ':' + entry.track.id, entry]))
+      for (const entry of entries) {
+        const key = entry.track.source + ':' + entry.track.id
+        const existing = merged.get(key)
+        merged.set(key, existing ? {
+          track: existing.playedAt >= entry.playedAt ? existing.track : entry.track,
+          playedAt: Math.max(existing.playedAt, entry.playedAt),
+          playCount: Math.max(existing.playCount, entry.playCount),
+        } : entry)
+      }
+      const sorted = [...merged.values()].sort((a, b) => b.playedAt - a.playedAt)
+      return { ...state, entries: state.limit ? sorted.slice(0, state.limit) : sorted }
+    })
+  }
+
   async clear() { return this.mutate(state => ({ ...state, entries: [] })) }
   async setLimit(limit: number) {
     if (!Number.isSafeInteger(limit) || limit < 0 || limit > 100000) return Promise.reject(new Error('history_limit_invalid'))

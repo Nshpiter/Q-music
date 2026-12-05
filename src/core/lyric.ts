@@ -33,9 +33,9 @@ export const init = async() => {
  * @param lyric lyric str
  * @param translation lyric translation
  */
-const handleSetLyric = async(lyric: string, translation = '', romalrc = '') => {
+const handleSetLyric = async(lyric: string, translation = '', romalrc = '', timedLyric = '') => {
   lrcSetLyric(lyric, translation, romalrc)
-  void setStatusBarLyric(lyric, translation, romalrc)
+  void setStatusBarLyric(lyric, translation, romalrc, timedLyric)
   await setDesktopLyric(lyric, translation, romalrc)
   if (settingState.setting['player.isShowBluetoothFullLyric']) {
     void updateNowPlayingTitles({
@@ -52,6 +52,19 @@ export const handlePlay = (time: number) => {
   lrcPlay(time)
   void syncStatusBarLyricPlayback()
   void playDesktopLyric(time)
+}
+
+export const seek = (seconds: number) => {
+  if (!Number.isFinite(seconds) || seconds < 0) return
+  lyricPlayRequest++
+  const time = seconds * 1000
+  if (playerState.isPlay) {
+    handlePlay(time)
+  } else {
+    // 用解析器自身的时间偏移定位并停在这一句，暂停选句后重新打开仍能读到它。
+    lrcPlay(time)
+    lrcPause()
+  }
 }
 
 /**
@@ -91,7 +104,7 @@ export const toggleTranslation = async(isShowTranslation: boolean) => {
   lrcToggleTranslation(isShowTranslation)
   setStatusBarLyricOptions()
   await toggleDesktopLyricTranslation(isShowTranslation)
-  if (playerState.isPlay) play()
+  followPlaybackPosition()
 }
 
 /**
@@ -102,7 +115,7 @@ export const toggleRoma = async(isShowLyricRoma: boolean) => {
   lrcToggleRoma(isShowLyricRoma)
   setStatusBarLyricOptions()
   await toggleDesktopLyricRoma(isShowLyricRoma)
-  if (playerState.isPlay) play()
+  followPlaybackPosition()
 }
 
 let lyricPlayRequest = 0
@@ -113,6 +126,11 @@ export const play = () => {
   }).catch(() => {})
 }
 
+const followPlaybackPosition = () => {
+  if (playerState.isPlay) play()
+  else seek(playerState.progress.nowPlayTime)
+}
+
 
 export const setLyric = async() => {
   if (!playerState.musicInfo.id) return
@@ -121,8 +139,8 @@ export const setLyric = async() => {
     let rlrc = ''
     if (playerState.musicInfo.tlrc) tlrc = playerState.musicInfo.tlrc
     if (playerState.musicInfo.rlrc) rlrc = playerState.musicInfo.rlrc
-    await handleSetLyric(playerState.musicInfo.lrc, tlrc, rlrc)
+    await handleSetLyric(playerState.musicInfo.lrc, tlrc, rlrc, playerState.musicInfo.lxlrc ?? '')
   }
 
-  if (playerState.isPlay) play()
+  followPlaybackPosition()
 }

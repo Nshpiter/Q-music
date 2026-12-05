@@ -6,6 +6,7 @@ import { StyleSheet, View } from 'react-native'
 import SubTitle from '../../components/SubTitle'
 import Button from '../../components/Button'
 import { useI18n } from '@/lang'
+import LocalBackupPanel from './LocalBackupPanel'
 import ListImportExport, { type ListImportExportType } from './ListImportExport'
 
 
@@ -15,12 +16,11 @@ export default memo(() => {
 
   return (
     <>
-      <SubTitle title={t('setting_backup_part')}>
+      <LocalBackupPanel />
+      <SubTitle title={t('backup_legacy_lists')}>
         <View style={styles.list}>
-          <Button onPress={() => listImportExportRef.current?.open('import', 'list')}>{t('setting_backup_part_import_list')}</Button>
-          <Button onPress={() => listImportExportRef.current?.open('export', 'list')}>{t('setting_backup_part_export_list')}</Button>
-          <Button onPress={() => listImportExportRef.current?.open('import', 'settings')}>{t('setting_backup_part_import_setting')}</Button>
-          <Button onPress={() => listImportExportRef.current?.open('export', 'settings')}>{t('setting_backup_part_export_setting')}</Button>
+          <Button onPress={() => listImportExportRef.current?.open('import')}>{t('setting_backup_part_import_list')}</Button>
+          <Button onPress={() => listImportExportRef.current?.open('export')}>{t('setting_backup_part_export_list')}</Button>
         </View>
       </SubTitle>
       <ListImportExport ref={listImportExportRef} />

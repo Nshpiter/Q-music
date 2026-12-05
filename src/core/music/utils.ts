@@ -114,6 +114,7 @@ export const buildLyricInfo = async(lyricInfo: MakeOptional<LX.Player.LyricInfo,
       }
       return {
         qqPlayLyric: lyricInfo.qqPlayLyric,
+        wordTimingRetryAfter: lyricInfo.wordTimingRetryAfter,
         lyric,
         tlyric,
         rlyric,

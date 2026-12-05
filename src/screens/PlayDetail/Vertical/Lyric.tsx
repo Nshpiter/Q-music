@@ -1,9 +1,9 @@
 import type { CellRendererProps } from '@react-native/virtualized-lists'
 import { measuredLyricAt, type LyricFrame } from '../components/lyricSeek'
 import { isInstrumental } from '@/utils/lyricStatus'
-import { memo, useMemo, useEffect, useRef, useCallback, useState } from 'react'
-import { Animated, View, Pressable, PixelRatio, FlatList, type FlatListProps, type LayoutChangeEvent, type NativeSyntheticEvent, type NativeScrollEvent } from 'react-native'
-import { type Line, useLrcPlay, useLrcSet } from '@/plugins/lyric'
+import { memo, useMemo, useEffect, useRef, useCallback, useState, createContext, useContext } from 'react'
+import { Animated, View, Pressable, PixelRatio, type FlatList, type FlatListProps, type LayoutChangeEvent, type NativeSyntheticEvent, type NativeScrollEvent } from 'react-native'
+import { type Line, getCurrentLyricLine, useLrcPlay, useLrcSet } from '@/plugins/lyric'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
@@ -22,9 +22,17 @@ import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 import { getLyricFontFamily } from '@/core/lyricFont'
 import LyricCopy, { copyLyricLine } from '../components/LyricCopy'
 import { SongMetadata } from '../components/SongActions'
+import TimedLyricText, { matchingWords, useTimedLines } from '../components/TimedLyricText'
+import type { LyricWord } from '@/utils/wordLyric'
 
 type FlatListType = FlatListProps<Line>
+const CellOffset = createContext<Animated.Value | null>(null)
+
 interface LineProps {
+  current: boolean
+  words?: LyricWord[]
+  scrollY: Animated.Value
+  viewport: number
   line: Line
   depth: number
   distance: number
@@ -34,27 +42,39 @@ interface LineProps {
 
 const getLyricSize = (fontSize: number, immersive: boolean) => immersive ? Math.max(28, Math.min(40, fontSize / 10 + 9)) : fontSize / 10 + 3
 
-const LrcLine = memo(({ line, distance, motion, immersive, depth }: LineProps) => {
+const LrcLine = memo(({ line, current, words, distance, motion, immersive, depth, scrollY, viewport }: LineProps) => {
   const theme = useTheme()
   const fontSize = useSettingValue('playDetail.vertical.style.lrcFontSize')
   const textAlign = useSettingValue('playDetail.style.align')
   const fontFamily = getLyricFontFamily(useSettingValue('playDetail.style.font'))
   const size = getLyricSize(fontSize, immersive)
-  const opacity = distance == 0 ? 1 : distance == 1 ? (immersive ? 0.44 : 0.52) : (immersive ? 0.24 : 0.32)
-  const emphasis = useRef(new Animated.Value(opacity)).current
-  const targetScale = 1 - depth / 100 * (1 - Math.exp(-distance / 1.8))
-  const scale = useRef(new Animated.Value(targetScale)).current
-  useEffect(() => {
-    const animation = Animated.parallel([
-      Animated.timing(emphasis, { toValue: opacity, duration: motion ? 320 : 0, useNativeDriver: true }),
-      Animated.timing(scale, { toValue: targetScale, duration: motion ? 380 : 0, useNativeDriver: true }),
-    ])
-    animation.start()
-    return () => { animation.stop() }
-  }, [targetScale, emphasis, motion, opacity, scale])
+  const cellOffset = useContext(CellOffset)
+  const visual = useMemo(() => {
+    const rest = immersive ? 0.24 : 0.32
+    if (!cellOffset || !motion || viewport <= 0) return { opacity: distance == 0 ? 1 : rest }
+    // 原生滚动直接驱动可见行；整段文字同步移动，长句和译文仍共用一个时间点。
+    const span = Math.max(70, viewport * 0.45)
+    const relative = Animated.subtract(scrollY, cellOffset)
+    const interpolate = (range: number[]) => relative.interpolate({
+      inputRange: [-span, -span * 0.5, 0, span * 0.5, span],
+      outputRange: range,
+      extrapolate: 'clamp',
+    })
+    const fraction = depth / 100
+    const offset = Math.min(8, span * fraction * 0.22)
+    return {
+      opacity: interpolate([rest, 0.56, 1, 0.56, rest]),
+      transform: [
+        { translateY: interpolate([-offset, -offset * 0.5, 0, offset * 0.5, offset]) },
+        { scale: interpolate([1 - fraction, 1 - fraction * 0.45, 1, 1 - fraction * 0.45, 1 - fraction]) },
+      ],
+    }
+  }, [cellOffset, depth, distance, immersive, motion, scrollY, viewport])
   return <Pressable onLongPress={() => { copyLyricLine(line) }} accessibilityHint={global.i18n.t('lyric_copy_line_hint')} style={[styles.line, immersive && { paddingVertical: 18 }]}>
-    <Animated.View style={{ opacity: emphasis, transform: [{ scale }] }}>
-      <Text style={[styles.lineText, { textAlign, fontFamily, lineHeight: setSpText(size) * (immersive ? 1.24 : 1.4) }, immersive && { fontWeight: '800', letterSpacing: -0.7 }]} textBreakStrategy="simple" color={theme['q-text-primary']} size={size}>{line.text}</Text>
+    <Animated.View style={visual}>
+      <TimedLyricText words={words} time={line.time}>
+        <Text style={[styles.lineText, { textAlign, fontFamily, lineHeight: setSpText(size) * (immersive ? 1.24 : 1.4) }, immersive && { fontWeight: '800', letterSpacing: -0.7 }]} textBreakStrategy="simple" color={current ? theme['q-lyric-sung'] : theme['q-text-primary']} size={size}>{line.text}</Text>
+      </TimedLyricText>
       {line.extendedLyrics.map((text, index) => <Text key={index} style={{ textAlign, fontFamily, marginTop: 7, lineHeight: setSpText(size * (immersive ? 0.6 : 0.72)) * 1.45 }} color={immersive ? theme['q-text-secondary'] : theme['q-text-primary']} size={size * (immersive ? 0.6 : 0.72)}>{text}</Text>)}
     </Animated.View>
   </Pressable>
@@ -65,6 +85,7 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   const t = useI18n()
   const { isCar } = useAdaptiveLayout()
   const musicInfo = usePlayerMusicInfo()
+  const timed = useTimedLines(musicInfo.lxlrc)
   const motion = useInteractionMotion()
   const rawLines = useLrcSet()
   const instrumental = isInstrumental({ title: musicInfo.name, lyric: musicInfo.lrc })
@@ -73,7 +94,8 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   const fontSize = useSettingValue('playDetail.vertical.style.lrcFontSize')
   const edgeFade = useSettingValue('playDetail.lyricEdgeFade')
   const depth = useSettingValue('playDetail.lyricDepth')
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const scrollY = useRef(new Animated.Value(0)).current
+  const previewIndex = useRef<number | null>(null)
   const showProgress = useSettingValue('playDetail.isShowLyricProgressSetting')
   const fontFamily = getLyricFontFamily(useSettingValue('playDetail.style.font'))
   const showTranslation = useSettingValue('player.isShowLyricTranslation')
@@ -94,22 +116,26 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   const updatePreview = useCallback(() => {
     if (!paused.current) return
     const index = measuredLyricAt(frames, center.current)
-    setPreviewIndex(index)
+    if (index === previewIndex.current) return
+    previewIndex.current = index
     playLineRef.current?.setMeasuredTime(index == null ? null : lyricLines[index]?.time ?? null)
   }, [frames, lyricLines])
   const activeRef = useRef(active)
   activeRef.current = active
   const Cell = useMemo(() => function LyricCell({ index, cellKey, item, onLayout, children, ...viewProps }: CellRendererProps<Line>) {
+    const offset = useRef(new Animated.Value(0)).current
     useEffect(() => () => { frames.delete(index) }, [index])
     return <View {...viewProps} onLayout={event => {
       onLayout?.(event)
       const { y, height: cellHeight } = event.nativeEvent.layout
+      offset.setValue(y + cellHeight / 2 - spaceHeight)
       frames.set(index, { y, height: cellHeight })
       if (paused.current) updatePreview()
       else if (activeRef.current && index == currentLine.current) {
+        playLineRef.current?.setVisible(false)
         flatListRef.current?.scrollToOffset({ offset: Math.max(0, y + cellHeight / 2 - spaceHeight), animated: false })
       }
-    }}>{children}</View>
+    }}><CellOffset.Provider value={offset}>{children}</CellOffset.Provider></View>
   }, [frames, spaceHeight, updatePreview])
 
   const clearTimers = useCallback(() => {
@@ -129,7 +155,8 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   useEffect(() => {
     clearTimers()
     paused.current = false
-    setPreviewIndex(null)
+    previewIndex.current = null
+    playLineRef.current?.setMeasuredTime(null)
     playLineRef.current?.setVisible(false)
     return clearTimers
   }, [lyricLines, clearTimers])
@@ -138,7 +165,8 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   useEffect(() => {
     if (!active) {
       wasActive.current = false
-      setPreviewIndex(null)
+      previewIndex.current = null
+      playLineRef.current?.setMeasuredTime(null)
       clearTimers()
       paused.current = false
       playLineRef.current?.setVisible(false)
@@ -146,7 +174,9 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
     }
     if (paused.current) return
     retryCount.current = 0
-    scrollToLine(currentLine.current, wasActive.current && motion)
+    const target = wasActive.current ? currentLine.current : getCurrentLyricLine()
+    currentLine.current = target
+    scrollToLine(target, wasActive.current && motion)
     wasActive.current = true
     return () => {
       if (retryTimer.current) clearTimeout(retryTimer.current)
@@ -154,9 +184,20 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   }, [active, line, scrollToLine, clearTimers, motion])
 
   const handleScrollToIndexFailed: FlatListType['onScrollToIndexFailed'] = info => {
-    if (!active || paused.current || info.index !== currentLine.current || retryCount.current >= 2) return
+    if (!active || paused.current || info.index !== currentLine.current) return
+    if (retryCount.current >= 5) {
+      playLineRef.current?.setVisible(true)
+      return
+    }
     retryCount.current++
-    flatListRef.current?.scrollToOffset({ offset: Math.max(0, info.averageItemLength * info.index), animated: false })
+    let nearest: { index: number, y: number } | undefined
+    for (const [index, frame] of frames) {
+      if (!nearest || Math.abs(index - info.index) < Math.abs(nearest.index - info.index)) nearest = { index, y: frame.y }
+    }
+    const offset = nearest
+      ? nearest.y - spaceHeight + (info.index - nearest.index) * info.averageItemLength
+      : info.averageItemLength * info.index
+    flatListRef.current?.scrollToOffset({ offset: Math.max(0, offset), animated: false })
     if (retryTimer.current) clearTimeout(retryTimer.current)
     retryTimer.current = setTimeout(() => { scrollToLine(info.index, false) }, 120)
   }
@@ -171,7 +212,8 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   const returnToCurrentLine = () => {
     clearTimers()
     paused.current = false
-    setPreviewIndex(null)
+    previewIndex.current = null
+    playLineRef.current?.setMeasuredTime(null)
     playLineRef.current?.setVisible(false)
     retryCount.current = 0
     scrollToLine(Math.max(0, currentLine.current))
@@ -183,20 +225,25 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
     if (followTimer.current) clearTimeout(followTimer.current)
     followTimer.current = setTimeout(returnToCurrentLine, 3000)
   }
-  const handleScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
-    center.current = nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height / 2
-    updatePreview()
-  }
+  const handleScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+    useNativeDriver: true,
+    listener: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (!paused.current) return
+      center.current = nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height / 2
+      updatePreview()
+    },
+  }), [scrollY, updatePreview])
   const handlePlayLine = (time: number) => {
     clearTimers()
     paused.current = false
-    setPreviewIndex(null)
+    previewIndex.current = null
+    playLineRef.current?.setMeasuredTime(null)
     playLineRef.current?.setVisible(false)
     global.app_event.setProgress(time)
   }
   const onLayout = ({ nativeEvent }: LayoutChangeEvent) => { setHeight(nativeEvent.layout.height) }
   const spacer = useMemo(() => <View style={{ height: spaceHeight }} />, [spaceHeight])
-  const renderItem: FlatListType['renderItem'] = ({ item, index }) => <LrcLine line={item} depth={depth} distance={Math.min(6, Math.abs(index - Math.max(0, previewIndex ?? line)))} motion={motion && active} immersive={immersive} />
+  const renderItem: FlatListType['renderItem'] = ({ item, index }) => <LrcLine line={item} current={index === line} words={active && index === line ? matchingWords(timed, item) : undefined} depth={depth} scrollY={scrollY} viewport={height} distance={motion ? 0 : index - Math.max(0, line)} motion={motion && active} immersive={immersive} />
 
   return <View style={styles.page}>
     <View style={[styles.trackHeader, wide && { paddingBottom: 6, minHeight: isCar ? 64 : 56 }, immersive && wide && { paddingHorizontal: 0 }]}>
@@ -223,11 +270,11 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
       <LyricCopy lines={lyricLines} onSeek={handlePlayLine} />
     </View>
     <View style={styles.page} onLayout={onLayout}>
-      {lyricLines.length ? <FlatList
+      {lyricLines.length ? <Animated.FlatList
         key={`${fontFamily ?? 'default'}:${fontSize}:${immersive}`}
         ref={flatListRef}
         data={lyricLines}
-        extraData={previewIndex ?? line}
+        extraData={line}
         CellRendererComponent={Cell}
         renderItem={renderItem}
         keyExtractor={(item, index) => `${index}:${item.text}:${item.extendedLyrics.join('|')}`}
@@ -243,7 +290,7 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
         initialNumToRender={12}
         onScrollToIndexFailed={handleScrollToIndexFailed}
         onScroll={handleScroll}
-        scrollEventThrottle={32}
+        scrollEventThrottle={16}
       /> : <View style={[styles.empty, immersive && { opacity: 1 }]}>
         <Icon name="lyric-on" rawSize={28} color={theme['q-text-secondary']} />
         <Text size={14} color={theme['q-text-secondary']} style={styles.emptyText}>{t(instrumental ? 'mobile_instrumental' : 'mobile_no_lyrics')}</Text>

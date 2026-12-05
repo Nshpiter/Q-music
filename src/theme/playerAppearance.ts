@@ -16,6 +16,8 @@ export const getPlayerTheme = (base: LX.ActiveTheme, layout: PlayerLayout): LX.A
     'q-text-secondary': '#cbd0d8',
     'q-accent': '#e9ecf1',
     'q-accent-text': '#ffffff',
+    'q-lyric-sung': '#a3ead6',
+    'q-lyric-pending': '#a4a9b2',
     'q-on-accent': '#1b1e22',
     'q-surface-base': 'rgba(27,30,34,0.88)',
     'q-surface-raised': 'rgba(35,39,45,0.90)',

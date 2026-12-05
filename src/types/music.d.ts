@@ -88,6 +88,8 @@ declare namespace LX {
     interface LyricInfo {
       /** 已获取 QQ 音乐播放页歌词 */
       qqPlayLyric?: boolean
+      /** 下次可以重新获取逐字歌词的时间，毫秒时间戳 */
+      wordTimingRetryAfter?: number
       // 歌曲歌词
       lyric: string
       // 翻译歌词

@@ -10,10 +10,13 @@ const realModules = fs.realpathSync(path.join(__dirname, 'node_modules'))
  *
  * @type {import('metro-config').MetroConfig}
  */
+const defaults = getDefaultConfig(__dirname)
 const config = {
   watchFolders: realModules.startsWith(__dirname) ? [] : [realModules],
   resolver: {
     unstable_enableSymlinks: true,
+    nodeModulesPaths: [realModules],
+    blockList: [defaults.resolver.blockList, /[/\\]android[/\\](?:app[/\\])?build[/\\]/].flat(),
     extraNodeModules: {
       // crypto: require.resolve('react-native-quick-crypto'),
       // stream: require.resolve('stream-browserify'),
@@ -22,4 +25,4 @@ const config = {
   },
 }
 
-module.exports = mergeConfig(getDefaultConfig(__dirname), config)
+module.exports = mergeConfig(defaults, config)

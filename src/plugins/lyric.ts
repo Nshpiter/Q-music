@@ -5,6 +5,21 @@ export type Line = Lines[number]
 type PlayHook = (line: number, text: string) => void
 type SetLyricHook = (lines: Lines) => void
 
+let anchorPosition = 0
+let anchorTime = 0
+let rate = 1
+const clockListeners = new Set<() => void>()
+const mediaTime = () => anchorPosition + (lrcTools.isPlay ? (performance.now() - anchorTime) * rate : 0)
+export const lyricClock = () => ({
+  time: mediaTime() + (lrcTools.lrc?.tags.offset ?? 0),
+  rate: lrcTools.isPlay ? rate : 0,
+})
+export const observeLyricClock = (listener: () => void) => {
+  clockListeners.add(listener)
+  return () => { clockListeners.delete(listener) }
+}
+const notifyClock = () => { for (const listener of clockListeners) listener() }
+
 const lrcTools = {
   isInited: false,
   lrc: null as Lyric | null,
@@ -68,14 +83,20 @@ export const init = async() => {
 }
 
 export const setLyric = (lyric: string, translation?: string, romalrc?: string) => {
+  anchorPosition = 0
   lrcTools.isPlay = false
   lrcTools.lyricText = lyric
   lrcTools.translationText = translation
   lrcTools.romaText = romalrc
   lrcTools.setLyric()
+  notifyClock()
 }
 export const setPlaybackRate = (playbackRate: number) => {
+  anchorPosition = mediaTime()
+  anchorTime = performance.now()
+  rate = playbackRate
   lrcTools.lrc!.setPlaybackRate(playbackRate)
+  notifyClock()
 }
 export const toggleTranslation = (isShow: boolean) => {
   lrcTools.isShowTranslation = isShow
@@ -88,17 +109,22 @@ export const toggleRoma = (isShow: boolean) => {
   lrcTools.setLyric()
 }
 export const play = (time: number) => {
-  // console.log(time)
+  anchorPosition = time
+  anchorTime = performance.now()
   lrcTools.isPlay = true
   lrcTools.lrc!.play(time)
+  notifyClock()
 }
 export const pause = () => {
-  // console.log('pause')
+  anchorPosition = mediaTime()
   lrcTools.isPlay = false
   lrcTools.lrc!.pause()
+  notifyClock()
 }
 
 // on lyric play hook
+export const getCurrentLyricLine = () => lrcTools.currentLineData.line
+
 export const useLrcPlay = (autoUpdate = true) => {
   const [lrcInfo, setLrcInfo] = useState(lrcTools.currentLineData)
   useEffect(() => {

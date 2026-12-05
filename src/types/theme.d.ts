@@ -286,6 +286,8 @@ declare global {
       'q-text-secondary': string
       'q-accent': string
       'q-accent-text': string
+      'q-lyric-sung': string
+      'q-lyric-pending': string
       'q-on-accent': string
       'q-outline': string
       'q-scrim': string

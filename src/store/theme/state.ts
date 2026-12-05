@@ -283,6 +283,8 @@ const state: InitState = {
     'q-text-secondary': theme['c-650'],
     'q-accent': theme['c-primary'],
     'q-accent-text': theme['c-primary-dark-500'],
+    'q-lyric-sung': theme['c-primary-dark-500'],
+    'q-lyric-pending': theme['c-650'],
     'q-on-accent': '#212121',
     'q-outline': 'rgba(40, 50, 66, 0.14)',
     'q-scrim': 'rgba(40, 50, 66, 0.32)',

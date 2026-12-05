@@ -132,33 +132,52 @@ test('搜索打开具体设置后返回保留关键词，再选分类不会遗�
   assert.equal(nav.useSettingTarget(), '')
 })
 
-test('本地导出及恢复可移植设置，取消、损坏文件和空备份不会修改设置', async() => {
-  const defaults = { 'player.playQuality': '128k', 'playDetail.lyricDepth': 8, 'download.directory': '', 'common.apiSource': '' }
-  const setting = { ...defaults, 'player.playQuality': 'flac', 'playDetail.lyricDepth': 0, 'download.directory': '/private' }
-  const copied = [], applied = [], notices = []
-  let file, confirm = false, saves = 0
-  const io = load('src/screens/Home/Views/Setting/settings/Backup/localSettingsFile.ts', {
+test('本地备份按勾选分组导出、预览后部分恢复，重复导入保留歌单和历史次数', async() => {
+  const defaults = { 'player.playQuality': '128k', 'theme.id': 'green', 'download.directory': '' }
+  const setting = { ...defaults, 'player.playQuality': 'flac', 'theme.id': 'black', 'download.directory': '/private' }
+  const snapshot = require('./load-pure-module.cjs')('src/utils/cloudSnapshot.ts')
+  const codec = load('src/utils/localBackup.ts', { './cloudSnapshot': snapshot })
+  const { PlayHistory } = require('./load-pure-module.cjs')('src/utils/playHistory.ts')
+  const history = new PlayHistory(async() => null, async() => {})
+  const song = { id: 'abc', source: 'wy', name: 'song', singer: 'artist', meta: {} }
+  await history.record(song, 100)
+  const lists = [{ id: 'one', name: 'list', list: [song] }]
+  const stored = new Map([['one', [{ ...song, id: 'local-existing' }]]])
+  let file, saves = 0
+  const api = load('src/screens/Home/Views/Setting/settings/Backup/localSettingsFile.ts', {
     '@/config/defaultSetting': defaults, '@/store/setting/state': { setting },
-    '@/core/common': { updateSetting: patch => applied.push(patch), persistSetting: async() => { saves++ } },
-    '@/utils/cloudSnapshot': require('./load-pure-module.cjs')('src/utils/cloudSnapshot.ts'),
-    '@/utils/fs': { writeFile: async(name, content) => { copied.push(name); file = content }, readFile: async() => file },
-    '@/utils/tools': { toast: key => notices.push(key), confirmDialog: async() => confirm },
-  }, { global: { i18n: { t: key => key } } })
-  await io.localSettingsFile('export', '/backups')
-  assert.match(copied[0], /Q-music-settings-\d+\.json$/)
-  const saved = JSON.parse(file)
-  assert.deepEqual(saved.settings, { 'player.playQuality': 'flac', 'playDetail.lyricDepth': 0 })
-  await io.localSettingsFile('import', copied[0])
-  assert.equal(applied.length, 0)
-  confirm = true
-  await io.localSettingsFile('import', copied[0])
-  assert.deepEqual({ ...applied[0] }, saved.settings)
-  assert.equal(saves, 1)
-  for (file of ['broken', JSON.stringify({ ...saved, settings: { 'download.directory': '/wrong' } }), JSON.stringify({ ...saved, version: 99 })]) {
-    await io.localSettingsFile('import', copied[0])
-    assert.equal(notices.at(-1), 'local_settings_error')
+    '@/core/common': { updateSetting: patch => Object.assign(setting, patch), persistSetting: async() => { saves++ } },
+    '@/core/list': {
+      getListMusics: async id => stored.get(id),
+      addListMusics: async(id, tracks) => stored.get(id).push(...tracks),
+      createList: async({ id, list }) => stored.set(id, list),
+    },
+    '@/store/list/state': { allList: lists }, '@/core/playHistory': { playHistory: history },
+    '@/utils/cloudSnapshot': snapshot, '@/utils/localBackup': codec, './actions': { getAllLists: async() => lists },
+    '@/utils/fs': { writeFile: async(_, content) => { file = content }, readFile: async() => file },
+  })
+  await api.exportLocalBackup('/backup', ['theme'])
+  assert.deepEqual(JSON.parse(file).settings, { 'theme.id': 'black' })
+  await api.exportLocalBackup('/backup', codec.backupParts)
+  const original = file, data = await api.readLocalBackup('backup.json')
+  assert.deepEqual({ ...codec.backupCounts(data) }, { settings: 1, theme: 1, lists: 1, history: 1 })
+  assert.equal(file.includes('/private'), false)
+  setting['player.playQuality'] = '320k'
+  setting['theme.id'] = 'green'
+  await history.record(song, 200)
+  for (let i = 0; i < 2; i++) await api.restoreLocalBackup(data, ['theme', 'lists', 'history'])
+  assert.equal(setting['player.playQuality'], '320k')
+  assert.equal(setting['theme.id'], 'black')
+  assert.deepEqual(stored.get('one').map(t => t.id), ['local-existing', 'abc'])
+  assert.equal(history.snapshot().entries[0].playCount, 2)
+  assert.equal(history.snapshot().entries[0].playedAt, 200)
+  assert.equal(saves, 2)
+  file = JSON.stringify({ format: 'qmusic-config', version: 1, platform: 'android', createdAt: 1, settings: defaults })
+  assert.equal(codec.backupCounts(await api.readLocalBackup('old.json')).theme, 1)
+  for (file of ['{', JSON.stringify({ ...JSON.parse(original), version: 2 }), JSON.stringify({ ...JSON.parse(original), lists: [{ id: 'x', name: 'bad', list: [null] }] })]) {
+    await assert.rejects(api.readLocalBackup('broken.json'))
   }
-  assert.equal(applied.length, 1)
+  assert.equal(saves, 2)
 })
 
 test('显示顺序重启后保留，音源主备优先级独立且旧版设置可读取', () => {

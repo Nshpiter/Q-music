@@ -150,6 +150,8 @@ export const buildActiveThemeColors = (theme: LX.Theme): LX.ActiveTheme => {
     'q-text-secondary': textSecondary,
     'q-accent': accent,
     'q-accent-text': accentText,
+    'q-lyric-sung': accentText,
+    'q-lyric-pending': textSecondary,
     'q-on-accent': getContrastText(accent),
     'q-outline': outline,
     'q-scrim': theme.isDark ? 'rgba(0, 0, 0, 0.64)' : 'rgba(28, 30, 32, 0.30)',

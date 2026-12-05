@@ -80,6 +80,8 @@ export const aesDecryptSync = (text: string, key: string, vi: string, mode: AES_
   return CryptoModule.aesDecryptSync(text, key, vi, mode)
 }
 
+export const decodeQrcLyric = async(hex: string): Promise<string> => CryptoModule.decodeQrcLyric(hex)
+
 export const hashSHA1 = async(text: any) => {
   try {
     return await CryptoModule.sha1(text)

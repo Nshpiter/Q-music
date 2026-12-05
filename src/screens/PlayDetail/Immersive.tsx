@@ -24,6 +24,7 @@ import CommentBtn from './Vertical/Player/components/MoreBtn/CommentBtn'
 import ImmersivePlayBg from './Vertical/ImmersivePlayBg'
 import useKeepLyricsAwake from './useKeepLyricsAwake'
 import { SongMetadata, SongMoreButton } from './components/SongActions'
+import type { PagedPlayerProps } from './index'
 
 // 独立编排 Apple 播放页，播放、队列和收藏仍复用现有功能。
 const Artwork = ({ componentId }: { componentId: string }) => {
@@ -76,10 +77,9 @@ const Controls = ({ compact }: { compact: boolean }) => {
   </>
 }
 
-export default ({ componentId }: { componentId: string }) => {
+export default ({ componentId, page, onPageChange }: PagedPlayerProps) => {
   const { wide, height, isCar } = useAdaptiveLayout()
   const compact = height < (wide ? 640 : 700)
-  const [page, setPage] = useState(0)
   const lyricActive = wide || page == 1
   useKeepLyricsAwake(lyricActive)
   return <>
@@ -94,7 +94,7 @@ export default ({ componentId }: { componentId: string }) => {
       </View>
       <View style={styles.lyrics}><Lyric wide immersive /></View>
     </View> : <View style={styles.phone}>
-      <PagerView style={styles.pages} initialPage={page} onPageSelected={({ nativeEvent }) => { setPage(nativeEvent.position) }}>
+      <PagerView style={styles.pages} initialPage={page} onPageSelected={({ nativeEvent }) => { onPageChange(nativeEvent.position) }}>
         <View key="cover" collapsable={false} style={styles.phoneArtwork}><Artwork componentId={componentId} /></View>
         <View key="lyrics" collapsable={false}><Lyric active={page == 1} immersive /></View>
       </PagerView>

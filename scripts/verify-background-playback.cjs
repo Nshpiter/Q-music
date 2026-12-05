@@ -156,10 +156,16 @@ async function initializationCases() {
   }
 }
 
-function lyricCases() {
+function loadStatusBarLyrics() {
   const parserContext = { module: { exports: {} }, performance, setTimeout, clearTimeout }
   vm.runInNewContext(fs.readFileSync(require.resolve('lrc-file-parser'), 'utf8'), parserContext)
-  const api = load('utils/statusBarLyrics.ts', { 'lrc-file-parser': { default: parserContext.module.exports } })
+  return load('utils/statusBarLyrics.ts', {
+    'lrc-file-parser': { default: parserContext.module.exports }, './wordLyric': load('utils/wordLyric.ts', {}),
+  })
+}
+
+function lyricCases() {
+  const api = loadStatusBarLyrics()
   let lines = api.buildStatusBarLyrics('[00:01.00]Hello\n[00:03.00]World', '[00:01.00]你好', '[00:03.00]world', 5000)
   equal(lines[0].begin, 1000, '秒转为毫秒')
   equal(lines[0].end, 3000, '下一句开始是当前句结束')
@@ -173,12 +179,26 @@ function lyricCases() {
   equal(lines[0].translation, '甲', '译文偏移量对齐')
   equal(lines[1].text, '', '保留间奏空行，避免上一句一直显示')
   equal(lines[2].end, 12800, '未知时长有界结束')
+  lines = api.buildStatusBarLyrics('[offset:250]\n[00:00.100]风\n[00:02.500]Hold on\n[00:04.000]好', '', '', 0,
+    '[00:00.100]<0,250>风\n[00:02.500]<100,240>Hold <500,2000>on\n[00:04.000]<200,14000>好')
+  equal(lines[0].words[0].begin, 0, 'offset 提早至曲首时，逐字起点保持非负')
+  equal(lines[0].words[0].end, 100, '先计入行首和字的时长，再裁切曲首')
+  equal(lines[1].words[0].text, 'Hold ', '英文单词间保留空格')
+  equal(lines[1].words[0].begin, 2350, '非首行传整曲绝对时间')
+  equal(lines[1].words[0].end, 2590, '保留音节的真实时长')
+  equal(lines[1].words[1].begin, 2750, '词间停顿不被均摊')
+  equal(lines[1].words[1].end, lines[2].begin, '拖到下一行的词不超出当前行')
+  equal(lines[2].end, 17950, '未知曲长仍保留末句长音')
+  equal(lines[2].words[0].end, 17950, '末尾长音保留结束时间')
+  for (const timed of ['', '[00:02.00]<0,200>A', '[00:01.00]<0,200>B', '[00:01.00]<invalid>A']) {
+    equal(api.buildStatusBarLyrics('[00:01.00]A', '', '', 2000, timed)[0].words, undefined, '缺少匹配逐字数据时回退整句')
+  }
 }
 
 async function bridgeCases() {
   const calls = []
   const setting = { setting: { 'player.statusBarLyric': false, 'player.playbackRate': 1.25, 'player.isShowLyricTranslation': true, 'player.isShowLyricRoma': false } }
-  const state = { musicInfo: { id: 'tx_1', name: 'Song', singer: 'Singer', lrc: '[00:01.00]A' }, progress: { maxPlayTime: 100 }, isPlay: false }
+  const state = { musicInfo: { id: 'tx_1', name: 'Song', singer: 'Singer', lrc: '[00:01.00]A', lxlrc: '[00:01.00]<10,450>A' }, progress: { maxPlayTime: 100 }, isPlay: false }
   let result = 'waiting'
   let actualState = 'Playing'
   let actualId = 'tx_1__//random__//https://music'
@@ -200,11 +220,12 @@ async function bridgeCases() {
     }, State: { Playing: 'Playing' } },
     '@/store/player/state': { default: state }, '@/store/setting/state': { default: setting },
     '@/plugins/player': { isInitialized: () => true, getPosition: async () => 12.5 },
-    '@/utils/statusBarLyrics': { buildStatusBarLyrics: () => [] },
+    '@/utils/statusBarLyrics': loadStatusBarLyrics(),
   }, { console: { warn() {} } })
   equal(await api.enableStatusBarLyric(true), 'waiting', '注册请求不冒充已连接')
   equal(calls.some(call => call[0] == 'song'), true, '旧预览版保存的关闭值不能阻止自动同步')
   equal(calls.find(call => call[0] == 'song')[1].duration, 100000, '歌曲时长传毫秒')
+  equal(calls.find(call => call[0] == 'song')[1].lines[0].words[0].begin, 1010, '开启或重连从当前歌曲恢复逐字数据')
   equal(calls.find(call => call[0] == 'options')[1], 1.25, '启动同步播放速度')
   equal(calls.find(call => call[0] == 'options')[2], true, '启动同步翻译开关')
   equal(calls.at(-1)[2], 12500, '开启时同步当前真实进度')
@@ -236,6 +257,7 @@ async function bridgeCases() {
   await api.enableStatusBarLyric(true)
   await api.setStatusBarLyric('')
   await api.setStatusBarLyric('[00:01.00]B')
+  equal(calls.filter(call => call[0] == 'song').at(-1)[1].lines[0].words, undefined, '切换到普通歌词清除旧的逐字数据')
   equal(calls.at(-1)[1], false, '新歌词到达时播放器尚未开始则保持暂停')
   actualState = 'Playing'
   await api.syncStatusBarLyricPlayback()

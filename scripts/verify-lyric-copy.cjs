@@ -41,3 +41,17 @@ test('快滑到未连续测量的区段，按可见歌词的真实边界选句',
   assert.equal(measuredLyricAt(frames, 3567), 42)
   assert.equal(measuredLyricAt(frames, 3568), 43)
 })
+
+test('逐字歌词按真实时间区分起唱、停顿、重叠和结束，保留英文空格', () => {
+  const { parseLyricWords, sungWordCount } = require('./load-pure-module.cjs')('src/utils/wordLyric.ts')
+  const words = parseLyricWords('<100,250>Hold <500,300>on<650,150>!')
+  assert.equal(Array.from(words, w => w.text).join(''), 'Hold on!')
+  for (const [time, count] of [
+    [50, 0], [100, 1], [350, 1], [610, 2],
+    [650, 3], [2000, 3], [210, 1],
+  ]) {
+    assert.equal(sungWordCount(words, time), count)
+  }
+  assert.equal(parseLyricWords('普通歌词').length, 0)
+  assert.equal(parseLyricWords('<300,20>后<100,20>前').length, 0)
+})
