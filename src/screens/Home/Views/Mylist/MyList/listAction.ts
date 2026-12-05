@@ -1,5 +1,5 @@
-import { addListMusics, getListMusics, removeListMusics, removeUserList, setFetchingListStatus, updateListMusics } from '@/core/list'
-import { confirmDialog, handleReadFile, handleSaveFile, showImportTip, toast } from '@/utils/tools'
+import { addListMusics, createList, getListMusics, removeUserList, setFetchingListStatus } from '@/core/list'
+import { confirmDialog, handleReadFile, handleSaveFile, showImportTip, toast, toMD5 } from '@/utils/tools'
 import syncSourceList from '@/core/syncSourceList'
 import { playlistSyncErrorKey } from '@/core/musicAccount/syncState'
 import { log } from '@/utils/log'
@@ -7,7 +7,7 @@ import { filterFileName, filterMusicList, formatPlayTime2, toNewMusicInfo } from
 import { handleImportListPart } from '@/screens/Home/Views/Setting/settings/Backup/actions'
 import { readMetadata, scanAudioFiles, type MusicMetadataFull } from '@/utils/localMediaMetadata'
 import settingState from '@/store/setting/state'
-import BackgroundTimer from 'react-native-background-timer'
+import listState from '@/store/list/state'
 import { type FileType } from '@/utils/fs'
 
 export const handleRemove = (listInfo: LX.List.UserListInfo) => {
@@ -130,82 +130,63 @@ export const buildLocalMusicInfo = (filePath: string, metadata: MusicMetadataFul
     },
   }
 }
-const createLocalMusicInfos = async(filePaths: string[], errorPath: string[]): Promise<LX.Music.MusicInfoLocal[]> => {
-  const list: LX.Music.MusicInfoLocal[] = []
-  filePaths = [...filePaths]
-  while (filePaths.length) {
-    const tasks = [
-      filePaths.shift(),
-      filePaths.shift(),
-      filePaths.shift(),
-      filePaths.shift(),
-      filePaths.shift(),
-    ].filter(Boolean) as string[]
-
-    await Promise.all(tasks.map(async path => readMetadata(path).then(info => ([path, info] as const)))).then((res) => {
-      for (const [path, info] of res) {
-        if (!info) {
-          errorPath.push(path)
-          continue
-        }
-        list.push(buildLocalMusicInfo(path, info))
-      }
-    })
+// 不同时向同一个专辑歌单写入两次扫描的结果。
+let scanning = false
+export const handleImportMediaFile = async(listInfo: LX.List.MyListInfo, path: string, byAlbum = false) => {
+  const t = global.i18n.t.bind(global.i18n)
+  if (scanning) {
+    toast(t('list_local_scanning'), 'long')
+    return
   }
-  return list
-}
-
-const createThrottleAddMusics = (add: (listId: string, musicInfos: LX.Music.MusicInfoLocal[]) => Promise<void>, remove: (listId: string, errorPath: string[]) => Promise<void>, listId: string) => {
-  let timer: number | null = null
-  let _musicInfos: LX.Music.MusicInfoLocal[] = []
-  let _errorPath: string[] = []
-  return (musicInfos: LX.Music.MusicInfoLocal[], errorPath?: string[]) => {
-    if (musicInfos.length) _musicInfos = [..._musicInfos, ...musicInfos]
-    if (errorPath) _errorPath = [..._errorPath, ...errorPath]
-    if (timer) return
-    timer = BackgroundTimer.setTimeout(async() => {
-      timer = null
-      let musicInfos = _musicInfos
-      _musicInfos = []
-      let errorPath = _errorPath
-      _errorPath = []
-      if (musicInfos.length) await add(listId, musicInfos)
-      if (errorPath.length) await remove(listId, errorPath)
-    }, 1000)
-  }
-}
-
-const handleUpdateMusics = async(filePaths: string[],
-  throttleUpdateMusics: (musicInfos: LX.Music.MusicInfoLocal[], errorPath?: string[]) => void, index: number = -1, total: number = 0, errorPath: string[] = []) => {
-  // console.log(index + 1, index + 201)
-  if (!total) total = filePaths.length
-  const paths = filePaths.slice(index + 1, index + 11)
-  const musicInfos = await createLocalMusicInfos(paths, errorPath)
-  if (musicInfos.length) throttleUpdateMusics(musicInfos)
-  index += 10
-  if (filePaths.length - 1 > index) await handleUpdateMusics(filePaths, throttleUpdateMusics, index, total, errorPath)
-  else {
-    if (errorPath.length) {
-      log.warn('Parse metadata failed:\n' + errorPath.map(p => p.split('/').at(-1)).join('\n'))
-      toast(global.i18n.t('list_select_local_file_result_failed_tip', { total, success: total - errorPath.length, failed: errorPath.length }), 'long')
-    } else {
-      toast(global.i18n.t('list_select_local_file_result_tip', { total }), 'long')
-    }
-    throttleUpdateMusics([], errorPath)
-  }
-}
-export const handleImportMediaFile = async(listInfo: LX.List.MyListInfo, path: string) => {
+  scanning = true
   setFetchingListStatus(listInfo.id, true)
-  const files = await scanAudioFiles(path)
-  if (files.length) {
-    const throttleUpdateMusics = createThrottleAddMusics(async(listId, musicInfos) => {
-      return updateListMusics(musicInfos.map(info => ({ id: listId, musicInfo: info })))
-    }, async(listId, errorPath) => {
-      return removeListMusics(listId, errorPath)
-    }, listInfo.id)
-    await addListMusics(listInfo.id, files.map(buildLocalMusicInfoByFilePath), settingState.setting['list.addMusicLocationType'])
-    toast(global.i18n.t('list_select_local_file_temp_add_tip', { total: files.length }), 'long')
-    await handleUpdateMusics(files.map(f => f.path), throttleUpdateMusics)
-  } else toast(global.i18n.t('list_select_local_file_empty_tip'), 'long')
-  setFetchingListStatus(listInfo.id, false)
+  try {
+    toast(t('list_local_scanning'))
+    const { files, unreadable } = await scanAudioFiles(path)
+    const groups = new Map<string, { name: string, songs: LX.Music.MusicInfoLocal[] }>()
+    let skipped = 0
+    for (let start = 0; start < files.length; start += 5) {
+      const songs = await Promise.all(files.slice(start, start + 5).map(async file => {
+        try {
+          const info = await readMetadata(file.path)
+          if (info) return buildLocalMusicInfo(file.path, info)
+        } catch { /* 单个损坏文件不影响同批次歌曲。 */ }
+        return null
+      }))
+      for (const song of songs) {
+        if (!song) { skipped++; continue }
+        const name = byAlbum ? song.meta.albumName?.trim() : ''
+        const id = name ? 'localalbum_' + toMD5(name.normalize('NFC').toLowerCase()) : listInfo.id
+        let group = groups.get(id)
+        if (!group) groups.set(id, group = { name: name || listInfo.name, songs: [] })
+        group.songs.push(song)
+      }
+    }
+    let added = 0
+    let duplicates = 0
+    for (const [id, { name, songs }] of groups) {
+      if (!listState.allList.some(list => list.id == id)) {
+        if (id == listInfo.id) throw Error('Target playlist removed')
+        await createList({ id, name, list: songs })
+        added += songs.length
+        continue
+      }
+      const existing = new Set((await getListMusics(id)).map(song => song.id))
+      const fresh = songs.filter(song => !existing.has(song.id))
+      if (fresh.length) await addListMusics(id, fresh, settingState.setting['list.addMusicLocationType'])
+      added += fresh.length
+      duplicates += songs.length - fresh.length
+    }
+    let message = files.length ? t('list_local_result', { added, duplicates, skipped }) : t('list_select_local_file_empty_tip')
+    if (unreadable) message += ' ' + t('list_local_unreadable', { count: unreadable })
+    toast(message, 'long')
+  } catch (error) {
+    log.warn(String(error))
+    toast(t('list_local_import_failed'), 'long')
+  } finally {
+    // 只有持有扫描锁的任务会进入 finally。
+    // eslint-disable-next-line require-atomic-updates
+    scanning = false
+    setFetchingListStatus(listInfo.id, false)
+  }
 }

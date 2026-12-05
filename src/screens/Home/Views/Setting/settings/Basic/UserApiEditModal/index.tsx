@@ -103,11 +103,8 @@ export default forwardRef<UserApiEditModalType, {}>((props, ref) => {
   return (
     visible
       ? (
-          <Dialog ref={dialogRef} bgHide={false}>
-            <View style={styles.content}>
-              {/* <UrlInput ref={inputRef} /> */}
-              <Text size={16} style={styles.title}>{t('user_api_title')}</Text>
-              <List />
+          <Dialog ref={dialogRef} bgHide={false} title={t('user_api_title')} height="78%">
+            <List>
               <View style={styles.tips}>
                 <Text style={styles.tipsText} size={12}>
                   {t('user_api_readme')}
@@ -115,11 +112,9 @@ export default forwardRef<UserApiEditModalType, {}>((props, ref) => {
                 <Button accessibilityLabel="FAQ" hitSlop={Q_TOUCH_HIT_SLOP} style={styles.linkButton} onPress={openFAQPage}>
                   <Text style={{ ...styles.tipsText, textDecorationLine: 'underline' }} size={12} color={theme['c-primary-font']}>FAQ</Text>
                 </Button>
-                <View>
-                  <Text style={styles.tipsText} size={12}>{t('user_api_note')}</Text>
-                </View>
               </View>
-            </View>
+              <Text style={styles.tipsText} size={12}>{t('user_api_note')}</Text>
+            </List>
             <View style={styles.btns}>
               <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleCancel}>
                 <Text size={14} color={theme['c-button-font']}>{t('close')}</Text>
@@ -133,37 +128,21 @@ export default forwardRef<UserApiEditModalType, {}>((props, ref) => {
 
 
 const styles = createStyle({
-  content: {
-    // flexGrow: 1,
-    flexShrink: 1,
-    paddingHorizontal: 8,
-    paddingTop: 15,
-    paddingBottom: 10,
-    flexDirection: 'column',
-  },
-  title: {
-    marginBottom: 15,
-    textAlign: 'center',
-    // backgroundColor: 'rgba(0, 0, 0, 0.2)',
-  },
   tips: {
-    paddingHorizontal: 7,
-    marginTop: 15,
     flexDirection: 'row',
     flexWrap: 'wrap',
+    alignItems: 'center',
   },
   tipsText: {
-    marginTop: 8,
-    textAlignVertical: 'bottom',
-    // lineHeight: 18,
-    // backgroundColor: 'rgba(0, 0, 0, 0.2)',
+    flexShrink: 1,
   },
   btns: {
+    flexShrink: 0,
     flexDirection: 'row',
     justifyContent: 'center',
     paddingBottom: 15,
     paddingLeft: 15,
-    // paddingRight: 15,
+    paddingTop: 8,
   },
   btn: {
     flex: 1,

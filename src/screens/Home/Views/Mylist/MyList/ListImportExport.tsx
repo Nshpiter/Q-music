@@ -9,7 +9,7 @@ export interface SelectInfo {
   index: number
   // listId: string
   // single: boolean
-  action: 'import' | 'export' | 'selectFile'
+  action: 'import' | 'export' | 'selectFile' | 'selectAlbums'
 }
 const initSelectInfo = {}
 
@@ -23,7 +23,7 @@ const initSelectInfo = {}
 export interface ListImportExportType {
   import: (listInfo: LX.List.MyListInfo, index: number) => void
   export: (listInfo: LX.List.MyListInfo, index: number) => void
-  selectFile: (listInfo: LX.List.MyListInfo, index: number) => void
+  selectFile: (listInfo: LX.List.MyListInfo, index: number, byAlbum: boolean) => void
 }
 
 export default forwardRef<ListImportExportType, {}>((props, ref) => {
@@ -79,15 +79,15 @@ export default forwardRef<ListImportExportType, {}>((props, ref) => {
         })
       }
     },
-    selectFile(listInfo, index) {
+    selectFile(listInfo, index, byAlbum) {
       selectInfoRef.current = {
-        action: 'selectFile',
+        action: byAlbum ? 'selectAlbums' : 'selectFile',
         listInfo,
         index,
       }
       if (visible) {
         choosePathRef.current?.show({
-          title: global.i18n.t('list_select_local_file_desc'),
+          title: global.i18n.t(byAlbum ? 'list_import_local_albums' : 'list_select_local_file_desc'),
           dirOnly: true,
           isPersist: true,
         })
@@ -95,7 +95,7 @@ export default forwardRef<ListImportExportType, {}>((props, ref) => {
         setVisible(true)
         requestAnimationFrame(() => {
           choosePathRef.current?.show({
-            title: global.i18n.t('list_select_local_file_desc'),
+            title: global.i18n.t(byAlbum ? 'list_import_local_albums' : 'list_select_local_file_desc'),
             dirOnly: true,
             isPersist: true,
           })
@@ -114,7 +114,8 @@ export default forwardRef<ListImportExportType, {}>((props, ref) => {
         handleExport(selectInfoRef.current.listInfo, path)
         break
       case 'selectFile':
-        void handleImportMediaFile(selectInfoRef.current.listInfo, path)
+      case 'selectAlbums':
+        void handleImportMediaFile(selectInfoRef.current.listInfo, path, selectInfoRef.current.action == 'selectAlbums')
         break
     }
   }

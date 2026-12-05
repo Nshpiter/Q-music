@@ -87,6 +87,8 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   const currentLine = useRef(line)
   currentLine.current = line
   const spaceHeight = height * 0.5
+  // 字体、歌词或视口变动后，旧的原生行坐标已失效。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const frames = useMemo(() => new Map<number, LyricFrame>(), [lyricLines, fontFamily, fontSize, immersive, height])
   const center = useRef(0)
   const updatePreview = useCallback(() => {

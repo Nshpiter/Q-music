@@ -26,7 +26,7 @@ export interface ListMenuProps {
   onImport: (listInfo: LX.List.MyListInfo, index: number) => void
   onExport: (listInfo: LX.List.MyListInfo, index: number) => void
   onSync: (listInfo: LX.List.UserListInfo) => void
-  onSelectLocalFile: (listInfo: LX.List.MyListInfo, index: number) => void
+  onSelectLocalFile: (listInfo: LX.List.MyListInfo, index: number, byAlbum: boolean) => void
   onRemove: (listInfo: LX.List.UserListInfo) => void
 }
 export interface ListMenuType {
@@ -92,6 +92,7 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
       { action: 'sort', label: t('list_sort') },
       { action: 'duplicateMusic', label: t('lists__duplicate') },
       { action: 'local_file', disabled: !local_file, label: t('list_select_local_file') },
+      { action: 'local_album', disabled: !local_file, label: t('list_import_local_albums') },
       { action: 'sync', disabled: !sync || !local_file, label: t('list_sync') },
       { action: 'import', label: t('list_import') },
       { action: 'export', label: t('list_export') },
@@ -128,7 +129,8 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
 
         //   break
       case 'local_file':
-        onSelectLocalFile(selectInfo.listInfo, selectInfo.index)
+      case 'local_album':
+        onSelectLocalFile(selectInfo.listInfo, selectInfo.index, action == 'local_album')
         break
       case 'remove':
         onRemove(selectInfo.listInfo as LX.List.UserListInfo)

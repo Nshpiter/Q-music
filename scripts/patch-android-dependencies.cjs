@@ -12,6 +12,21 @@ function patch(relative, before, after) {
   fs.writeFileSync(file, source.includes('\r\n') ? result.replace(/\n/g, '\r\n') : result)
 }
 
+// 递归扫描普通路径时识别目录软链接。SAF 文档使用提供方返回的 URI 去重。
+patch('react-native-file-system/android/src/main/java/com/filesystem/Utils.java',
+  'fileMap.putString("path", file.getAbsolutePath());',
+  'fileMap.putString("path", file.getAbsolutePath());\n' +
+  '    if (file.isDirectory()) {\n' +
+  '      try {\n' +
+  '        fileMap.putBoolean("isSymbolicLink", android.system.OsConstants.S_ISLNK(android.system.Os.lstat(file.getAbsolutePath()).st_mode));\n' +
+  '      } catch (android.system.ErrnoException e) { fileMap.putBoolean("isSymbolicLink", true); }\n' +
+  '    }')
+
+// 批量读取 SAF 文件标签后由 MediaFile.closeFile() 释放描述符。
+patch('react-native-local-media-metadata/android/src/main/java/com/localmediametadata/MediaFile.java',
+  'ParcelFileDescriptor parcelFileDescriptor = context.getContentResolver().openFileDescriptor',
+  'this.parcelFileDescriptor = context.getContentResolver().openFileDescriptor')
+
 // RN 0.73 的插件把 Gradle 8.11+ 的 API 弃用警告当成错误；只解除该插件的警告升级。
 patch('@react-native/gradle-plugin/build.gradle.kts',
   '    allWarningsAsErrors = true',

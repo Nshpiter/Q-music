@@ -1,4 +1,4 @@
-import { temporaryDirectoryPath, readDir, unlink, extname } from '@/utils/fs'
+import { temporaryDirectoryPath, readDir, unlink, extname, type FileType } from '@/utils/fs'
 import { readPic as _readPic } from 'react-native-local-media-metadata'
 export {
   type MusicMetadata,
@@ -14,12 +14,29 @@ let cleared = false
 const picCachePath = temporaryDirectoryPath + '/local-media-metadata'
 
 export const scanAudioFiles = async(dirPath: string) => {
-  const files = await readDir(dirPath)
-  return files.filter(file => {
-    if (file.mimeType?.startsWith('audio/')) return true
-    if (extname(file?.name ?? '') === 'ogg') return true
-    return false
-  }).map(file => file)
+  const pending = [dirPath]
+  const visited = new Set<string>()
+  const files = new Map<string, FileType>()
+  let unreadable = 0
+  while (pending.length) {
+    const dir = pending.pop()!
+    if (visited.has(dir)) continue
+    visited.add(dir)
+    let entries: Array<FileType & { isSymbolicLink?: boolean }>
+    try { entries = await readDir(dir) } catch (error) {
+      if (dir == dirPath) throw error
+      unreadable++
+      continue
+    }
+    for (const file of entries) {
+      if (file.isDirectory) {
+        if (!file.isSymbolicLink) pending.push(file.path)
+      } else if (file.isFile && (file.mimeType?.startsWith('audio/') || /^(mp3|flac|ogg|oga|opus|wav|m4a|aac)$/i.test(extname(file.name)))) {
+        files.set(file.path, file)
+      }
+    }
+  }
+  return { files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)), unreadable }
 }
 
 const clearPicCache = async() => {

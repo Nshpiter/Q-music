@@ -81,7 +81,7 @@ const scanMediaFile = async(filePath: string) => {
 
 // 下载可并行，落盘串行检查重名，保留同名歌曲及用户原有文件。
 let pendingSave = Promise.resolve()
-const saveDownload = (directory: string, fileName: string, temporaryFile: string) => {
+const saveDownload = async(directory: string, fileName: string, temporaryFile: string) => {
   const save = pendingSave.then(async() => {
     const cleanName = fileName.replace(/[\\/]/g, '_')
     const extension = cleanName.lastIndexOf('.')

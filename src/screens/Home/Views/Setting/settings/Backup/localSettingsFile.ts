@@ -12,7 +12,10 @@ export const localSettingsFile = async(action: 'import' | 'export', path: string
     if (action == 'export') {
       const createdAt = Date.now()
       const snapshot: CloudSnapshot = {
-        format: 'qmusic-config', version: 1, platform: 'android', createdAt,
+        format: 'qmusic-config',
+        version: 1,
+        platform: 'android',
+        createdAt,
         settings: portableSettings({ ...settingState.setting }, defaults),
       }
       await writeFile(path + '/Q-music-settings-' + createdAt + '.json', JSON.stringify(snapshot, null, 2))

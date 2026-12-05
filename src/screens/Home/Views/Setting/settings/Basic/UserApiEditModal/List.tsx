@@ -94,8 +94,8 @@ const ListItem = ({
 
   return (
     <View style={{ ...styles.listItem, backgroundColor: activeId == item.id ? theme['c-primary-background-active'] : 'transparent' }}>
-      <View style={styles.listItemLeft}>
-        <Text size={14}>
+      <View style={styles.itemHeading}>
+        <Text size={14} style={styles.sourceName}>
           {item.name}
           {
             item.version ? (
@@ -108,6 +108,11 @@ const ListItem = ({
             ) : null
           }
         </Text>
+        <Button accessibilityLabel={`${t('delete')}: ${item.name}`} style={styles.btn} onPress={handleRemove}>
+          <Icon accessible={false} name="close" color={theme['c-button-font']} />
+        </Button>
+      </View>
+      <View style={styles.itemDetails}>
         {
           item.description ? (
             <Text size={12} color={theme['c-font-label']}>{item.description}</Text>
@@ -153,11 +158,6 @@ const ListItem = ({
           <Text size={11} color={statusColor}>{getStatusText(t, statusResult)}</Text>
         ) : null}
       </View>
-      <View style={styles.listItemRight}>
-        <Button accessibilityLabel={`${t('delete')}: ${item.name}`} style={styles.btn} onPress={handleRemove}>
-          <Icon accessible={false} name="close" color={theme['c-button-font']} />
-        </Button>
-      </View>
     </View>
   )
 }
@@ -171,7 +171,7 @@ export interface UserApiEditModalType {
 }
 
 
-export default () => {
+export default ({ children }: { children: React.ReactNode }) => {
   const userApiList = useUserApiList()
   const apiSource = useSettingValue('common.apiSource')
   const backupSources = useSettingValue('common.apiBackupSources')
@@ -314,7 +314,7 @@ export default () => {
 
   return (
     <>
-      <ScrollView scrollEnabled={!dragging} style={styles.scrollView} keyboardShouldPersistTaps={'always'}>
+      <ScrollView scrollEnabled={!dragging} style={styles.scrollView} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always">
         {userApiList.length > 0 && (
           <View style={styles.headerActions}>
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', paddingHorizontal: 8 }}>
@@ -333,7 +333,7 @@ export default () => {
               >
                 <Text size={12} color={theme['c-font']}>{updatingAll ? t('user_api_btn_updating') : t('user_api_btn_update_all')}</Text>
               </Button>
-              {userApiList.length > 1 && <Button style={[styles.compactBtn, { borderColor: theme['q-outline'] }]} onPress={() => setSorting(!sorting)}>
+              {userApiList.length > 1 && <Button style={[styles.compactBtn, { borderColor: theme['q-outline'] }]} onPress={() => { setSorting(!sorting) }}>
                 <Text size={12}>{t(sorting ? 'playlist_order_done' : 'user_api_display_order')}</Text>
               </Button>}
               {batchSummary ? (
@@ -342,14 +342,16 @@ export default () => {
             </View>
           </View>
         )}
-        <Text size={12} color={theme['c-font-label']} style={{ padding: 10, lineHeight: 19 }}>{t(preferQuality ? 'user_api_quality_hint' : 'user_api_backup_hint')}</Text>
-        <View>
+        <Text size={12} color={theme['c-font-label']}>{t(preferQuality ? 'user_api_quality_hint' : 'user_api_backup_hint')}</Text>
+        <View style={styles.list}>
           {
             userApiList.length
               ? orderedList.map((item, index) => {
-                if (sorting) return <DragRow key={item.id} enabled longPress onDragChange={setDragging} index={index} count={orderedList.length} height={52} onMove={steps => moveSource(item.id, steps)}>
+                if (sorting) {
+                  return <DragRow key={item.id} enabled longPress onDragChange={setDragging} index={index} count={orderedList.length} height={52} onMove={steps => { moveSource(item.id, steps) }}>
                   <Text numberOfLines={1} style={{ flex: 1, marginHorizontal: 12 }}>{item.name}</Text>
                 </DragRow>
+                }
                 return (
                   <ListItem
                     key={item.id}
@@ -369,6 +371,7 @@ export default () => {
               : <Text style={styles.tipText} color={theme['c-font-label']}>{t('user_api_empty')}</Text>
           }
         </View>
+        {children}
       </ScrollView>
       {urlModalVisible ? (
         <ConfirmAlert
@@ -423,27 +426,31 @@ const styles = createStyle({
   backupOrder: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   orderBtn: { minWidth: 44, minHeight: 40, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
   scrollView: {
-    paddingHorizontal: 7,
-    flexGrow: 0,
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 12,
+    gap: 10,
   },
   list: {
-    paddingBottom: 15,
-    flexDirection: 'column',
+    gap: 8,
+    flexShrink: 0,
   },
   listItem: {
     padding: 10,
     borderRadius: BorderRadius.normal,
+    flexShrink: 0,
+  },
+  itemHeading: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 6,
   },
-  listItemLeft: {
-    paddingRight: 10,
+  sourceName: {
     flex: 1,
-    gap: 4,
   },
-  listItemRight: {
-    flex: 0,
+  itemDetails: {
+    gap: 4,
   },
   btn: {
     width: 48,

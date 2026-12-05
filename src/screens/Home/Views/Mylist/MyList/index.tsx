@@ -92,7 +92,7 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
             onExport={(info, position) => listImportExportRef.current?.export(info, position)}
             onRemove={info => { handleRemove(info) }}
             onSync={info => { handleSync(info) }}
-            onSelectLocalFile={(info, position) => listImportExportRef.current?.selectFile(info, position)}
+            onSelectLocalFile={(info, position, byAlbum) => listImportExportRef.current?.selectFile(info, position, byAlbum)}
           />
           {/* <ImportExport actionType={actionType} visible={isShowChoosePath} hide={() => setShowChoosePath(false)} selectedListRef={selectedListRef} /> */}
         </View>
