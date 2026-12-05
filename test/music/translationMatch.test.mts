@@ -2,6 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { closeDuration, matchTranslation, sameTitle } from '../../src/renderer/core/music/translationMatch.ts'
 
+import { alignTranslation, needsTranslation } from '../../src/renderer/utils/musicSdk/alignLyricExtras.js'
+
+test('中文歌词过滤重复译文，保留混合语言歌曲中的真翻译', () => {
+  const lyric = '[00:01.000]一起回家！\n[00:03.000]Come with me'
+  assert.equal(alignTranslation(lyric, '[00:01.00]一起 回家\n[00:03.00]跟我走'), '[00:03.000]跟我走')
+  assert.equal(needsTranslation('[ar:Artist]\n[00:00.00]作曲：Composer\n[00:01.00]风起了'), false)
+})
+
 const lines = (text: string, shift = 0) => Array.from({ length: 5 }, (_, index) =>
   `[00:${String(index * 5 + shift).padStart(2, '0')}.00]${text}`,
 ).join('\n')

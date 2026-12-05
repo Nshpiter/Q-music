@@ -1,3 +1,4 @@
+import { alignTranslation } from '@renderer/utils/musicSdk/alignLyricExtras'
 import { bilibiliClient } from '@renderer/utils/musicSdk/bi'
 import { updateListMusics } from '@renderer/store/list/action'
 import { appSetting } from '@renderer/store/setting'
@@ -103,8 +104,14 @@ export const getLyricInfo = async({ musicInfo, isRefresh, allowToggleSource = tr
 }): Promise<LX.Player.LyricInfo> => {
   if (musicInfo.source == 'bi') return buildLyricInfo({ lyric: '' })
   if (!isRefresh) {
-    const lyricInfo = await getCachedLyricInfo(musicInfo)
-    if (lyricInfo) return buildLyricInfo(lyricInfo)
+    const stored = await getCachedLyricInfo(musicInfo)
+    if (stored) {
+      const lyricInfo = stored.tlyric && ['tx', 'wy', 'kg'].includes(musicInfo.source)
+        ? { ...stored, tlyric: alignTranslation(stored.lyric, stored.tlyric) }
+        : stored
+      const cached = await buildLyricInfo(lyricInfo)
+      return { ...cached, retrySourceTranslation: !cached.tlyric }
+    }
   }
 
   // lrcRequest = music[musicInfo.source].getLyric(musicInfo)

@@ -1,3 +1,4 @@
+import { alignTranslation, needsTranslation as hasForeignLyrics } from '@renderer/utils/musicSdk/alignLyricExtras'
 import musicSdk from '@renderer/utils/musicSdk'
 import { toNewMusicInfo, toOldMusicInfo } from '@renderer/utils'
 import { saveLyric } from '@renderer/utils/ipc'
@@ -8,7 +9,7 @@ const lastAttempts = new Map<string, number>()
 
 const getSearchCandidates = async(musicInfo: LX.Music.MusicInfoOnline): Promise<LX.Music.MusicInfoOnline[]> => {
   try {
-    const target = musicInfo.source == 'tx' ? 'wy' : 'tx'
+    const target = musicInfo.source == 'wy' ? 'tx' : 'wy'
     const title = musicInfo.name.replace(/\s*[（(][\u3400-\u9fff\s]+[）)]\s*$/, '')
     const result = await musicSdk[target].musicSearch.search(title, 1, 40)
     return result.list.map(toNewMusicInfo) as LX.Music.MusicInfoOnline[]
@@ -18,8 +19,8 @@ const getSearchCandidates = async(musicInfo: LX.Music.MusicInfoOnline): Promise<
 }
 
 export const findMatchedTranslation = async(musicInfo: LX.Music.MusicInfoOnline, lyricInfo: LX.Player.LyricInfo): Promise<string> => {
-  if (!['tx', 'wy'].includes(musicInfo.source) || (lyricInfo.tlyric?.length ?? 0) > 0 || !lyricInfo.lyric ||
-    !/[A-Za-z]{3,}|[\u3040-\u30ff\uac00-\ud7af]/.test(lyricInfo.lyric)) return ''
+  if (!['tx', 'wy', 'kg'].includes(musicInfo.source) || (lyricInfo.tlyric?.length ?? 0) > 0 || !lyricInfo.lyric ||
+    !hasForeignLyrics(lyricInfo.lyric)) return ''
 
   const key = `${musicInfo.source}:${musicInfo.id}`
   const lastAttempt = lastAttempts.get(key)
@@ -27,6 +28,19 @@ export const findMatchedTranslation = async(musicInfo: LX.Music.MusicInfoOnline,
   lastAttempts.set(key, Date.now())
   if (lastAttempts.size > 60) lastAttempts.delete(lastAttempts.keys().next().value!)
 
+  const saveTranslation = (translation: string) => {
+    const tlyric = alignTranslation(lyricInfo.lyric, translation)
+    if (!tlyric) return ''
+    const raw = lyricInfo.rawlrcInfo ?? lyricInfo
+    if (raw.lyric === lyricInfo.lyric) void saveLyric(musicInfo, { ...raw, tlyric }).catch(() => {})
+    return tlyric
+  }
+  if (lyricInfo.retrySourceTranslation) {
+    try {
+      const fresh = await (musicSdk[musicInfo.source].getLyric(toOldMusicInfo(musicInfo)) as any).promise as LX.Music.LyricInfo
+      if (fresh.lyric === lyricInfo.lyric && fresh.tlyric) return saveTranslation(fresh.tlyric)
+    } catch {}
+  }
   const checked = new Set<string>()
   const tryCandidates = async(candidates: LX.Music.MusicInfoOnline[]): Promise<string> => {
     const matches = candidates.filter(item => item.source != musicInfo.source &&
@@ -40,8 +54,7 @@ export const findMatchedTranslation = async(musicInfo: LX.Music.MusicInfoOnline,
         if (!alternate.lyric || !alternate.tlyric) continue
         const tlyric = matchTranslation(lyricInfo.lyric, alternate.lyric, alternate.tlyric)
         if (!tlyric) continue
-        void saveLyric(musicInfo, { ...lyricInfo, tlyric }).catch(() => {})
-        return tlyric
+        return saveTranslation(tlyric)
       } catch {}
     }
     return ''

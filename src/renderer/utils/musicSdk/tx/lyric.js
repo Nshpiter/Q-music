@@ -1,3 +1,4 @@
+import { alignLyricExtras, alignTranslation } from '../alignLyricExtras'
 import { httpFetch } from '../../request'
 import getMusicInfo from './musicInfo'
 import { rendererInvoke } from '@common/rendererIpc'
@@ -99,29 +100,6 @@ const parseTools = {
   removeTag(str) {
     return str.replace(/^[\S\s]*?LyricContent="/, '').replace(/"\/>[\S\s]*?$/, '')
   },
-  alignTimedLines(extra, lyric) {
-    const timedRows = value => value.split(/\r?\n/).flatMap(line => {
-      const match = /^\[(\d+):(\d+)(?:\.(\d{1,3}))?\](.+)$/.exec(line.trim())
-      if (!match || !match[4].trim()) return []
-      const time = Number(match[1]) * 60000 + Number(match[2]) * 1000 + Number((match[3] ?? '').padEnd(3, '0'))
-      return [{ time, tag: line.trim().slice(0, match[0].length - match[4].length), text: match[4] }]
-    })
-    const originals = timedRows(lyric)
-    const byTime = new Map(originals.map(row => [row.time, row]))
-    const matches = new Map()
-    for (const row of timedRows(extra)) {
-      let target = byTime.get(row.time)
-      if (!target) {
-        const near = originals.filter(original => Math.abs(original.time - row.time) < 100)
-        if (near.length !== 1) continue
-        target = near[0]
-      }
-      const distance = Math.abs(target.time - row.time)
-      const previous = matches.get(target.time)
-      if (!previous || distance < previous.distance) matches.set(target.time, { distance, line: target.tag + row.text })
-    }
-    return Array.from(matches.values(), match => match.line).join('\n')
-  },
   parse(lrc, tlrc, rlrc) {
     const info = {
       lyric: '',
@@ -136,8 +114,8 @@ const parseTools = {
       // console.log(lyric)
       // console.log(lxlyric)
     }
-    if (rlrc) info.rlyric = this.alignTimedLines(this.parseRlyric(this.removeTag(rlrc)), info.lyric)
-    if (tlrc) info.tlyric = this.alignTimedLines(tlrc, info.lyric)
+    if (rlrc) info.rlyric = alignLyricExtras(info.lyric, this.parseRlyric(this.removeTag(rlrc)))
+    if (tlrc) info.tlyric = alignTranslation(info.lyric, this.parseLyric(this.removeTag(tlrc)).lyric)
     // console.log(info.lyric)
     // console.log(info.tlyric)
     // console.log(info.rlyric)

@@ -85,7 +85,6 @@ export const watchConfigKeys = [
   'player.isShowLyricTranslation',
   'player.isShowLyricRoma',
   'player.isSwapLyricTranslationAndRoma',
-  'player.isPlayLxlrc',
   'player.playbackRate',
   'playDetail.japaneseFont',
   'playDetail.furigana',

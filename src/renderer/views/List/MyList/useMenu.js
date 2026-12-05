@@ -3,6 +3,7 @@ import { useI18n } from '@renderer/plugins/i18n'
 import { userLists, defaultList, loveList } from '@renderer/store/list/state'
 import musicSdk from '@renderer/utils/musicSdk'
 import { addLocalFile } from './actions'
+import { dialog } from '@renderer/plugins/Dialog'
 
 export default ({
   emit,
@@ -168,7 +169,8 @@ export default ({
         break
       case 'local_file':
       case 'local_folder':
-        return addLocalFile(listInfo, action.action == 'local_folder')
+        addLocalFile(listInfo, action.action == 'local_folder').catch(() => dialog(t('local_import_failed')))
+        break
       case 'sourceDetail':
         handleOpenSourceDetailPage(listInfo)
         break

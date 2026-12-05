@@ -65,7 +65,6 @@ export default (setting: any): Partial<LX.AppSetting> => {
     setting['player.isShowLyricTranslation'] = setting.player?.isShowLyricTranslation
     setting['player.isShowLyricRoma'] = setting.player?.isShowLyricRoma
     setting['player.isS2t'] = setting.player?.isS2t
-    setting['player.isPlayLxlrc'] = setting.player?.isPlayLxlrc
     setting['player.isSavePlayTime'] = setting.player?.isSavePlayTime
     setting['player.audioVisualization'] = setting.player?.audioVisualization
     setting['player.waitPlayEndStop'] = setting.player?.waitPlayEndStop

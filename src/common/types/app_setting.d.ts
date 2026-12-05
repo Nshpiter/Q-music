@@ -208,11 +208,6 @@ declare global {
       'player.isS2t': boolean
 
       /**
-       * 是否播放卡拉OK歌词
-       */
-      'player.isPlayLxlrc': boolean
-
-      /**
        * 启动软件时是否恢复上次播放进度
        */
       'player.isSavePlayTime': boolean

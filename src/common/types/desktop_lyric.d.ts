@@ -38,7 +38,6 @@ declare namespace LX {
       'player.isShowLyricTranslation': LX.AppSetting['player.isShowLyricTranslation']
       'player.isShowLyricRoma': LX.AppSetting['player.isShowLyricRoma']
       'player.isSwapLyricTranslationAndRoma': LX.AppSetting['player.isSwapLyricTranslationAndRoma']
-      'player.isPlayLxlrc': LX.AppSetting['player.isPlayLxlrc']
       'player.playbackRate': LX.AppSetting['player.playbackRate']
       'playDetail.japaneseFont': LX.AppSetting['playDetail.japaneseFont']
       'playDetail.furigana': LX.AppSetting['playDetail.furigana']

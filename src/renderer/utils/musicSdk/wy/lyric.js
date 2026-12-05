@@ -1,4 +1,5 @@
 import { httpFetch } from '../../request'
+import { alignLyricExtras, alignTranslation } from '../alignLyricExtras'
 import { eapi } from './utils/crypto'
 // import { decodeName } from '../..'
 
@@ -68,7 +69,7 @@ const parseTools = {
     let m = parseInt(timeMs / 60).toString().padStart(2, '0')
     timeMs %= 60
     let s = parseInt(timeMs).toString().padStart(2, '0')
-    return `[${m}:${s}.${ms}]`
+    return `[${m}:${s}.${String(ms).padStart(3, '0')}]`
   },
   parseLyric(lines) {
     const lxlrcLines = []
@@ -125,45 +126,6 @@ const parseTools = {
       }
     })
   },
-  getIntv(interval) {
-    if (!interval) return 0
-    if (!interval.includes('.')) interval += '.0'
-    let arr = interval.split(/:|\./)
-    while (arr.length < 3) arr.unshift('0')
-    const [m, s, ms] = arr
-    return parseInt(m) * 3600000 + parseInt(s) * 1000 + parseInt(ms)
-  },
-  fixTimeTag(lrc, targetlrc) {
-    let lrcLines = lrc.split('\n')
-    const targetlrcLines = targetlrc.split('\n')
-    const timeRxp = /^\[([\d:.]+)\]/
-    let temp = []
-    let newLrc = []
-    targetlrcLines.forEach((line) => {
-      const result = timeRxp.exec(line)
-      if (!result) return
-      const words = line.replace(timeRxp, '')
-      if (!words.trim()) return
-      const t1 = this.getIntv(result[1])
-
-      while (lrcLines.length) {
-        const lrcLine = lrcLines.shift()
-        const lrcLineResult = timeRxp.exec(lrcLine)
-        if (!lrcLineResult) continue
-        const t2 = this.getIntv(lrcLineResult[1])
-        if (Math.abs(t1 - t2) < 100) {
-          const lrc = line.replace(timeRxp, lrcLineResult[0]).trim()
-          if (!lrc) continue
-          newLrc.push(lrc)
-          break
-        }
-        temp.push(lrcLine)
-      }
-      lrcLines = [...temp, ...lrcLines]
-      temp = []
-    })
-    return newLrc.join('\n')
-  },
   parse(ylrc, ytlrc, yrlrc, lrc, tlrc, rlrc) {
     const info = {
       lyric: '',
@@ -173,28 +135,11 @@ const parseTools = {
     }
     if (ylrc) {
       let lines = this.parseHeaderInfo(ylrc)
-      if (lines) {
+      if (lines?.some(line => this.rxps.lineTime.test(line))) {
         const result = this.parseLyric(lines)
-        if (ytlrc) {
-          const lines = this.parseHeaderInfo(ytlrc)
-          if (lines) {
-            // if (lines.length == result.lyricLines.length) {
-            info.tlyric = this.fixTimeTag(result.lyric, lines.join('\n'))
-            // } else info.tlyric = lines.join('\n')
-          }
-        }
-        if (!info.tlyric && tlrc) {
-          const lines = this.parseHeaderInfo(tlrc)
-          if (lines) info.tlyric = this.fixTimeTag(result.lyric, lines.join('\n')) || lines.join('\n')
-        }
-        if (yrlrc) {
-          const lines = this.parseHeaderInfo(yrlrc)
-          if (lines) {
-            // if (lines.length == result.lyricLines.length) {
-            info.rlyric = this.fixTimeTag(result.lyric, lines.join('\n'))
-            // } else info.rlyric = lines.join('\n')
-          }
-        }
+        const extra = value => value ? this.parseHeaderInfo(value)?.join('\n') : ''
+        info.tlyric = alignTranslation(result.lyric, extra(ytlrc), extra(tlrc))
+        info.rlyric = alignLyricExtras(result.lyric, extra(yrlrc), extra(rlrc))
 
         const timeRxp = /^\[[\d:.]+\]/
         const headers = lines.filter(l => timeRxp.test(l)).join('\n')
@@ -209,7 +154,7 @@ const parseTools = {
     }
     if (tlrc) {
       const lines = this.parseHeaderInfo(tlrc)
-      if (lines) info.tlyric = lines.join('\n')
+      if (lines) info.tlyric = alignTranslation(info.lyric, lines.join('\n'))
     }
     if (rlrc) {
       const lines = this.parseHeaderInfo(rlrc)
@@ -282,8 +227,8 @@ export default songmid => {
   requestObj.promise = requestObj.promise.then(({ body }) => {
     // console.log(body)
     if (body.code === 200 && body.nolyric === true) return { lyric: '[00:00.00]纯音乐，请欣赏', tlyric: '', rlyric: '', lxlyric: '' }
-    if (body.code !== 200 || !body?.lrc?.lyric) return Promise.reject(new Error('Get lyric failed'))
-    const fixTimeLabelLrc = fixTimeLabel(body.lrc.lyric, body.tlyric?.lyric, body.romalrc?.lyric)
+    if (body.code !== 200 || (!body?.lrc?.lyric && !body?.yrc?.lyric)) return Promise.reject(new Error('Get lyric failed'))
+    const fixTimeLabelLrc = fixTimeLabel(body.lrc?.lyric, body.tlyric?.lyric, body.romalrc?.lyric)
     const info = parseTools.parse(body.yrc?.lyric, body.ytlrc?.lyric, body.yromalrc?.lyric, fixTimeLabelLrc.lrc, fixTimeLabelLrc.tlrc, fixTimeLabelLrc.romalrc)
     // console.log(info)
     if (!info.lyric) return Promise.reject(new Error('Get lyric failed'))
