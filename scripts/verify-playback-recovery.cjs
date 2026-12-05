@@ -32,6 +32,7 @@ function harness() {
   }
   const isPlay = { get value() { return state.isPlay }, set value(value) { state.isPlay = value } }
   const isPlayPending = { get value() { return state.isPlayPending }, set value(value) { state.isPlayPending = value } }
+  const positions = []
   let status = '', resources = [], empty = true
   let request = async() => { throw Error('source unavailable') }
   let filter = async() => ({ filteredList: playbackSession.list('test', tracks), playerIndex: state.playInfo.playerPlayIndex })
@@ -52,7 +53,8 @@ function harness() {
   const pcPlayback = state.playMusicInfo
   const pcInfo = { ...info, setPlayMusicInfo: (listId, musicInfo, isTempPlay = false) => { Object.assign(pcPlayback, { listId, musicInfo, isTempPlay }); state.musicInfo.id = musicInfo?.id; state.playInfo.playerPlayIndex = listId ? playbackSession.list(listId, tracks).indexOf(musicInfo) : -1; if (!musicInfo) state.playInfo.playerListId = null } }
   const plugins = { isEmpty: () => empty, setPause: () => { state.isPlay = false }, setPlay: () => { state.isPlay = true }, setStop: () => { empty = true; state.isPlay = false },
-    setResource: (...args) => { resources.push(mobile ? args[1] : args[0]); empty = false }, isInitialized: () => true, initial: async() => {}, initTrackInfo: noop,
+    getPosition: async() => 37,
+    setResource: (...args) => { positions.push(args[2]); resources.push(mobile ? args[1] : args[0]); empty = false }, isInitialized: () => true, initial: async() => {}, initTrackInfo: noop,
   }
   const music = { getMusicUrl: (...args) => request(...args), getMusicPlayUrlInfo: async(...args) => ({ url: await request(...args), quality: '128k' }),
     getPicPath: async() => '', getLyricInfo: async() => ({ lyric: '', tlyric: 'translated', rawlrcInfo: { lyric: '' } }), isCustomApiSource: () => true,
@@ -86,7 +88,7 @@ function harness() {
     for (const [id, timer] of [...timers]) if (timer.delay === delay) { timers.delete(id); timer.fn() }
     await flush()
   }
-  return { api, state, tracks, resources, timers, setting, playbackSession, savedPlayInfo, recovery: recovery.playbackRecovery, fire, status: () => status,
+  return { api, state, tracks, resources, positions, timers, setting, playbackSession, savedPlayInfo, recovery: recovery.playbackRecovery, fire, status: () => status,
     request: fn => { request = fn }, filter: fn => { filter = fn },
     start: async(index = 0) => { await api.playList('test', index); await fire(200); await flush() },
   }
@@ -313,3 +315,55 @@ test('整页追加保留当前曲与暂停状态，插播优先级及源歌单�
   h.state.playMusicInfo.musicInfo = null
   assert.equal(h.api.appendQueueItems([added]), false)
 })
+
+if (mobile) {
+  test('单曲热切使用最新位置和实际返回的音质，暂停和过期请求不会重新开播', async() => {
+    const h = harness()
+    h.request(async() => 'old')
+    await h.start()
+    h.state.isPlay = true
+    h.state.isPlayPending = false
+    const first = deferred(), second = deferred()
+    h.request(({ quality }) => quality == 'flac' ? first.promise : second.promise)
+    h.api.setPlayQuality('flac')
+    h.api.setPlayQuality('320k')
+    assert.deepEqual(h.resources, ['old'])
+    second.resolve('new')
+    await flush()
+    first.resolve('stale')
+    await flush()
+    assert.deepEqual(h.resources, ['old', 'new'])
+    assert.equal(h.positions.at(-1), 37)
+    assert.equal(h.state.musicInfo.quality, '128k')
+    assert.equal(h.setting['player.playQuality'], '128k')
+    const cancelled = deferred()
+    h.request(() => cancelled.promise)
+    h.api.setPlayQuality('flac')
+    await h.api.pause()
+    cancelled.resolve('cancelled')
+    await flush()
+    assert.deepEqual(h.resources, ['old', 'new'])
+    let calls = 0
+    h.request(async({ quality }) => { calls++; assert.equal(quality, '320k'); return 'resumed' })
+    h.api.setPlayQuality('320k')
+    assert.equal(calls, 0)
+    h.api.play()
+    await flush()
+    assert.deepEqual(h.resources, ['old', 'new', 'resumed'])
+  })
+
+  test('切换音质取址失败后保留当前音频和下一首位置', async() => {
+    const h = harness()
+    h.request(async() => 'original')
+    await h.start()
+    h.state.isPlay = true
+    h.request(async() => { throw Error('unavailable') })
+    h.api.setPlayQuality('flac')
+    await flush()
+    await h.fire(5000)
+    assert.equal(h.status(), 'quality_switch_failed')
+    assert.equal(h.state.isPlay, true)
+    assert.equal(h.state.playMusicInfo.musicInfo.id, 'one')
+    assert.deepEqual(h.resources, ['original'])
+  })
+}

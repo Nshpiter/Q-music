@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import DragRow from '@/components/player/PlayQueue/DragRow'
 import Text from '@/components/common/Text'
 import { View, ScrollView } from 'react-native'
 import { confirmDialog, createStyle, toast } from '@/utils/tools'
@@ -174,9 +175,21 @@ export default () => {
   const userApiList = useUserApiList()
   const apiSource = useSettingValue('common.apiSource')
   const backupSources = useSettingValue('common.apiBackupSources')
-  const sourceOrder = [...new Set([apiSource, ...backupSources])]
+  const displayOrder = useSettingValue('common.apiDisplayOrder')
+  const sourceOrder = [...new Set([...displayOrder, apiSource, ...backupSources])]
+  const [sorting, setSorting] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const rank = (id: string) => sourceOrder.includes(id) ? sourceOrder.indexOf(id) : sourceOrder.length
   const orderedList = [...userApiList].sort((a, b) => rank(a.id) - rank(b.id))
+  const moveSource = (id: string, steps: number) => {
+    const ids = orderedList.map(item => item.id)
+    const from = ids.indexOf(id)
+    const to = Math.min(ids.length - 1, Math.max(0, from + steps))
+    if (from < 0 || from == to) return
+    ids.splice(from, 1)
+    ids.splice(to, 0, id)
+    updateSetting({ 'common.apiDisplayOrder': ids })
+  }
   const theme = useTheme()
   const t = useI18n()
 
@@ -201,7 +214,10 @@ export default () => {
     })
     if (!confirm) return
     void removeUserApi([id]).then(() => {
-      updateSetting({ 'common.apiBackupSources': settingState.setting['common.apiBackupSources'].filter(value => value !== id) })
+      updateSetting({
+        'common.apiBackupSources': settingState.setting['common.apiBackupSources'].filter(value => value !== id),
+        'common.apiDisplayOrder': settingState.setting['common.apiDisplayOrder'].filter(value => value !== id),
+      })
       if (settingState.setting['common.apiSource'] == id) {
         let backApiId = settingState.setting['common.apiBackupSources'].find(value => userApiState.list.some(api => api.id === value)) ?? apiSourceInfo.find(api => !api.disabled)?.id
         if (!backApiId) backApiId = userApiState.list[0]?.id
@@ -298,7 +314,7 @@ export default () => {
 
   return (
     <>
-      <ScrollView style={styles.scrollView} keyboardShouldPersistTaps={'always'}>
+      <ScrollView scrollEnabled={!dragging} style={styles.scrollView} keyboardShouldPersistTaps={'always'}>
         {userApiList.length > 0 && (
           <View style={styles.headerActions}>
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', paddingHorizontal: 8 }}>
@@ -317,6 +333,9 @@ export default () => {
               >
                 <Text size={12} color={theme['c-font']}>{updatingAll ? t('user_api_btn_updating') : t('user_api_btn_update_all')}</Text>
               </Button>
+              {userApiList.length > 1 && <Button style={[styles.compactBtn, { borderColor: theme['q-outline'] }]} onPress={() => setSorting(!sorting)}>
+                <Text size={12}>{t(sorting ? 'playlist_order_done' : 'user_api_display_order')}</Text>
+              </Button>}
               {batchSummary ? (
                 <Text size={11} color={theme['c-font-label']}>{t('user_api_update_all_summary', batchSummary)}</Text>
               ) : null}
@@ -327,7 +346,10 @@ export default () => {
         <View>
           {
             userApiList.length
-              ? orderedList.map((item) => {
+              ? orderedList.map((item, index) => {
+                if (sorting) return <DragRow key={item.id} enabled longPress onDragChange={setDragging} index={index} count={orderedList.length} height={52} onMove={steps => moveSource(item.id, steps)}>
+                  <Text numberOfLines={1} style={{ flex: 1, marginHorizontal: 12 }}>{item.name}</Text>
+                </DragRow>
                 return (
                   <ListItem
                     key={item.id}

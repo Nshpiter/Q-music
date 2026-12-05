@@ -18,6 +18,8 @@ const LrcFontSize = ({ direction }: {
   const lrcFontSize = useSettingValue(settingKey)
   const [sliderSize, setSliderSize] = useState(lrcFontSize)
   const [isSliding, setSliding] = useState(false)
+  const depth = useSettingValue('playDetail.lyricDepth')
+  const [dragDepth, setDragDepth] = useState<number | null>(null)
   const edgeFade = useSettingValue('playDetail.lyricEdgeFade')
   const [dragFade, setDragFade] = useState<number | null>(null)
   const dimming = useSettingValue('playDetail.lyricDimming')
@@ -56,6 +58,12 @@ const LrcFontSize = ({ direction }: {
         <Text style={styles.label} color={theme['c-font-label']}>{dragFade ?? edgeFade}%</Text>
         <Slider accessibilityLabel={t('lyric_edge_fade')} minimumValue={0} maximumValue={36} step={1} value={edgeFade} onValueChange={setDragFade}
           onSlidingComplete={value => { updateSetting({ 'playDetail.lyricEdgeFade': value }); setDragFade(null) }} />
+      </View>
+      <Text>{t('lyric_depth')}</Text>
+      <View style={styles.content}>
+        <Text style={styles.label} color={theme['c-font-label']}>{dragDepth ?? depth}%</Text>
+        <Slider accessibilityLabel={t('lyric_depth')} minimumValue={0} maximumValue={24} step={1} value={depth} onValueChange={setDragDepth}
+          onSlidingComplete={value => { updateSetting({ 'playDetail.lyricDepth': value }); setDragDepth(null) }} />
       </View>
       <Text>{t('lyric_background_dimming')}</Text>
       <View style={styles.content}>

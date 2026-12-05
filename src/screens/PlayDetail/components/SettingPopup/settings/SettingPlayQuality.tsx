@@ -4,8 +4,7 @@ import { StyleSheet, View } from 'react-native'
 import { Icon } from '@/components/common/Icon'
 import SourceLogo from '@/components/SourceLogo'
 import Text from '@/components/common/Text'
-import { updateSetting } from '@/core/common'
-import { setMusicUrl } from '@/core/player/player'
+import { setPlayQuality } from '@/core/player/player'
 import { getPlayQualityCandidates, isCustomApiSource, TRY_QUALITYS_LIST } from '@/core/music/utils'
 import { useI18n } from '@/lang'
 import { usePlayMusicInfo, usePlayerMusicInfo } from '@/store/player/hook'
@@ -32,10 +31,11 @@ export default memo(() => {
   const theme = useTheme()
   const t = useI18n()
   const currentMusic = playMusicInfo.musicInfo
-  const activeQuality = currentMusic ? playerMusicInfo.quality ?? quality : quality
+  const reported = playerMusicInfo.id == currentMusic?.id ? playerMusicInfo.requestedQuality ?? playerMusicInfo.quality : null
   const onlineMusic = currentMusic && !('progress' in currentMusic) && currentMusic.source != 'local'
     ? currentMusic
     : null
+  const activeQuality = onlineMusic ? reported ?? getPlayQualityCandidates(quality, onlineMusic)[0] : currentMusic && 'progress' in currentMusic ? currentMusic.metadata.quality : null
   const customApi = isCustomApiSource(apiSource)
   const actualApi = playerMusicInfo.apiSourceId?.length ? playerMusicInfo.apiSourceId : undefined
   const usedCustomApi = !!actualApi || (!currentMusic && customApi)
@@ -48,8 +48,7 @@ export default memo(() => {
 
   const handleChange = (id: LX.Quality, available: boolean) => {
     if (!available || activeQuality == id) return
-    updateSetting({ 'player.playQuality': id })
-    if (onlineMusic) requestAnimationFrame(() => { setMusicUrl(onlineMusic, true) })
+    setPlayQuality(id)
   }
 
   return (
@@ -74,7 +73,7 @@ export default memo(() => {
         {qualitys.map(id => {
           const info = QUALITY_INFO[id]!
           const active = activeQuality == id
-          const available = !onlineMusic || getPlayQualityCandidates(id, onlineMusic)[0] == id
+          const available = !!onlineMusic && getPlayQualityCandidates(id, onlineMusic)[0] == id
           return (
             <Button
               key={id}

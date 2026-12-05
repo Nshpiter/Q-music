@@ -16,6 +16,7 @@ declare global {
         singer: string
         album: string
         quality?: LX.Quality | null
+        requestedQuality?: LX.Quality | null
         apiSourceId?: string
         apiSourceUrl?: string
       }

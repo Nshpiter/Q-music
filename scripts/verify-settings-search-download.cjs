@@ -131,3 +131,48 @@ test('搜索打开具体设置后返回保留关键词，再选分类不会遗�
   assert.equal(nav.useSettingSection(), 'download')
   assert.equal(nav.useSettingTarget(), '')
 })
+
+test('本地导出及恢复可移植设置，取消、损坏文件和空备份不会修改设置', async() => {
+  const defaults = { 'player.playQuality': '128k', 'playDetail.lyricDepth': 8, 'download.directory': '', 'common.apiSource': '' }
+  const setting = { ...defaults, 'player.playQuality': 'flac', 'playDetail.lyricDepth': 0, 'download.directory': '/private' }
+  const copied = [], applied = [], notices = []
+  let file, confirm = false, saves = 0
+  const io = load('src/screens/Home/Views/Setting/settings/Backup/localSettingsFile.ts', {
+    '@/config/defaultSetting': defaults, '@/store/setting/state': { setting },
+    '@/core/common': { updateSetting: patch => applied.push(patch), persistSetting: async() => { saves++ } },
+    '@/utils/cloudSnapshot': require('./load-pure-module.cjs')('src/utils/cloudSnapshot.ts'),
+    '@/utils/fs': { writeFile: async(name, content) => { copied.push(name); file = content }, readFile: async() => file },
+    '@/utils/tools': { toast: key => notices.push(key), confirmDialog: async() => confirm },
+  }, { global: { i18n: { t: key => key } } })
+  await io.localSettingsFile('export', '/backups')
+  assert.match(copied[0], /Q-music-settings-\d+\.json$/)
+  const saved = JSON.parse(file)
+  assert.deepEqual(saved.settings, { 'player.playQuality': 'flac', 'playDetail.lyricDepth': 0 })
+  await io.localSettingsFile('import', copied[0])
+  assert.equal(applied.length, 0)
+  confirm = true
+  await io.localSettingsFile('import', copied[0])
+  assert.deepEqual({ ...applied[0] }, saved.settings)
+  assert.equal(saves, 1)
+  for (file of ['broken', JSON.stringify({ ...saved, settings: { 'download.directory': '/wrong' } }), JSON.stringify({ ...saved, version: 99 })]) {
+    await io.localSettingsFile('import', copied[0])
+    assert.equal(notices.at(-1), 'local_settings_error')
+  }
+  assert.equal(applied.length, 1)
+})
+
+test('显示顺序重启后保留，音源主备优先级独立且旧版设置可读取', () => {
+  const defaults = { version: '2', 'common.apiSource': 'user_api_a', 'common.apiBackupSources': ['user_api_b'], 'common.apiDisplayOrder': [] }
+  const deps = {
+    '@/config/constant': {}, '@/config/defaultSetting': defaults, '@/plugins/storage': {}, './migrateSetting': {},
+    '@/store/setting/state': { setting: defaults }, './migrate': {}, '@/utils/tools': {},
+  }
+  const api = load('src/config/setting.ts', deps)
+  const order = ['user_api_b', 'user_api_c', 'user_api_a']
+  const saved = api.updateSetting({ 'common.apiDisplayOrder': order }).setting
+  const restored = api.updateSetting(JSON.parse(JSON.stringify(saved)), true).setting
+  assert.deepEqual(Array.from(restored['common.apiDisplayOrder']), order)
+  assert.equal(restored['common.apiSource'], 'user_api_a')
+  assert.deepEqual(Array.from(restored['common.apiBackupSources']), ['user_api_b'])
+  assert.equal(api.updateSetting({ 'common.apiDisplayOrder': 'bad' }, true).setting['common.apiDisplayOrder'].length, 0)
+})

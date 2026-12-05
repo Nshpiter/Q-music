@@ -15,6 +15,7 @@ import { lyricIndexAtOffset } from './lyricSeek'
 
 
 export interface PlayLineType {
+  setMeasuredTime: (time: number | null) => void
   updateScrollInfo: (scrollInfo: NativeSyntheticEvent<NativeScrollEvent>['nativeEvent'] | null) => void
   updateLayoutInfo: (listLayoutInfo: { spaceHeight: number, lineHeights: number[] }) => void
   updateLyricLines: (lyricLines: Lines) => void
@@ -36,6 +37,7 @@ export default forwardRef<PlayLineType, PlayLineProps>(({ onPlayLine, onReturn, 
   const [scrollInfo, setScrollInfo] = useState<NativeSyntheticEvent<NativeScrollEvent>['nativeEvent'] | null>(null)
   const [listLayoutInfo, setListLayoutInfo] = useState<{ spaceHeight: number, lineHeights: number[] }>({ spaceHeight: 0, lineHeights: [] })
   const [lyricLines, setLyricLines] = useState<Lines>([])
+  const [measuredTime, setMeasuredTime] = useState<number | null | undefined>(undefined)
   const [visible, setVisible] = useState(false)
   const [interactive, setInteractive] = useState(false)
   const opsAnim = useRef<Animated.Value>(
@@ -56,6 +58,7 @@ export default forwardRef<PlayLineType, PlayLineProps>(({ onPlayLine, onReturn, 
   }, [interactive, motion, opsAnim])
 
   useImperativeHandle(ref, () => ({
+    setMeasuredTime,
     updateScrollInfo(scrollInfo) {
       if (showSeek) setScrollInfo(scrollInfo)
     },
@@ -76,10 +79,11 @@ export default forwardRef<PlayLineType, PlayLineProps>(({ onPlayLine, onReturn, 
   const index = showSeek && scrollInfo ? lyricIndexAtOffset(listLayoutInfo.lineHeights, lyricLines.length,
     scrollInfo.contentOffset.y + scrollInfo.layoutMeasurement.height / 2 - listLayoutInfo.spaceHeight) : null
   const target = index == null ? null : lyricLines[index]
-  const timeLabel = target ? formatPlayTime2(target.time / 1000) : ''
+  const time = showSeek ? (measuredTime === undefined ? target?.time : measuredTime) : null
+  const timeLabel = time != null ? formatPlayTime2(time / 1000) : ''
   return (
     <Animated.View pointerEvents={interactive ? 'box-none' : 'none'} importantForAccessibility={interactive ? 'auto' : 'no-hide-descendants'} style={[styles.overlay, { opacity: opsAnim }]}>
-      {target ? <View pointerEvents="box-none" style={styles.playLine}>
+      {time != null ? <View pointerEvents="box-none" style={styles.playLine}>
         <View pointerEvents="box-none" style={styles.lineContent}>
           <View pointerEvents="none" style={[styles.timePill, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }, qSurfaceShadow]}>
             <Text style={styles.label} color={theme['q-accent-text']} size={11}>{timeLabel}</Text>
@@ -90,7 +94,7 @@ export default forwardRef<PlayLineType, PlayLineProps>(({ onPlayLine, onReturn, 
             hitSlop={{ top: 10, right: 6, bottom: 10, left: 6 }}
             pressScale={0.92}
             style={[styles.button, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }, qSurfaceShadow]}
-            onPress={() => { onPlayLine(target.time / 1000) }}
+            onPress={() => { onPlayLine(time / 1000) }}
           >
             <Icon accessible={false} name="play" color={theme['q-accent-text']} rawSize={15} />
           </Button>

@@ -63,6 +63,7 @@ const state: InitState = {
     singer: '',
     album: '',
     quality: null,
+    requestedQuality: null,
     apiSourceId: '',
     apiSourceUrl: '',
   },

@@ -9,3 +9,13 @@ export const lyricIndexAtOffset = (heights: readonly number[], count: number, of
   }
   return count ? count - 1 : null
 }
+
+export interface LyricFrame { y: number, height: number }
+
+// RN 的 cell 坐标已包含头部留白和虚拟列表占位，不需要累加前面每一行。
+export const measuredLyricAt = (frames: ReadonlyMap<number, LyricFrame>, center: number) => {
+  for (const [index, frame] of frames) {
+    if (center >= frame.y && center < frame.y + frame.height) return index
+  }
+  return null
+}

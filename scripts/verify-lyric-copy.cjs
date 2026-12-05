@@ -33,3 +33,11 @@ test('搜索原文和译文时按原始时间逐句返回，保留重复副歌�
   assert.equal(api.findLyricLines(lines, '   ').length, 0)
   assert.equal(api.findLyricLines(lines, 'world hello').length, 0)
 })
+
+test('快滑到未连续测量的区段，按可见歌词的真实边界选句', () => {
+  const { measuredLyricAt } = require('./load-pure-module.cjs')('src/screens/PlayDetail/components/lyricSeek.ts')
+  const frames = new Map([[40, { y: 3300, height: 32 }], [42, { y: 3470, height: 98 }], [43, { y: 3568, height: 43 }]])
+  assert.equal(measuredLyricAt(frames, 3339), null)
+  assert.equal(measuredLyricAt(frames, 3567), 42)
+  assert.equal(measuredLyricAt(frames, 3568), 43)
+})

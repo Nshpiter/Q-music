@@ -21,10 +21,20 @@ const preferences = new Set([
   'player.isSavePlayTime', 'player.isShowLyricTranslation', 'player.isShowLyricRoma', 'player.isS2t',
   'player.isAutoCleanPlayedList', 'playDetail.style.layout', 'playDetail.style.align',
   'list.singlePlayMode', 'list.playAllMode', 'list.isClickPlayList', 'list.addMusicLocationType',
+  'download.quality', 'download.fileName', 'player.preferLocal', 'player.autoQualityFallback', 'player.autoSourceFallback',
+  'playDetail.lyricDepth', 'playDetail.lyricEdgeFade', 'playDetail.lyricDimming', 'playDetail.isShowLyricProgressSetting',
+  'playDetail.vertical.style.lrcFontSize', 'playDetail.horizontal.style.lrcFontSize', 'player.fallbackOrder',
+  'list.isShowSource', 'list.isShowAlbumName', 'list.isShowInterval',
+  'theme.performanceMode', 'theme.liquidGlass', 'theme.blurLevel',
   'search.isShowHotSearch', 'search.isShowHistorySearch',
   'theme.id', 'theme.lightId', 'theme.darkId', 'theme.autoByTime', 'theme.appearance', 'theme.dayStart', 'theme.nightStart',
 ])
 const enums: Record<string, string[]> = {
+  'download.quality': ['follow', '128k', '320k', 'flac', 'flac24bit'],
+  'download.fileName': ['歌名 - 歌手', '歌手 - 歌名', '歌名'],
+  'player.fallbackOrder': ['quality', 'source'],
+  'theme.blurLevel': ['clear', 'balance', 'immersive'],
+  'common.langId': ['zh_cn', 'zh_tw', 'en_us'],
   'common.sourceNameType': ['real', 'alias'],
   'player.togglePlayMethod': ['listLoop', 'random', 'singleLoop', 'list', 'single'],
   'player.playQuality': ['128k', '320k', 'flac', 'flac24bit'],
@@ -34,6 +44,14 @@ const enums: Record<string, string[]> = {
   'list.playAllMode': ['replace', 'append'],
   'list.addMusicLocationType': ['top', 'bottom'],
   'theme.appearance': ['light', 'dark', 'system', 'time'],
+}
+const ranges: Record<string, [number, number]> = {
+  'player.playbackRate': [0.1, 4],
+  'playDetail.lyricDepth': [0, 24],
+  'playDetail.lyricEdgeFade': [0, 36],
+  'playDetail.lyricDimming': [0, 60],
+  'playDetail.vertical.style.lrcFontSize': [100, 300],
+  'playDetail.horizontal.style.lrcFontSize': [100, 300],
 }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value == 'object' && !Array.isArray(value)
 const fail = (): never => { throw new Error('配置备份格式无效或版本不兼容') }
@@ -46,7 +64,10 @@ export const portableSettings = (input: Record<string, unknown>, defaults: Recor
     if (defaults[key] == null ? value !== null && !text(value, 128) : typeof value != typeof defaults[key]) continue
     if (typeof value == 'object' && value !== null) continue
     if (typeof value == 'string' && value.length > 128) continue
-    if (typeof value == 'number' && (!Number.isFinite(value) || value < 0.1 || value > 4)) continue
+    if (typeof value == 'number') {
+      const range = ranges[key]
+      if (!range || !Number.isFinite(value) || value < range[0] || value > range[1]) continue
+    }
     if (enums[key] && value !== null && !enums[key].includes(value as string)) continue
     if (['theme.dayStart', 'theme.nightStart'].includes(key) && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(value))) continue
     result[key] = value

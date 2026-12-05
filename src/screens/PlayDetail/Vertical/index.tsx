@@ -18,19 +18,6 @@ import Button from '@/components/common/Button'
 import { useMotion } from '@/utils/useMotion'
 import { Q_UI } from '@/theme/ui'
 
-const LyricPage = ({ activeIndex }: { activeIndex: number }) => {
-  const initedRef = useRef(false)
-  switch (activeIndex) {
-    // case 3:
-    case 1:
-      if (!initedRef.current) initedRef.current = true
-      return <Lyric active />
-    default:
-      return initedRef.current ? <Lyric active={false} /> : null
-  }
-  // return activeIndex == 0 || activeIndex == 1 ? setting : null
-}
-
 const PageDot = ({ active }: { active: boolean }) => {
   const theme = useTheme()
   const motion = useMotion()
@@ -108,7 +95,7 @@ export default memo(({ componentId }: { componentId: string }) => {
             <Pic componentId={componentId} />
           </View>
           <View collapsable={false}>
-            <LyricPage activeIndex={pageIndex} />
+            <Lyric active={pageIndex == 1} />
           </View>
         </PagerView>
         <View style={styles.pageIndicator}>

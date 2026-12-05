@@ -21,6 +21,8 @@ declare global {
        */
       'common.apiSource': string
       'common.apiPreferQuality': boolean
+      'common.apiDisplayOrder': string[]
+      'playDetail.lyricDepth': number
       'playDetail.lyricEdgeFade': number
       'playDetail.lyricDimming': number
       'common.apiBackupSources': string[]

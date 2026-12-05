@@ -17,18 +17,12 @@ export default memo(() => {
     <>
       <SubTitle title={t('setting_backup_part')}>
         <View style={styles.list}>
-          <Button onPress={() => listImportExportRef.current?.import()}>{t('setting_backup_part_import_list')}</Button>
-          <Button onPress={() => listImportExportRef.current?.export()}>{t('setting_backup_part_export_list')}</Button>
-          {/* <Button onPress={() => importAndExportData('import', 'setting')}>{t('setting_backup_part_import_setting')}</Button>
-          <Button onPress={() => importAndExportData('export', 'setting')}>{t('setting_backup_part_export_setting')}</Button> */}
+          <Button onPress={() => listImportExportRef.current?.open('import', 'list')}>{t('setting_backup_part_import_list')}</Button>
+          <Button onPress={() => listImportExportRef.current?.open('export', 'list')}>{t('setting_backup_part_export_list')}</Button>
+          <Button onPress={() => listImportExportRef.current?.open('import', 'settings')}>{t('setting_backup_part_import_setting')}</Button>
+          <Button onPress={() => listImportExportRef.current?.open('export', 'settings')}>{t('setting_backup_part_export_setting')}</Button>
         </View>
       </SubTitle>
-      {/* <SubTitle title={t('setting_backup_all')}>
-        <View style={styles.list}>
-          <Button onPress={() => importAndExportData('import', 'all')}>{t('setting_backup_all_import')}</Button>
-          <Button onPress={() => importAndExportData('export', 'all')}>{t('setting_backup_all_export')}</Button>
-        </View>
-      </SubTitle> */}
       <ListImportExport ref={listImportExportRef} />
     </>
   )
@@ -37,5 +31,6 @@ export default memo(() => {
 const styles = StyleSheet.create({
   list: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
   },
 })
