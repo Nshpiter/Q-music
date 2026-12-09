@@ -5,6 +5,7 @@ import {
   importApi,
   removeApi,
   replaceApiScript,
+  rollbackApiScript,
   setApi,
   setAutoUpdate,
   setSourceUrl,
@@ -22,7 +23,11 @@ export default () => {
   })
 
   mainHandle<LX.UserApi.UserApiReplaceScriptParams, LX.UserApi.UserApiReplaceScriptResult>(WIN_MAIN_RENDERER_EVENT_NAME.replace_user_api_script, async({ params }) => {
-    return replaceApiScript(params.id, params.script)
+    return replaceApiScript(params.id, params.script, params.sourceUrl)
+  })
+
+  mainHandle<string, LX.UserApi.UserApiRollbackScriptResult>(WIN_MAIN_RENDERER_EVENT_NAME.rollback_user_api_script, async({ params: id }) => {
+    return rollbackApiScript(id)
   })
 
   mainHandle<LX.UserApi.UserApiSetSourceUrlParams, LX.UserApi.UserApiInfo[]>(WIN_MAIN_RENDERER_EVENT_NAME.user_api_set_source_url, async({ params }) => {

@@ -116,6 +116,7 @@ const modules = {
 
     import_user_api: 'import_user_api',
     replace_user_api_script: 'replace_user_api_script',
+    rollback_user_api_script: 'rollback_user_api_script',
     user_api_set_source_url: 'user_api_set_source_url',
     user_api_set_auto_update: 'user_api_set_auto_update',
     remove_user_api: 'remove_user_api',

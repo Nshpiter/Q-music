@@ -15,6 +15,37 @@ const { createUserApiImporter, normalizeUserApiUrl, runUserApiUpdates } = sandbo
 const script = '/** @name fixture */'
 const deferred = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej }); return { promise, resolve, reject } }
 
+test('更新提示按发起源 ID 替换，下载失败保留之前的地址', async() => {
+  const list = [{ id: 'first', name: '同名源' }, { id: 'second', name: '同名源' }]
+  const commits = [], messages = []
+  let alert
+  const context = {
+    exports: {}, Error, Promise,
+    require: key => ({
+      '@common/utils/vueTools': { onBeforeUnmount() {} },
+      '@renderer/plugins/i18n': { useI18n: () => k => k },
+      '@renderer/store': { userApi: { list } },
+      '@renderer/plugins/Dialog': { dialog: async options => { messages.push(options.message); return true } },
+      '@common/utils/userApiImport': sandbox.exports,
+      '@renderer/utils/request': { httpFetch: url => ({ promise: Promise.resolve({ statusCode: url.endsWith('bad.js') ? 404 : 200, body: script }) }) },
+      '@renderer/utils/ipc': {
+        onUserApiStatus() {},
+        onShowUserApiUpdateAlert(fn) { alert = fn },
+        async replaceUserApiScript(params) { commits.push(params); return { apiList: list, changed: false } },
+      },
+    })[key] ?? {},
+  }
+  const init = fs.readFileSync(path.join(root, 'src/renderer/core/useApp/useInitUserApi.ts'), 'utf8')
+  vm.runInNewContext(ts.transpileModule(init, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context)
+  context.exports.default()
+  for (const url of ['https://example.test/bad.js', 'https://example.test/good.js']) {
+    alert({ params: { id: 'second', name: '同名源', log: 'update', updateUrl: url } })
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.ok(messages.includes('user_api__status_failed'))
+  assert.deepEqual(commits.map(({ id, sourceUrl }) => [id, sourceUrl]), [['second', 'https://example.test/good.js']])
+})
+
 test('accepts a successful script response and trims pasted links', async() => {
   const calls = []
   const importer = createUserApiImporter(url => { calls.push(url); return { promise: Promise.resolve({ statusCode: 200, body: script }) } })
@@ -143,4 +174,37 @@ test('runUserApiUpdates leaves existing script intact if replaceScript rejects i
   assert.equal(outcome.results[0].status, 'failed')
   assert.match(outcome.results[0].message, /无效的自定义源文件/)
   assert.equal(stored, '/** @name stable */')
+})
+
+
+test('rejects HTML gateway pages, validates JS syntax, and extracts @version/@update metadata on update', async() => {
+  const { isDirectUserApiScriptUrl, parseUserApiScriptMeta, validateUserApiScriptSyntax } = sandbox.exports
+  const importer = createUserApiImporter(() => ({
+    promise: Promise.resolve({ statusCode: 200, body: '<!DOCTYPE html><html><body>502 Bad Gateway</body></html>' }),
+  }))
+  await assert.rejects(importer.load('https://example.test/source.js'), /HTML page/)
+
+  assert.throws(() => validateUserApiScriptSyntax('/* @name broken */\nconst x = {'), /语法错误/)
+  assert.throws(() => validateUserApiScriptSyntax('/* @name conflict */\n<<<<<<< HEAD\nconst a = 1\n'), /冲突标记/)
+  assert.doesNotThrow(() => validateUserApiScriptSyntax('/* @name ok */\nconst x = { a: 1 }'))
+
+  assert.equal(isDirectUserApiScriptUrl('https://cdn.example.test/lx-source.js?v=2'), true)
+  assert.equal(isDirectUserApiScriptUrl('https://cdn.example.test/lx/vers.php'), false)
+
+  const v2Script = '/*!\n * @name 星海源\n * @version v3.2.23\n * @update 切换新域名并修复无损解析\n */\nconst ok = 1'
+  const meta = parseUserApiScriptMeta(v2Script)
+  assert.equal(meta.name, '星海源')
+  assert.equal(meta.version, 'v3.2.23')
+  assert.equal(meta.updateLog, '切换新域名并修复无损解析')
+
+  const outcome = await runUserApiUpdates({
+    apis: [{ id: 's1', name: '星海源', version: 'v3.2.22', sourceUrl: 'https://example.test/s1.js' }],
+    fetchScript: () => ({ promise: Promise.resolve({ statusCode: 200, body: v2Script }) }),
+    replaceScript: async(_id, next) => ({ changed: true, apiInfo: { name: '星海源', version: parseUserApiScriptMeta(next).version } }),
+  })
+  assert.equal(outcome.results[0].status, 'updated')
+  assert.equal(outcome.results[0].previousVersion, 'v3.2.22')
+  assert.equal(outcome.results[0].nextVersion, 'v3.2.23')
+  assert.equal(outcome.results[0].updateLog, '切换新域名并修复无损解析')
+  assert.equal(outcome.results[0].canRollback, true)
 })

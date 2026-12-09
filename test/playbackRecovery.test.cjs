@@ -90,18 +90,17 @@ function harness() {
   }
 }
 
-if (!mobile) test('实际播放器先尝试主源与官方，勾选备用不抢占 QQ 原有兜底', async() => {
+if (!mobile) test('播放器将勾选备用的歌曲交给统一的限时竞速与官方兜底流程', async() => {
   const h = harness()
   h.setting['common.apiBackupSources'] = ['user_api_backup']
   const attempts = []
   h.request(async({ requestOptions }) => {
     attempts.push([requestOptions.routeStrategy, requestOptions.userApiScope])
-    if (requestOptions.userApiScope === 'primary') throw Error('primary unavailable')
-    return requestOptions.routeStrategy === 'official' ? 'https://example.test/official.mp3' : 'https://example.test/expired-backup.mp3'
+    return 'https://example.test/resolved.mp3'
   })
   await h.start()
-  assert.deepEqual(attempts, [['api', 'primary'], ['official', undefined]])
-  assert.deepEqual(h.resources, ['https://example.test/official.mp3'])
+  assert.deepEqual(attempts, [['all', undefined]])
+  assert.deepEqual(h.resources, ['https://example.test/resolved.mp3'])
 })
 
 test('取址时按播放键实际取消；迟到的成功结果不会再次播放', async() => {

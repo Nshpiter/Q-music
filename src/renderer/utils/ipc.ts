@@ -305,6 +305,9 @@ export const importUserApi = async(params: string | LX.UserApi.ImportUserApiPara
 export const replaceUserApiScript = async(params: LX.UserApi.UserApiReplaceScriptParams) => {
   return rendererInvoke<LX.UserApi.UserApiReplaceScriptParams, LX.UserApi.UserApiReplaceScriptResult>(WIN_MAIN_RENDERER_EVENT_NAME.replace_user_api_script, params)
 }
+export const rollbackUserApiScript = async(id: string) => {
+  return rendererInvoke<string, LX.UserApi.UserApiRollbackScriptResult>(WIN_MAIN_RENDERER_EVENT_NAME.rollback_user_api_script, id)
+}
 export const setUserApiSourceUrl = async(params: LX.UserApi.UserApiSetSourceUrlParams) => {
   return rendererInvoke<LX.UserApi.UserApiSetSourceUrlParams, LX.UserApi.UserApiInfo[]>(WIN_MAIN_RENDERER_EVENT_NAME.user_api_set_source_url, params)
 }

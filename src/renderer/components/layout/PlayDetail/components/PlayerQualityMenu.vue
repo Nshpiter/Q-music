@@ -9,6 +9,9 @@
           <span>
             <b>{{ resolvedSourceName }}</b>
             <small>{{ playbackModeText }}</small>
+            <small v-if="qualityDowngradeText" :class="$style.requestedRoute">{{ qualityDowngradeText }}</small>
+            <small v-if="activePlaybackSourceInfo.streamSpec" :class="$style.verifiedStream">{{ $t('player__quality_stream_verified', { spec: activePlaybackSourceInfo.streamSpec }) }}</small>
+            <small v-if="matchedTrackText" :class="$style.requestedRoute">{{ matchedTrackText }}</small>
             <small v-if="activePlaybackSourceInfo.isFallback" :class="$style.requestedRoute">{{ $t('player__quality_route_requested') }}：{{ sourceName(activePlaybackSourceInfo.requestedSource) }}</small>
           </span>
         </div>
@@ -182,17 +185,50 @@ const getCustomApiName = source => {
   if (!id || !isCustomApiSource(id)) return ''
   return userApi.list.find(api => api.id == id)?.name ?? t('player__quality_custom_source')
 }
+const formatQualityTag = quality => {
+  if (!quality) return ''
+  if (quality == 'flac24bit') return 'Hi-Res'
+  if (quality == 'flac') return 'SQ (FLAC)'
+  if (quality == '320k') return 'HQ (320K)'
+  return quality.toUpperCase()
+}
 const playbackModeText = computed(() => {
   const info = activePlaybackSourceInfo.value
   if (!info) return ''
   const quality = info.quality ? ` · ${info.quality == 'flac24bit' ? 'Hi-Res' : info.quality.toUpperCase()}` : ''
   const fallback = info.isFallback ? ` · ${t('player__quality_route_fallback')}` : ''
-  // API/缓存结果会带上 provider id；有旧状态没有该字段时，仅对 API
-  // 线路回退到当前设置，避免把内置接口误标成自定义接口。
-  const providerId = info.cacheProviderId ?? (info.mode == 'api' ? appSetting['common.apiSource'] || apiSource.value : '')
+  const primaryId = appSetting['common.apiSource'] || apiSource.value
+  const providerId = info.cacheProviderId ?? (info.mode == 'api' ? primaryId : '')
   const customApi = isCustomApiSource(providerId) ? getCustomApiName(providerId) : ''
-  const customApiText = customApi ? ` · ${t('player__quality_route_custom_api', { name: customApi })}` : ''
+  let customApiText = ''
+  if (customApi) {
+    if (providerId && primaryId && providerId != primaryId) {
+      const backups = (appSetting['common.apiBackupSources'] ?? []).filter(id => id != primaryId)
+      const order = backups.indexOf(providerId) + 1
+      customApiText = ` · ${t('player__quality_route_backup_api', { order: order > 0 ? order : 1, name: customApi })}`
+    } else {
+      customApiText = ` · ${t('player__quality_route_primary_api', { name: customApi })}`
+    }
+  }
   return `${t(`player__quality_route_${info.mode}`)}${customApiText}${fallback}${quality}`
+})
+const qualityDowngradeText = computed(() => {
+  const info = activePlaybackSourceInfo.value
+  if (!info?.initialRequestedQuality || !info.quality || info.initialRequestedQuality == info.quality) return ''
+  return t('player__quality_route_downgraded', {
+    requested: formatQualityTag(info.initialRequestedQuality),
+    actual: formatQualityTag(info.quality),
+  })
+})
+const matchedTrackText = computed(() => {
+  const info = activePlaybackSourceInfo.value
+  if (!info?.isFallback || !info.resolvedSongName || !props.musicInfo?.name) return ''
+  const norm = s => String(s || '').trim().toLowerCase()
+  if (norm(info.resolvedSongName) == norm(props.musicInfo.name) && (!info.resolvedSinger || norm(info.resolvedSinger) == norm(props.musicInfo.singer))) {
+    return ''
+  }
+  const label = info.resolvedSinger ? `${info.resolvedSongName} · ${info.resolvedSinger}` : info.resolvedSongName
+  return t('player__quality_matched_track', { name: label })
 })
 const needsMembershipHint = computed(() => {
   const mode = activePlaybackSourceInfo.value?.mode
@@ -233,7 +269,7 @@ const selectSource = item => {
 .header { padding: 1px 2px 10px; border-bottom: 1px solid rgb(from currentColor r g b / .09); }
 .title { font-size: 14px; font-weight: 720; }
 .song { margin-top: 3px; overflow: hidden; font-size: 11px; opacity: .62; text-overflow: ellipsis; white-space: nowrap; }
-.route { margin-top: 9px; min-height: 29px; display: flex; align-items: center; gap: 8px; span { min-width: 0; display: flex; flex-direction: column; } b { overflow: hidden; font-size: 11px; font-weight: 680; text-overflow: ellipsis; white-space: nowrap; } small { margin-top: 1px; font-size: 10px; opacity: .66; } .requestedRoute { color: var(--color-primary); opacity: .72; } }
+.route { margin-top: 9px; min-height: 29px; display: flex; align-items: center; gap: 8px; span { min-width: 0; display: flex; flex-direction: column; } b { overflow: hidden; font-size: 11px; font-weight: 680; text-overflow: ellipsis; white-space: nowrap; } small { margin-top: 1px; font-size: 10px; opacity: .66; } .requestedRoute { color: var(--color-primary); opacity: .78; } .verifiedStream { color: var(--color-primary); font-weight: 600; opacity: .92; } }
 .sourceSwitch { padding: 9px 0 7px; border-bottom: 1px solid rgb(from currentColor r g b / .09); }
 .sectionTitle { padding: 0 2px 7px; display: flex; align-items: center; justify-content: space-between; span { font-size: 10px; font-weight: 680; opacity: .62; } small { font-size: 10px; opacity: .58; } }
 .sourceOptions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; max-height: min(154px, max(72px, calc(100vh - 270px))); overflow-x: hidden; overflow-y: auto; padding: 1px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: transparent transparent; transition: scrollbar-color .16s ease; &:hover { scrollbar-color: rgb(from currentColor r g b / .16) transparent; } &::-webkit-scrollbar { width: 4px; } &::-webkit-scrollbar-track { background: transparent; } &::-webkit-scrollbar-thumb { border-radius: 99px; background: transparent; transition: background-color .16s ease; } &:hover::-webkit-scrollbar-thumb { background: rgb(from currentColor r g b / .16); } }

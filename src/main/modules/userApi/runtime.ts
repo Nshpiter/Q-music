@@ -156,7 +156,7 @@ export const init = () => {
   mainOn<any>(names.showUpdateAlert, ({ event, params }) => {
     const id = getRuntimeId(event.sender)
     const info = id ? runtimes.get(id)?.info : undefined
-    if (info?.allowShowUpdateAlert) sendShowUpdateAlert({ ...info, ...params.data })
+    if (info?.allowShowUpdateAlert) sendShowUpdateAlert({ ...params.data, id: info.id, name: info.name, description: info.description })
   })
   global.lx.event_app.on('updated_config', keys => {
     if (!keys.includes('common.apiBackupSources')) return

@@ -10,8 +10,8 @@ div(:class="[$style.footerLeftControlBtns, { [$style.detail]: detail }]")
   button.q-player-tool(:aria-label="$t('play_detail_appearance_menu')" :title="$t('play_detail_appearance_menu')" :aria-expanded="appearanceMenuVisible" @click.stop="showAppearanceMenu")
     svg(viewBox="0 0 24 24" aria-hidden="true")
       path(d="M4 10.5v3m4-6v9m4-12v15m4-12v9m4-6v3")
-  button.q-player-tool(:class="$style.qualityBtn" :aria-label="$t('player__quality_title')" :aria-expanded="qualityMenuVisible" @click.stop="showQualityMenu")
-    span(:class="$style.qualityLabel") {{ currentQualityBadge }}
+  button.q-player-tool(:class="$style.qualityBtn" :aria-label="$t('player__quality_title')" :title="qualityBtnTitle" :aria-expanded="qualityMenuVisible" @click.stop="showQualityMenu")
+    span(:class="[$style.qualityLabel, { [$style.qualityLabelAdjusted]: isQualityAdjusted }]") {{ currentQualityBadge }}
   button.q-player-tool(:aria-label="$t('lyric__select')" :aria-pressed="isShowLrcSelectContent" @click="toggleVisibleLrc")
     svg(viewBox="0 0 24 24" aria-hidden="true")
       rect(x="3.5" y="5.5" width="17" height="13" rx="2.5")
@@ -169,12 +169,54 @@ export default {
       appearanceMenuAnchor.value = getMenuAnchor(event)
       appearanceMenuVisible.value = !appearanceMenuVisible.value
     }
-    const currentQualityBadge = computed(() => ({
+    const mapQualityBadge = quality => ({
       '128k': 'STD',
+      '192k': 'HQ',
       '320k': 'HQ',
       flac: 'SQ',
+      ape: 'SQ',
+      wav: 'SQ',
       flac24bit: 'Hi-Res',
-    })[appSetting['player.playQuality']] ?? 'HQ')
+    })[quality]
+    const activePlaybackInfo = computed(() => {
+      const current = currentMusicInfo.value
+      const info = playbackSourceInfo?.value
+      if (!current || !info || info.musicKey != `${current.source}:${current.id}`) return null
+      return info
+    })
+    const currentQualityBadge = computed(() => {
+      const playingItem = playMusicInfo.musicInfo
+      if (playingItem && 'progress' in playingItem) {
+        return mapQualityBadge(playingItem.metadata?.quality) ?? 'LOCAL'
+      }
+      if (currentMusicInfo.value?.source == 'local') return 'LOCAL'
+      const liveQuality = activePlaybackInfo.value?.quality
+      return mapQualityBadge(liveQuality ?? appSetting['player.playQuality']) ?? 'HQ'
+    })
+    const isQualityAdjusted = computed(() => {
+      const info = activePlaybackInfo.value
+      if (!info) return false
+      return Boolean(info.isFallback || (info.initialRequestedQuality && info.quality && info.initialRequestedQuality != info.quality))
+    })
+    const qualityBtnTitle = computed(() => {
+      const base = t('player__quality_title')
+      if (currentMusicInfo.value?.source == 'local') return `${base} · ${t('player__quality_local_file')}`
+      const info = activePlaybackInfo.value
+      if (!info) return `${base} · ${currentQualityBadge.value}`
+      const parts = [base]
+      if (info.isFallback && info.requestedSource != info.resolvedSource) {
+        parts.push(`${t(`source_${info.requestedSource}`)} → ${t(`source_${info.resolvedSource}`)}`)
+      } else if (info.resolvedSource) {
+        parts.push(t(`source_${info.resolvedSource}`))
+      }
+      if (info.initialRequestedQuality && info.quality && info.initialRequestedQuality != info.quality) {
+        parts.push(`${mapQualityBadge(info.initialRequestedQuality) ?? info.initialRequestedQuality} → ${currentQualityBadge.value}`)
+      } else {
+        parts.push(currentQualityBadge.value)
+      }
+      if (info.streamSpec) parts.push(info.streamSpec)
+      return parts.join(' · ')
+    })
     const showQualityMenu = event => {
       appearanceMenuVisible.value = false
       qualityMenuAnchor.value = getMenuAnchor(event)
@@ -208,7 +250,7 @@ export default {
       setMusicUrl(musicInfo, true, quality)
     }
     const selectQuality = quality => {
-      if (appSetting['player.playQuality'] == quality && (!playbackSourceInfo.value || playbackSourceInfo.value.quality == quality)) return
+      if (appSetting['player.playQuality'] == quality && (!playbackSourceInfo?.value || playbackSourceInfo.value.quality == quality)) return
       updateSetting({ 'player.playQuality': quality })
       reloadCurrentMusic(quality)
     }
@@ -222,10 +264,10 @@ export default {
       // 选择原始平台（或再次点当前平台）应清掉显式覆盖；不能只比较
       // source，否则同一平台的不同歌曲会被误判为“无需切换”。
       if (!selected || isOriginalSelection) {
-        if (!currentToggle && (!playbackSourceInfo.value || playbackSourceInfo.value.resolvedSource == original.source)) return
+        if (!currentToggle && (!playbackSourceInfo?.value || playbackSourceInfo.value.resolvedSource == original.source)) return
         current.meta.toggleMusicInfo = null
       } else {
-        if (currentToggle?.source == selected.source && currentToggle?.id == selected.id && playbackSourceInfo.value?.resolvedSource == selected.source) return
+        if (currentToggle?.source == selected.source && currentToggle?.id == selected.id && playbackSourceInfo?.value?.resolvedSource == selected.source) return
         current.meta.toggleMusicInfo = selected
       }
       reloadCurrentMusic(appSetting['player.playQuality'])
@@ -273,6 +315,8 @@ export default {
       qualityMenuVisible,
       qualityMenuAnchor,
       currentQualityBadge,
+      isQualityAdjusted,
+      qualityBtnTitle,
       showQualityMenu,
       selectQuality,
       selectPlaybackSource,
@@ -311,6 +355,11 @@ export default {
   font-weight: 650;
   line-height: 1;
   white-space: nowrap;
+  transition: border-color .16s ease, background-color .16s ease, color .16s ease;
+}
+.qualityLabelAdjusted {
+  border-color: var(--color-primary-alpha-400, currentColor);
+  background: rgb(from currentColor r g b / .08);
 }
 
 .toolDivider {

@@ -12,35 +12,48 @@ material-modal(:show="modelValue" bg-close teleport="#root" width="min(620px, ca
     ul.scroll(v-if="apiList.length" :class="$style.content")
       li(v-for="(api, index) in apiList" :key="api.id" :class="[$style.listItem, {[$style.active]: appSetting['common.apiSource'] == api.id}]")
         div(:class="$style.listLeft")
-          h3
-            | {{ api.name }}
-            span(v-if="api.version") {{ /^\d/.test(api.version) ? `v${api.version}` : api.version }}
-            span(v-if="api.author") {{ api.author }}
-          p {{ api.description }}
-          div(:class="$style.sourceUrlSection")
-            div(v-if="editingUrlId !== api.id" :class="$style.sourceUrlRow")
-              span(:class="$style.sourceUrlLabel") {{ $t('user_api__source_url_label') }}
-              span(:class="[$style.sourceUrlText, { [$style.muted]: !api.sourceUrl }]") {{ api.sourceUrl || $t('user_api__source_url_empty') }}
-              base-btn(outline :class="$style.compactBtn" @click="startEditUrl(api)") {{ $t('user_api__source_url_edit') }}
-            div(v-else :class="$style.sourceUrlEditRow")
-              base-input(v-model="editingUrlText" :class="$style.urlInput" type="url" :placeholder="$t('user_api__source_url_placeholder')" @submit="saveSourceUrl(api)")
-              base-btn(outline :class="$style.compactBtn" @click="saveSourceUrl(api)") {{ $t('user_api__source_url_save') }}
-              base-btn(outline :class="$style.compactBtn" @click="cancelEditUrl") {{ $t('user_api__source_url_cancel') }}
-          div(:class="$style.sourceOptions")
-            span(v-if="appSetting['common.apiSource'] == api.id" :class="$style.primaryBadge") {{ $t('user_api_primary') }}
-            base-checkbox(v-else :id="`user_api_backup_${api.id}`" :model-value="backupIds.includes(api.id)" :class="$style.checkbox" :label="$t('user_api_backup')" @update:model-value="handleBackup(api.id, $event)")
-            div(v-if="backupIds.includes(api.id) && appSetting['common.apiSource'] != api.id" :class="$style.backupOrder")
-              span {{ $t('user_api_backup_priority', { order: backupIds.indexOf(api.id) + 1 }) }}
-              base-btn(outline :disabled="backupIds.indexOf(api.id) == 0" @click="moveBackup(api.id, -1)") {{ $t('user_api_backup_up') }}
-              base-btn(outline :disabled="backupIds.indexOf(api.id) == backupIds.length - 1" @click="moveBackup(api.id, 1)") {{ $t('user_api_backup_down') }}
-            div(:class="$style.updateActionRow")
+          div(:class="$style.itemHeader")
+            div(:class="$style.titleWrap")
+              h3
+                | {{ api.name }}
+                span(v-if="api.version" :class="$style.versionPill") {{ formatVersionName(api.version) }}
+                span(v-if="api.author") {{ api.author }}
+              div(v-if="healthMap[api.id]" :class="$style.healthRow")
+                span.hover(v-if="healthMap[api.id].coolingDown" :class="[$style.healthBadge, $style.health_cooldown]" @click="resetHealth(api.id)") ● {{ $t('user_api__health_cooldown') }}
+                span(v-else :class="[$style.healthBadge, healthMap[api.id].successRate < 60 ? $style.health_warn : $style.health_ok]") ● {{ $t('user_api__health_ok', { latency: healthMap[api.id].avgLatencyMs, rate: healthMap[api.id].successRate }) }}
+            div(:class="$style.headerRight")
+              span(v-if="appSetting['common.apiSource'] == api.id" :class="$style.primaryBadge") {{ $t('user_api_primary') }}
+              base-btn(v-else outline :class="$style.compactBtn" @click="setPrimary(api.id)") {{ $t('user_api__set_primary') }}
+              base-btn(:class="$style.listBtn" outline :aria-label="$t('user_api__btn_remove')" @click.stop="handleRemove(index)")
+                svg(v-once version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 212.982 212.982" space="preserve")
+                  use(xlink:href="#icon-delete")
+          p(v-if="api.description" :class="$style.descText") {{ api.description }}
+          div(:class="$style.actionBar")
+            div(v-if="appSetting['common.apiSource'] != api.id" :class="$style.backupGroup")
+              base-checkbox(:id="`user_api_backup_${api.id}`" :model-value="backupIds.includes(api.id)" :class="$style.checkbox" :label="$t('user_api_backup')" @update:model-value="handleBackup(api.id, $event)")
+              template(v-if="backupIds.includes(api.id)")
+                span(:class="$style.priorityTag") {{ `#${backupIds.indexOf(api.id) + 1}` }}
+                base-btn(outline :class="$style.compactBtn" :disabled="backupIds.indexOf(api.id) == 0" @click="moveBackup(api.id, -1)") {{ $t('user_api_backup_up') }}
+                base-btn(outline :class="$style.compactBtn" :disabled="backupIds.indexOf(api.id) == backupIds.length - 1" @click="moveBackup(api.id, 1)") {{ $t('user_api_backup_down') }}
+            div(:class="$style.quickBtns")
+              base-btn(outline :class="$style.compactBtn" :disabled="Boolean(updatingIds[api.id]) || isUpdatingAll" @click="handleUpdateOne(api)") {{ updatingIds[api.id] ? $t('user_api__btn_updating') : $t('user_api__btn_update') }}
+              base-btn(v-if="api.hasRollback" outline :class="$style.compactBtn" :disabled="Boolean(updatingIds[api.id]) || isUpdatingAll" @click="handleRollbackOne(api)") {{ $t('user_api__btn_rollback') }}
+              base-btn(outline :class="$style.compactBtn" @click="toggleExpand(api.id)") {{ isCardExpanded(api.id) ? $t('user_api__less_options') : $t('user_api__more_options') }}
+          span(v-if="updateStatuses[api.id]" :class="[$style.statusBadge, $style[`status_${updateStatuses[api.id].status}`]]") {{ formatStatusText(updateStatuses[api.id]) }}
+          p(v-if="getChangelog(api)" :class="$style.changelogText") {{ getChangelog(api) }}
+          div(v-if="isCardExpanded(api.id)" :class="$style.moreDrawer")
+            div(:class="$style.sourceUrlSection")
+              div(v-if="editingUrlId !== api.id" :class="$style.sourceUrlRow")
+                span(:class="$style.sourceUrlLabel") {{ $t('user_api__source_url_label') }}
+                span(:class="[$style.sourceUrlText, { [$style.muted]: !api.sourceUrl }]") {{ api.sourceUrl || $t('user_api__source_url_empty') }}
+                base-btn(outline :class="$style.compactBtn" @click="startEditUrl(api)") {{ $t('user_api__source_url_edit') }}
+              div(v-else :class="$style.sourceUrlEditRow")
+                base-input(v-model="editingUrlText" :class="$style.urlInput" type="url" :placeholder="$t('user_api__source_url_placeholder')" @submit="saveSourceUrl(api)")
+                base-btn(outline :class="$style.compactBtn" @click="saveSourceUrl(api)") {{ $t('user_api__source_url_save') }}
+                base-btn(outline :class="$style.compactBtn" @click="cancelEditUrl") {{ $t('user_api__source_url_cancel') }}
+            div(:class="$style.drawerToggles")
               base-checkbox(:id="`user_api_${api.id}`" :model-value="api.allowShowUpdateAlert" :class="$style.checkbox" :label="$t('user_api__allow_show_update_alert')" @update:model-value="handleChangeAllowUpdateAlert(api, $event)")
               base-checkbox(:id="`user_api_auto_update_${api.id}`" :model-value="Boolean(api.autoUpdate)" :class="$style.checkbox" :label="$t('user_api__auto_update')" @update:model-value="handleChangeAutoUpdate(api, $event)")
-              base-btn(outline :class="$style.compactBtn" :disabled="Boolean(updatingIds[api.id]) || isUpdatingAll" @click="handleUpdateOne(api)") {{ updatingIds[api.id] ? $t('user_api__btn_updating') : $t('user_api__btn_update') }}
-              span(v-if="updateStatuses[api.id]" :class="[$style.statusBadge, $style[`status_${updateStatuses[api.id].status}`]]") {{ formatStatusText(updateStatuses[api.id]) }}
-        base-btn(:class="$style.listBtn" outline :aria-label="$t('user_api__btn_remove')" @click.stop="handleRemove(index)")
-          svg(v-once version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 212.982 212.982" space="preserve")
-            use(xlink:href="#icon-delete")
     div(v-else :class="$style.content")
       div(:class="$style.noitem") {{ $t('user_api__noitem') }}
     div(:class="$style.note")
@@ -51,7 +64,6 @@ material-modal(:show="modelValue" bg-close teleport="#root" width="min(620px, ca
     div(:class="$style.footer")
       base-btn(:class="$style.footerBtn" @click="isShowOnlineImportModal = true") {{ $t('user_api__btn_import_online') }}
       base-btn(:class="$style.footerBtn" @click="handleImport") {{ $t('user_api__btn_import') }}
-      //- base-btn(:class="$style.footerBtn" @click="handleExport") {{ $t('user_api__btn_export') }}
     UserApiOnlineImportModal(v-model:show="isShowOnlineImportModal" @import="importUserApi")
 </template>
 
@@ -60,6 +72,7 @@ import {
   importUserApi,
   removeUserApi,
   replaceUserApiScript,
+  rollbackUserApiScript,
   setUserApiSourceUrl,
   setUserApiAutoUpdate,
   showSelectDialog,
@@ -69,10 +82,12 @@ import { readFile } from '@common/utils/nodejs'
 import { openUrl } from '@common/utils/electron'
 import { httpFetch } from '@renderer/utils/request'
 import { normalizeUserApiUrl, runUserApiUpdates } from '@common/utils/userApiImport'
+import { setUserApi } from '@renderer/core/apiSource'
+import { userApiHealth } from '@renderer/core/music/userApiFallback'
 import apiSourceInfo from '@renderer/utils/musicSdk/api-source-info'
 import { userApi } from '@renderer/store'
 import { appSetting, updateSetting } from '@renderer/store/setting'
-import { computed, ref } from '@common/utils/vueTools'
+import { computed, onBeforeUnmount, ref } from '@common/utils/vueTools'
 import { dialog } from '@renderer/plugins/Dialog'
 
 import UserApiOnlineImportModal from './UserApiOnlineImportModal.vue'
@@ -92,24 +107,41 @@ export default {
     const isShowOnlineImportModal = ref(false)
     const editingUrlId = ref('')
     const editingUrlText = ref('')
+    const expandedIds = ref({})
     const updatingIds = ref({})
     const isUpdatingAll = ref(false)
     const updateStatuses = ref({})
     const updateSummary = ref(null)
+    const healthTick = ref(0)
+    const stopHealth = userApiHealth.subscribe(() => { healthTick.value++ })
+    onBeforeUnmount(stopHealth)
+
     const apiList = computed(() => {
       const order = [...new Set([appSetting['common.apiSource'], ...appSetting['common.apiBackupSources']])]
       const rank = id => order.includes(id) ? order.indexOf(id) : order.length
       return [...userApi.list].sort((a, b) => rank(a.id) - rank(b.id))
     })
 
+    const healthMap = computed(() => {
+      void healthTick.value
+      const out = {}
+      for (const api of userApi.list) {
+        const snap = userApiHealth.getSnapshot(api.id)
+        if (snap) out[api.id] = snap
+      }
+      return out
+    })
+
     return {
       userApi,
       apiList,
+      healthMap,
       backupIds: computed(() => appSetting['common.apiBackupSources'].filter(id => id != appSetting['common.apiSource'] && userApi.list.some(api => api.id == id))),
       appSetting,
       isShowOnlineImportModal,
       editingUrlId,
       editingUrlText,
+      expandedIds,
       updatingIds,
       isUpdatingAll,
       updateStatuses,
@@ -131,6 +163,28 @@ export default {
     },
   },
   methods: {
+    formatVersionName(version) {
+      return /^\d/.test(version) ? `v${version}` : version
+    },
+    getChangelog(api) {
+      return this.updateStatuses[api.id]?.updateLog ?? api.updateLog ?? ''
+    },
+    isCardExpanded(id) {
+      return Boolean(this.expandedIds[id] || this.editingUrlId === id)
+    },
+    toggleExpand(id) {
+      const next = !this.isCardExpanded(id)
+      if (!next && this.editingUrlId === id) this.cancelEditUrl()
+      this.expandedIds = { ...this.expandedIds, [id]: next }
+    },
+    setPrimary(id) {
+      if (appSetting['common.apiSource'] === id) return
+      if (this.backupIds.includes(id)) this.handleBackup(id, false)
+      void setUserApi(id)
+    },
+    resetHealth(id) {
+      userApiHealth.reset(id)
+    },
     setMode(mode) {
       updateSetting({ 'common.apiPreferQuality': mode == 'quality' })
     },
@@ -153,6 +207,7 @@ export default {
       })
     },
     startEditUrl(api) {
+      this.expandedIds = { ...this.expandedIds, [api.id]: true }
       this.editingUrlId = api.id
       this.editingUrlText = api.sourceUrl || ''
     },
@@ -183,7 +238,15 @@ export default {
     },
     formatStatusText(itemResult) {
       switch (itemResult.status) {
-        case 'updated': return this.$t('user_api__status_updated')
+        case 'updated':
+          if (itemResult.previousVersion && itemResult.nextVersion && itemResult.previousVersion !== itemResult.nextVersion) {
+            return this.$t('user_api__status_updated_version', {
+              from: this.formatVersionName(itemResult.previousVersion),
+              to: this.formatVersionName(itemResult.nextVersion),
+            })
+          }
+          return this.$t('user_api__status_updated')
+        case 'rolled_back': return this.$t('user_api__status_rolled_back')
         case 'unchanged': return this.$t('user_api__status_unchanged')
         case 'skipped': return this.$t('user_api__status_skipped')
         case 'failed': return this.$t('user_api__status_failed', { message: itemResult.message || '' })
@@ -197,6 +260,7 @@ export default {
         replaceScript: async(id, script) => {
           const result = await replaceUserApiScript({ id, script })
           userApi.list = result.apiList
+          if (result.changed) userApiHealth.reset(id)
           return { changed: result.changed, apiInfo: result.apiInfo }
         },
       })
@@ -204,6 +268,7 @@ export default {
     async handleUpdateOne(api) {
       if (this.updatingIds[api.id] || this.isUpdatingAll) return
       if (!api.sourceUrl?.trim()) {
+        this.startEditUrl(api)
         this.updateStatuses = {
           ...this.updateStatuses,
           [api.id]: { id: api.id, name: api.name, status: 'failed', message: this.$t('user_api__update_no_url') },
@@ -216,6 +281,29 @@ export default {
         const { results } = await this.runUpdatesForTargets([api])
         if (results[0]) {
           this.updateStatuses = { ...this.updateStatuses, [api.id]: results[0] }
+        }
+      } finally {
+        const { [api.id]: _done, ...restUpdating } = this.updatingIds
+        this.updatingIds = restUpdating
+      }
+    },
+    async handleRollbackOne(api) {
+      if (this.updatingIds[api.id] || this.isUpdatingAll) return
+      this.updatingIds = { ...this.updatingIds, [api.id]: true }
+      try {
+        const result = await rollbackUserApiScript(api.id)
+        userApi.list = result.apiList
+        if (result.restored) {
+          userApiHealth.reset(api.id)
+          this.updateStatuses = {
+            ...this.updateStatuses,
+            [api.id]: { id: api.id, name: result.apiInfo.name, status: 'rolled_back', apiInfo: result.apiInfo },
+          }
+        }
+      } catch (err) {
+        this.updateStatuses = {
+          ...this.updateStatuses,
+          [api.id]: { id: api.id, name: api.name, status: 'failed', message: err.message || String(err) },
         }
       } finally {
         const { [api.id]: _done, ...restUpdating } = this.updatingIds
@@ -263,15 +351,13 @@ export default {
         })
       })
     },
-    handleExport() {
-
-    },
     async handleRemove(index) {
       const api = this.apiList[index]
       if (!api) return
+      userApiHealth.reset(api.id)
       if (appSetting['common.apiSource'] == api.id) {
         const backApiId = this.backupIds[0] ?? apiSourceInfo.find(api => !api.disabled)?.id ?? userApi.list.find(item => item.id != api.id)?.id ?? ''
-        updateSetting({ 'common.apiSource': backApiId })
+        void setUserApi(backApiId)
       }
       userApi.list = await removeUserApi([api.id])
       this.handleBackup(api.id, false)
@@ -309,22 +395,22 @@ export default {
   }
 }
 
-.name {
-  color: var(--color-primary);
-}
 .toolbar {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 12px 7px 0;
   flex-shrink: 0;
 }
-.modeOptions { display: flex; flex-wrap: wrap; gap: 16px; }
+.modeOptions { display: flex; flex-wrap: wrap; gap: 14px; }
 .updateAllRow {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   button { padding: 4px 10px; font-size: 12px; }
 }
 .updateSummary {
@@ -333,18 +419,115 @@ export default {
 }
 .backupHint {
   flex-shrink: 0;
-  padding: 10px 7px 0;
+  padding: 8px 7px 0;
   color: var(--color-font-label);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.5;
+}
+.itemHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.titleWrap {
+  flex: 1;
+  min-width: 0;
+}
+.headerRight {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.versionPill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgb(from var(--color-font) r g b / .07);
+  font-size: 11px !important;
 }
 .primaryBadge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 99px;
+  background: var(--color-primary-alpha-800);
+  border: 1px solid var(--color-primary-alpha-600);
   color: var(--color-primary);
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.healthRow {
+  margin-top: 3px;
+  font-size: 11px;
+}
+.healthBadge {
+  display: inline-block;
+  font-size: 11px;
+}
+.health_ok {
+  color: var(--color-primary-font);
+}
+.health_warn {
+  color: #c27d1a;
+}
+.health_cooldown {
+  color: #c84b4b;
+  cursor: pointer;
+}
+.descText {
+  margin-top: 4px !important;
+  font-size: 12px !important;
+  line-height: 1.4;
+}
+.actionBar {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.backupGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.priorityTag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgb(from var(--color-font) r g b / .06);
+  color: var(--color-font-label);
+  font-size: 11px;
+  font-weight: 600;
+}
+.quickBtns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.moreDrawer {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgb(from var(--color-font) r g b / .035);
+  border: 1px solid rgb(from var(--color-font) r g b / .07);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.drawerToggles {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
 }
 .sourceUrlSection {
-  margin-top: 8px;
+  margin: 0;
 }
 .sourceUrlRow, .sourceUrlEditRow {
   display: flex;
@@ -375,29 +558,13 @@ export default {
   font-size: 12px !important;
   line-height: 1.4 !important;
 }
-.sourceOptions { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; }
-.backupOrder {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--color-font-label);
-  margin: 0;
-  button { padding: 4px 8px; }
-}
-.updateActionRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
 .statusBadge {
+  margin-top: 5px;
   font-size: 12px;
   line-height: 1.4;
   word-break: break-all;
 }
-.status_updated {
+.status_updated, .status_rolled_back {
   color: var(--color-primary-font);
 }
 .status_unchanged, .status_skipped {
@@ -406,47 +573,57 @@ export default {
 .status_failed {
   color: #c84b4b;
 }
+.changelogText {
+  margin-top: 3px !important;
+  font-size: 12px !important;
+  color: var(--color-font-label);
+  line-height: 1.45;
+}
 
 .checkbox {
   margin-top: 0;
   font-size: 12px;
-  opacity: .86;
+  opacity: .88;
 }
 
 .content {
   flex: auto;
   min-height: 0;
   overflow-y: auto;
-  margin-top: 15px;
+  margin-top: 12px;
   padding: 0 7px;
 }
 .listItem {
   display: flex;
   flex-flow: row nowrap;
-  align-items: center;
-  transition: background-color 0.2s ease;
-  padding: 15px 10px;
-  + .listItem { margin-top: 6px; }
+  align-items: stretch;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+  padding: 11px 12px;
+  + .listItem { margin-top: 7px; }
   border-radius: @radius-border;
+  border: 1px solid rgb(from var(--color-font) r g b / .07);
   &:hover {
     background-color: var(--color-primary-background-hover);
   }
   &.active {
     background-color: var(--color-primary-background-active);
+    border-color: var(--color-primary-alpha-500);
   }
   h3 {
-    font-size: 15px;
+    font-size: 14px;
+    font-weight: 650;
     color: var(--color-font);
     word-break: break-all;
     span {
       font-size: 12px;
+      font-weight: 400;
       color: var(--color-font-label);
       margin-left: 6px;
     }
   }
   p {
-    margin-top: 5px;
-    font-size: 14px;
+    margin-top: 4px;
+    font-size: 13px;
     color: var(--color-font-label);
     word-break: break-all;
   }
@@ -468,34 +645,33 @@ export default {
 }
 .listBtn {
   flex: none;
-  height: 30px;
-  width: 30px;
+  height: 28px;
+  width: 28px;
   padding: 0;
-  margin-left: 8px;
   display: flex;
   justify-content: center;
   align-items: center;
   svg {
-    width: 60%;
+    width: 58%;
   }
 }
 .note {
   flex-shrink: 0;
   padding: 0 7px;
-  margin-top: 15px;
+  margin-top: 12px;
   font-size: 12px;
-  line-height: 1.25;
+  line-height: 1.3;
   color: var(--color-font);
   p {
     + p {
-      margin-top: 5px;
+      margin-top: 4px;
     }
   }
 }
 .footer {
   flex-shrink: 0;
   padding: 0 7px;
-  margin-top: 15px;
+  margin-top: 12px;
   display: flex;
   flex-flow: row nowrap;
 }

@@ -2,7 +2,8 @@ import { onBeforeUnmount, watch } from '@common/utils/vueTools'
 import { useI18n } from '@renderer/plugins/i18n'
 import { onUserApiStatus, getUserApiList, replaceUserApiScript, sendUserApiRequest as sendUserApiRequestRemote, userApiRequestCancel, onShowUserApiUpdateAlert } from '@renderer/utils/ipc'
 import { httpFetch } from '@renderer/utils/request'
-import { runUserApiUpdates } from '@common/utils/userApiImport'
+import { fetchUserApiScript, isDirectUserApiScriptUrl, runUserApiUpdates } from '@common/utils/userApiImport'
+import { userApiHealth } from '@renderer/core/music/userApiFallback'
 import { openUrl } from '@common/utils/electron'
 import { qualityList, userApi } from '@renderer/store'
 import { appSetting } from '@renderer/store/setting'
@@ -143,16 +144,28 @@ export default () => {
     if (!window.lx.apiInitPromise[1]) window.lx.apiInitPromise[2](status)
   })
 
-  const rUserApiShowUpdateAlert = onShowUserApiUpdateAlert(({ params: { name, log, updateUrl } }) => {
+  const rUserApiShowUpdateAlert = onShowUserApiUpdateAlert(({ params: { id, name, log, updateUrl } }) => {
     if (updateUrl) {
+      const canDirectUpdate = isDirectUserApiScriptUrl(updateUrl)
       void dialog({
         message: `${t('user_api__update_alert', { name })}\n${log}`,
         selection: true,
         showCancel: true,
-        confirmButtonText: t('user_api__update_alert_open_url'),
+        confirmButtonText: t(canDirectUpdate ? 'user_api__btn_update' : 'user_api__update_alert_open_url'),
         cancelButtonText: t('close'),
-      }).then(confirm => {
+      }).then(async confirm => {
         if (!confirm) return
+        if (canDirectUpdate) {
+          try {
+            const script = await fetchUserApiScript(url => httpFetch(url, { follow_max: 3 }), updateUrl)
+            const result = await replaceUserApiScript({ id, script, sourceUrl: updateUrl })
+            userApi.list = result.apiList
+            if (result.changed) userApiHealth.reset(id)
+          } catch (error) {
+            void dialog({ message: t('user_api__status_failed', { message: error instanceof Error ? error.message : String(error) }) })
+          }
+          return
+        }
         window.setTimeout(() => {
           void openUrl(updateUrl)
         }, 300)

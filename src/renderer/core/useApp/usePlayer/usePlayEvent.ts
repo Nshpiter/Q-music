@@ -1,6 +1,8 @@
 import { onBeforeUnmount } from '@common/utils/vueTools'
+import { parseIntervalSeconds, probeRemoteAudioStream } from '@common/utils/audioStreamProbe'
 import { useI18n } from '@renderer/plugins/i18n'
-import { musicInfo, playMusicInfo, isPlayPending } from '@renderer/store/player/state'
+import { musicInfo, playMusicInfo, isPlayPending, playbackSourceInfo } from '@renderer/store/player/state'
+import { playProgress } from '@renderer/store/player/playProgress'
 import { setStop, isEmpty } from '@renderer/plugins/player'
 import { retryMusicUrl, handlePlaybackFailure } from '@renderer/core/player'
 import { playbackRecovery } from '@renderer/core/player/recovery'
@@ -10,6 +12,42 @@ export default () => {
   const t = useI18n()
   let retries = 0
   let loadingTimeout: NodeJS.Timeout | null = null
+  let probeController: AbortController | null = null
+  let probedStreamKey = ''
+
+  const cancelStreamProbe = () => {
+    probeController?.abort()
+    probeController = null
+  }
+
+  const runStreamQualityProbe = () => {
+    const sourceSnapshot = playbackSourceInfo.value
+    const streamUrl = sourceSnapshot?.streamUrl ?? ''
+    if (!sourceSnapshot || !/^https?:\/\//i.test(streamUrl)) return
+    const streamKey = `${sourceSnapshot.musicKey}:${streamUrl}`
+    if (probedStreamKey === streamKey) return
+    const currentTrack = playMusicInfo.musicInfo
+    const baseTrack = currentTrack ? ('progress' in currentTrack ? currentTrack.metadata.musicInfo : currentTrack) : null
+    if (!baseTrack || baseTrack.source === 'local') return
+    cancelStreamProbe()
+    probedStreamKey = streamKey
+    const controller = new AbortController()
+    probeController = controller
+    void probeRemoteAudioStream(streamUrl, {
+      durationSec: parseIntervalSeconds(baseTrack.interval) ?? (playProgress.maxPlayTime > 0 ? playProgress.maxPlayTime : undefined),
+      fallbackQuality: sourceSnapshot.quality ?? undefined,
+      signal: controller.signal,
+    }).then(inspected => {
+      const latest = playbackSourceInfo.value
+      if (controller.signal.aborted || !latest || latest.musicKey !== sourceSnapshot.musicKey || latest.streamUrl !== streamUrl || !inspected) return
+      playbackSourceInfo.value = {
+        ...latest,
+        quality: inspected.quality,
+        streamSpec: inspected.spec,
+      }
+    })
+  }
+
   const startLoadingTimeout = () => {
     // console.log('start load timeout')
     clearLoadingTimeout()
@@ -47,6 +85,7 @@ export default () => {
     playbackRecovery.resetFailures()
     setAllStatus('')
     clearLoadingTimeout()
+    runStreamQualityProbe()
   }
 
   const handleEmpied = () => {
@@ -77,6 +116,8 @@ export default () => {
 
   const handleSetPlayInfo = () => {
     retries = 0
+    probedStreamKey = ''
+    cancelStreamProbe()
     clearLoadingTimeout()
   }
 
@@ -96,6 +137,7 @@ export default () => {
   window.app_event.on('musicToggled', handleSetPlayInfo)
 
   onBeforeUnmount(() => {
+    cancelStreamProbe()
     window.app_event.off('playerLoadstart', handleLoadstart)
     window.app_event.off('playerLoadeddata', handleLoadeddata)
     window.app_event.off('playerPlaying', handlePlaying)

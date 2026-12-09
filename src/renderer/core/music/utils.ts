@@ -1,21 +1,21 @@
-import { orderFallbackCandidates, resolveQualityFirst } from '@common/utils/playbackPolicy'
+import { orderFallbackCandidates, resolveQualityFirst, resolveWithSlowBackup } from '@common/utils/playbackPolicy'
 import { apiSource, qualityList } from '@renderer/store'
 import { assertApiSupport } from '@renderer/store/utils'
 import musicSdk from '@renderer/utils/musicSdk'
-import {
-  // getOtherSource as getOtherSourceFromStore,
-  // saveOtherSource as saveOtherSourceFromStore,
-  getMusicAccountMusicUrl,
-  getMusicUrl as getStoreMusicUrl,
-  removeMusicUrl as removeStoreMusicUrl,
-  getPlayerLyric as getStoreLyric,
-} from '@renderer/utils/ipc'
+import * as ipcModule from '@renderer/utils/ipc'
 import { appSetting } from '@renderer/store/setting'
 import { langS2T, toNewMusicInfo, toOldMusicInfo } from '@renderer/utils'
 import { requestMsg } from '@renderer/utils/message'
 import { apis } from '@renderer/utils/musicSdk/api-source'
 import type { MusicUrlRequestOptions } from './index'
 import { resolveCustomMusicUrl } from './userApiFallback'
+
+const {
+  getMusicAccountMusicUrl,
+  getMusicUrl: getStoreMusicUrl,
+  removeMusicUrl: removeStoreMusicUrl,
+  getPlayerLyric: getStoreLyric,
+} = ipcModule
 
 
 interface OtherSourceRequestEntry {
@@ -588,7 +588,7 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
   }
 
   const preferCustomApi = isCustomApiSource() && routeStrategy == 'all'
-  const tryOfficialRoute = async(): Promise<OnlineMusicUrlResult | null> => {
+  const tryOfficialRoute = async(signal = requestOptions.signal): Promise<OnlineMusicUrlResult | null> => {
     if ((musicInfo.source != 'tx' && musicInfo.source != 'wy') || routeStrategy == 'api') return null
     if (!allowQualityFallback && !OFFICIAL_QUALITYS.includes(quality)) return null
     const officialQuality = getOfficialQuality(quality)
@@ -600,7 +600,7 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
           getMusicAccountMusicUrl(musicInfo, officialQuality, shouldRefreshRoute(routeKey), allowQualityFallback),
           10_000,
           'official music URL timeout',
-          { signal: requestOptions.signal },
+          { signal },
         )
         if (officialResult?.status == 'available' && officialResult.url) {
           const url = normalizeOnlineMusicUrl(officialResult.url)
@@ -636,6 +636,16 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
   }
 
   if (routeStrategy == 'official') throw new Error('official music URL unavailable')
+  if (preferCustomApi && !appSetting['common.apiPreferQuality'] && appSetting['common.apiBackupSources']?.length) {
+    return resolveWithSlowBackup<OnlineMusicUrlResult>({
+      signal: requestOptions.signal,
+      cancelledMessage: requestMsg.cancelRequest,
+      onBackup: () => { requestOptions.onSwitchBackup?.() },
+      primary: async signal => resolveCustomMusicRoute(musicInfo, quality, isRefresh, { ...requestOptions, signal, userApiScope: 'primary' }),
+      official: tryOfficialRoute,
+      backup: async signal => resolveCustomMusicRoute(musicInfo, quality, isRefresh, { ...requestOptions, signal, userApiScope: 'backup' }),
+    })
+  }
   try {
     if (isCustomApiSource()) {
       // 新增备用不能抢在原本可用的官方兜底前；显式 API 线路由播放器安排顺序。
@@ -748,9 +758,6 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
     if (preferCustomApi && error.message != requestMsg.cancelRequest) {
       const officialResult = await tryOfficialRoute()
       if (officialResult) return officialResult
-      if (!appSetting['common.apiPreferQuality'] && appSetting['common.apiBackupSources'].length) {
-        return resolveCustomMusicRoute(musicInfo, quality, isRefresh, { ...requestOptions, userApiScope: 'backup' })
-      }
     }
     throw error
   }
@@ -758,6 +765,23 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
 
 const isOfficialSource = (source: LX.Source) => source == 'tx' || source == 'wy'
 const createMusicCandidateKey = (musicInfo: LX.Music.MusicInfoOnline) => `${musicInfo.source}:${musicInfo.id}`
+
+const connectedAccountCache = { sources: [] as string[], expiresAt: 0 }
+const getConnectedAccountSources = async(): Promise<string[]> => {
+  if (typeof ipcModule.getMusicAccountStatus !== 'function') return []
+  if (connectedAccountCache.expiresAt > Date.now()) return connectedAccountCache.sources
+  try {
+    const status = await ipcModule.getMusicAccountStatus()
+    const sources: string[] = []
+    if (status?.tx) sources.push('tx')
+    if (status?.wy) sources.push('wy')
+    connectedAccountCache.sources = sources
+    connectedAccountCache.expiresAt = Date.now() + 15_000
+    return sources
+  } catch {
+    return []
+  }
+}
 
 export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggleSource, isRefresh, retryedMusic = [], requestOptions }: {
   musicInfos: LX.Music.MusicInfoOnline[]
@@ -769,7 +793,8 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
 }): Promise<OnlineMusicUrlResult> => {
   const desiredQuality = quality ?? appSetting['player.playQuality']
   let rateLimitMessage = ''
-  const candidates = orderFallbackCandidates(musicInfos, appSetting['player.fallbackPlatforms'] ?? '').filter((musicInfo, index, list) => {
+  const connectedSources = isCustomApiSource() ? [] : await getConnectedAccountSources()
+  const candidates = orderFallbackCandidates(musicInfos, appSetting['player.fallbackPlatforms'] ?? '', connectedSources).filter((musicInfo, index, list) => {
     const key = createMusicCandidateKey(musicInfo)
     return !retryedMusic.includes(key) && list.findIndex(item => createMusicCandidateKey(item) == key) == index
   })

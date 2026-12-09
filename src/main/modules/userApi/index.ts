@@ -4,6 +4,7 @@ import {
   importApi as handleImportApi,
   removeApi as handleRemoveApi,
   replaceApiScript as handleReplaceApiScript,
+  rollbackApiScript as handleRollbackApiScript,
   setAllowShowUpdateAlert as saveAllowShowUpdateAlert,
   setAutoUpdate as saveAutoUpdate,
   setSourceUrl as saveSourceUrl,
@@ -22,9 +23,15 @@ export const importApi = async(script: string, sourceUrl?: string): Promise<LX.U
   }
 }
 
-export const replaceApiScript = async(id: string, script: string): Promise<LX.UserApi.UserApiReplaceScriptResult> => {
-  const result = await handleReplaceApiScript(id, script)
+export const replaceApiScript = async(id: string, script: string, sourceUrl?: string): Promise<LX.UserApi.UserApiReplaceScriptResult> => {
+  const result = await handleReplaceApiScript(id, script, sourceUrl)
   if (result.changed) await reloadLoadedApi(id)
+  return result
+}
+
+export const rollbackApiScript = async(id: string): Promise<LX.UserApi.UserApiRollbackScriptResult> => {
+  const result = await handleRollbackApiScript(id)
+  if (result.restored) await reloadLoadedApi(id)
   return result
 }
 

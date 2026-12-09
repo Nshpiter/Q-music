@@ -18,16 +18,20 @@ declare namespace LX {
       name: string
       description: string
       script: string
+      rollbackScript?: string
       allowShowUpdateAlert: boolean
       sourceUrl?: string
       autoUpdate?: boolean
+      hasRollback?: boolean
+      previousVersion?: string
+      updateLog?: string
       author?: string
       homepage?: string
       version?: string
       sources?: UserApiSources
     }
 
-    type UserApiInfo = Omit<UserApiInfoFull, 'script'>
+    type UserApiInfo = Omit<UserApiInfoFull, 'script' | 'rollbackScript'>
 
     interface UserApiStatus {
       status: boolean
@@ -36,6 +40,7 @@ declare namespace LX {
     }
 
     interface UserApiUpdateInfo {
+      id: string
       name: string
       description: string
       log: string
@@ -63,10 +68,17 @@ declare namespace LX {
     interface UserApiReplaceScriptParams {
       id: string
       script: string
+      sourceUrl?: string
     }
 
     interface UserApiReplaceScriptResult {
       changed: boolean
+      apiInfo: UserApiInfo
+      apiList: UserApiInfo[]
+    }
+
+    interface UserApiRollbackScriptResult {
+      restored: boolean
       apiInfo: UserApiInfo
       apiList: UserApiInfo[]
     }

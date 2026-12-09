@@ -50,14 +50,19 @@ export interface PlaybackSourceInfo {
   requestedSource: LX.Source
   resolvedSource: LX.Source
   quality: LX.Quality | null
+  initialRequestedQuality?: LX.Quality | null
   mode: 'official' | 'api' | 'fallback' | 'cache' | 'local' | 'download'
   isFallback: boolean
   resolvedSongId: string
   resolvedMediaId: string
+  resolvedSongName?: string
+  resolvedSinger?: string
   officialSourceId: string
   reportIdentity?: PlaybackReportIdentity | null
   /** 解析音源所使用的 API/缓存提供方，便于在播放面板中说明实际线路。 */
   cacheProviderId?: string
+  streamUrl?: string
+  streamSpec?: string
 }
 
 export const playbackSourceInfo = ref<PlaybackSourceInfo | null>(null)

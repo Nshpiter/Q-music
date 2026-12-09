@@ -251,6 +251,10 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
       playbackRouteState.failedRouteKeys.add(routeKey)
       playbackRouteState.rateLimitedRouteKeys.set(routeKey, Date.now() + RATE_LIMIT_COOLDOWN)
     },
+    onSwitchBackup() {
+      if (requestId != musicUrlRequestId || diffCurrentMusicInfo(musicInfo)) return
+      setAllStatus(window.i18n.t('player__trying_backup_source'))
+    },
   }
   const handleResolved = (info: MusicUrlResolvedInfo) => {
     if (requestId != musicUrlRequestId) return
@@ -265,12 +269,15 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
       requestedSource,
       resolvedSource: info.resolvedSource,
       quality: info.quality,
+      initialRequestedQuality: quality ?? appSetting['player.playQuality'],
       mode: info.mode,
       isFallback,
       resolvedSongId: info.officialReportSongId ?? (resolvedMusicInfo?.source == 'tx'
         ? String(resolvedMusicInfo.meta.id ?? '')
         : (resolvedMusicInfo ? String(resolvedMusicInfo.meta.songId ?? '') : '')),
       resolvedMediaId: resolvedMusicInfo?.source == 'tx' ? (resolvedMusicInfo.meta.strMediaMid ?? '') : '',
+      resolvedSongName: resolvedMusicInfo?.name ?? '',
+      resolvedSinger: resolvedMusicInfo?.singer ?? '',
       officialSourceId: resolvedMusicInfo?.source == 'wy' ? String(resolvedMusicInfo.meta.albumId ?? '') : '',
       reportIdentity: originalReportIdentity(originalMusicInfo),
       cacheProviderId: info.cacheProviderId,
@@ -290,7 +297,8 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
     const primaryMusicInfo = hasExplicitToggle ? targetToggleMusicInfo : onlineMusicInfo
     const exactCandidates = hasExplicitToggle ? (appSetting['player.autoSourceFallback'] ? [primaryMusicInfo, onlineMusicInfo] : [primaryMusicInfo]) : [onlineMusicInfo]
     const preferCustomApi = isCustomApiSource() && !hasExplicitToggle
-    if (!hasExplicitToggle && appSetting['player.fallbackOrder'] == 'quality') {
+    const hasSlowBackup = preferCustomApi && !appSetting['common.apiPreferQuality'] && appSetting['common.apiBackupSources']?.length
+    if (!hasExplicitToggle && (appSetting['player.fallbackOrder'] == 'quality' || hasSlowBackup)) {
       attempts.push({ musicInfo: primaryMusicInfo, allowToggleSource: !!appSetting['player.autoSourceFallback'], routeStrategy: 'all' })
       return
     }
@@ -301,9 +309,6 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
         attempts.push({ musicInfo: candidate, allowToggleSource: false, routeStrategy: 'api', userApiScope: appSetting['common.apiPreferQuality'] ? 'all' : 'primary' })
         if (candidate.source == 'tx' || candidate.source == 'wy') {
           attempts.push({ musicInfo: candidate, allowToggleSource: false, routeStrategy: 'official' })
-        }
-        if (!appSetting['common.apiPreferQuality'] && appSetting['common.apiBackupSources']?.length) {
-          attempts.push({ musicInfo: candidate, allowToggleSource: false, routeStrategy: 'api', userApiScope: 'backup' })
         }
       } else {
         if (candidate.source == 'tx' || candidate.source == 'wy') {
@@ -376,6 +381,7 @@ const setMusicUrlInternal = (musicInfo: LX.Music.MusicInfo | LX.Download.ListIte
     if (requestId != musicUrlRequestId) return
     if (!url) return
     playbackRouteState.currentUrl = url
+    if (playbackSourceInfo.value) playbackSourceInfo.value = { ...playbackSourceInfo.value, streamUrl: url, streamSpec: '' }
     setResource(url)
   }).catch((err: any) => {
     if (requestId != musicUrlRequestId) return

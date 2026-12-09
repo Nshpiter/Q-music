@@ -950,14 +950,14 @@ const getNeteaseOfficialMusicUrl = async(songId: string, quality: LX.Quality, al
   for (const candidate of candidates) {
     const result = await requestNeteaseWeapi<{
       code?: number
-      data?: Array<{ url?: string | null, code?: number, level?: string, br?: number }>
+      data?: Array<{ url?: string | null, code?: number, level?: string, br?: number, freeTrialInfo?: Record<string, unknown> | null }>
     }>('/weapi/song/enhance/player/url/v1', {
       ids: JSON.stringify([Number(songId)]),
       level: neteaseQualityLevel[candidate],
       encodeType: 'flac',
     })
     const item = result.data?.[0]
-    if (result.code == 200 && item?.code == 200 && item.url) {
+    if (result.code == 200 && item?.code == 200 && item.url && !item.freeTrialInfo) {
       const actualQuality = neteasePlaybackQuality(item.level, item.br)
       if (!allowQualityFallback && actualQuality != quality) continue
       return { url: item.url, quality: actualQuality ?? candidate as LX.Quality }

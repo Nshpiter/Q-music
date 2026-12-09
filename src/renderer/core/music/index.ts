@@ -48,6 +48,7 @@ export interface MusicUrlRequestOptions {
   refreshRouteKeys?: ReadonlySet<string>
   onRouteFailed?: (routeKey: string, url?: string) => void
   onRouteRateLimited?: (routeKey: string) => void
+  onSwitchBackup?: () => void
   blockedApiProviders?: Map<string, Error>
   signal?: AbortSignal
   directOnly?: boolean
