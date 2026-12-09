@@ -1,7 +1,7 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import DragRow from '@/components/player/PlayQueue/DragRow'
 import Text from '@/components/common/Text'
-import { View, ScrollView } from 'react-native'
+import { View, ScrollView, StyleSheet } from 'react-native'
 import { confirmDialog, createStyle, toast } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
@@ -9,11 +9,14 @@ import { useUserApiList, state as userApiState } from '@/store/userApi'
 import { useSettingValue } from '@/store/setting/hook'
 import {
   removeUserApi,
+  rollbackUserApiScriptContent,
   setUserApiAllowShowUpdateAlert,
   setUserApiAutoUpdate,
   updateUserApiSourceUrl,
   updateUserApisFromUrls,
 } from '@/core/userApi'
+import { userApiHealth } from '@/core/music/userApiFallback'
+import type { UserApiHealthSnapshot } from '@/utils/userApiFallback'
 import { normalizeUserApiUrl, type UserApiBatchUpdateResult, type UserApiUpdateItemResult } from '@/utils/userApiImport'
 import { BorderRadius } from '@/theme'
 import CheckBox from '@/components/common/CheckBox'
@@ -30,9 +33,21 @@ const formatVersionName = (version: string) => {
   return /^\d/.test(version) ? `v${version}` : version
 }
 
-const getStatusText = (t: ReturnType<typeof useI18n>, status: UserApiUpdateItemResult<LX.UserApi.UserApiInfo>) => {
+type ExtendedStatusResult = Omit<UserApiUpdateItemResult<LX.UserApi.UserApiInfo>, 'status'> & {
+  status: UserApiUpdateItemResult<LX.UserApi.UserApiInfo>['status'] | 'rolled_back'
+}
+
+const getStatusText = (t: ReturnType<typeof useI18n>, status: ExtendedStatusResult) => {
   switch (status.status) {
-    case 'updated': return t('user_api_status_updated')
+    case 'updated':
+      if (status.previousVersion && status.nextVersion && status.previousVersion !== status.nextVersion) {
+        return t('user_api_status_updated_version', {
+          from: formatVersionName(status.previousVersion),
+          to: formatVersionName(status.nextVersion),
+        })
+      }
+      return t('user_api_status_updated')
+    case 'rolled_back': return t('user_api_status_rolled_back')
     case 'unchanged': return t('user_api_status_unchanged')
     case 'skipped': return t('user_api_status_skipped')
     case 'failed': return t('user_api_status_failed', { message: status.message ?? '' })
@@ -45,28 +60,39 @@ const ListItem = ({
   updating,
   disableUpdate,
   statusResult,
+  health,
+  onSetPrimary,
+  onResetHealth,
   onRemove,
   onChangeAllowShowUpdateAlert,
   onChangeAutoUpdate,
   onEditUrl,
   onUpdateOne,
+  onRollbackOne,
 }: {
   item: LX.UserApi.UserApiInfo
   activeId: string
   updating: boolean
   disableUpdate: boolean
-  statusResult?: UserApiUpdateItemResult<LX.UserApi.UserApiInfo>
+  statusResult?: ExtendedStatusResult
+  health?: UserApiHealthSnapshot | null
+  onSetPrimary: (id: string) => void
+  onResetHealth: (id: string) => void
   onRemove: (id: string, name: string) => void
   onChangeAllowShowUpdateAlert: (id: string, enabled: boolean) => void
   onChangeAutoUpdate: (id: string, enabled: boolean) => void
   onEditUrl: (item: LX.UserApi.UserApiInfo) => void
   onUpdateOne: (item: LX.UserApi.UserApiInfo) => void
+  onRollbackOne: (item: LX.UserApi.UserApiInfo) => void
 }) => {
   const theme = useTheme()
   const t = useI18n()
+  const [expanded, setExpanded] = useState(false)
   const backupSetting = useSettingValue('common.apiBackupSources')
   const backupIds = backupSetting.filter(id => id !== activeId && userApiState.list.some(api => api.id === id))
   const order = backupIds.indexOf(item.id)
+  const isPrimary = activeId === item.id
+
   const changeBackup = (enabled: boolean) => {
     updateSetting({ 'common.apiBackupSources': enabled ? [...new Set([...backupIds, item.id])] : backupIds.filter(id => id !== item.id) })
   }
@@ -86,76 +112,141 @@ const ListItem = ({
   const handleRemove = () => {
     onRemove(item.id, item.name)
   }
-  const statusColor = statusResult?.status === 'updated'
+  const statusColor = statusResult?.status === 'updated' || statusResult?.status === 'rolled_back'
     ? theme['q-accent-text']
     : statusResult?.status === 'failed'
       ? '#C94A4A'
       : theme['c-font-label']
+  const healthColor = health?.coolingDown
+    ? '#C94A4A'
+    : health && health.successRate < 60
+      ? '#C27D1A'
+      : theme['q-accent-text']
+  const changelog = statusResult?.updateLog ?? item.updateLog
 
   return (
-    <View style={{ ...styles.listItem, backgroundColor: activeId == item.id ? theme['c-primary-background-active'] : 'transparent' }}>
+    <View style={[
+      styles.listItem,
+      {
+        backgroundColor: isPrimary ? theme['c-primary-background-active'] : theme['q-surface-raised'],
+        borderColor: isPrimary ? theme['q-accent'] : theme['q-outline'],
+      },
+    ]}>
       <View style={styles.itemHeading}>
-        <Text size={14} style={styles.sourceName}>
-          {item.name}
-          {
-            item.version ? (
-              <Text size={12} color={theme['c-font-label']}>{ '   ' + formatVersionName(item.version) }</Text>
-            ) : null
-          }
-          {
-            item.author ? (
-              <Text size={12} color={theme['c-font-label']}>{ '   ' + item.author }</Text>
-            ) : null
-          }
-        </Text>
+        <View style={styles.titleBlock}>
+          <Text size={14} style={styles.sourceName}>
+            {item.name}
+            {
+              item.version ? (
+                <Text size={12} color={theme['c-font-label']}>{'  ' + formatVersionName(item.version)}</Text>
+              ) : null
+            }
+            {
+              item.author ? (
+                <Text size={12} color={theme['c-font-label']}>{'  ' + item.author}</Text>
+              ) : null
+            }
+          </Text>
+          {health ? (
+            health.coolingDown
+              ? <Button style={{ alignSelf: 'flex-start', paddingVertical: 2 }} onPress={() => { onResetHealth(item.id) }}>
+                  <Text size={11} color={healthColor}>{`● ${t('user_api_health_cooldown')}`}</Text>
+                </Button>
+              : <Text size={11} color={healthColor}>{`● ${t('user_api_health_ok', { latency: health.avgLatencyMs, rate: health.successRate })}`}</Text>
+          ) : null}
+        </View>
+        {isPrimary ? (
+          <View style={[styles.primaryPill, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-accent'] }]}>
+            <Text size={11} color={theme['q-accent-text']} style={{ fontWeight: '700' }}>{t('user_api_primary')}</Text>
+          </View>
+        ) : (
+          <Button
+            accessibilityLabel={`${t('user_api_set_primary')}: ${item.name}`}
+            style={[styles.compactBtn, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}
+            onPress={() => { onSetPrimary(item.id) }}
+          >
+            <Text size={12} color={theme['c-primary-font']}>{t('user_api_set_primary')}</Text>
+          </Button>
+        )}
         <Button accessibilityLabel={`${t('delete')}: ${item.name}`} style={styles.btn} onPress={handleRemove}>
-          <Icon accessible={false} name="close" color={theme['c-button-font']} />
+          <Icon accessible={false} name="close" color={theme['c-button-font']} rawSize={18} />
         </Button>
       </View>
+
       <View style={styles.itemDetails}>
-        {
-          item.description ? (
-            <Text size={12} color={theme['c-font-label']}>{item.description}</Text>
-          ) : null
-        }
-        <Text size={11} color={theme['c-font-label']} numberOfLines={2}>
-          {item.sourceUrl ? t('user_api_source_url_label', { url: item.sourceUrl }) : t('user_api_source_url_empty')}
-        </Text>
-        {activeId === item.id
-          ? <Text size={12} color={theme['c-primary-font']}>{t('user_api_primary')}</Text>
-          : <CheckBox check={order >= 0} label={t('user_api_backup')} onChange={changeBackup} size={0.86} />}
-        {order >= 0 && activeId !== item.id ? (
+        {item.description ? (
+          <Text size={12} color={theme['c-font-label']} numberOfLines={2}>{item.description}</Text>
+        ) : null}
+
+        {!isPrimary ? (
           <View style={styles.backupOrder}>
-            <Text size={11} color={theme['c-font-label']}>{t('user_api_backup_priority', { order: order + 1 })}</Text>
-            <Button disabled={order === 0} accessibilityLabel={t('user_api_backup_up')} style={[styles.orderBtn, { opacity: order === 0 ? 0.35 : 1 }]} onPress={() => { moveBackup(-1) }}>
-              <Text size={12} color={theme['c-primary-font']}>{t('user_api_backup_up')}</Text>
-            </Button>
-            <Button disabled={order === backupIds.length - 1} accessibilityLabel={t('user_api_backup_down')} style={[styles.orderBtn, { opacity: order === backupIds.length - 1 ? 0.35 : 1 }]} onPress={() => { moveBackup(1) }}>
-              <Text size={12} color={theme['c-primary-font']}>{t('user_api_backup_down')}</Text>
-            </Button>
+            <CheckBox check={order >= 0} label={t('user_api_backup')} onChange={changeBackup} size={0.86} />
+            {order >= 0 ? (
+              <>
+                <Text size={11} color={theme['c-font-label']}>{`#${order + 1}`}</Text>
+                <Button disabled={order === 0} accessibilityLabel={t('user_api_backup_up')} style={[styles.orderBtn, { opacity: order === 0 ? 0.35 : 1 }]} onPress={() => { moveBackup(-1) }}>
+                  <Text size={12} color={theme['c-primary-font']}>{t('user_api_backup_up')}</Text>
+                </Button>
+                <Button disabled={order === backupIds.length - 1} accessibilityLabel={t('user_api_backup_down')} style={[styles.orderBtn, { opacity: order === backupIds.length - 1 ? 0.35 : 1 }]} onPress={() => { moveBackup(1) }}>
+                  <Text size={12} color={theme['c-primary-font']}>{t('user_api_backup_down')}</Text>
+                </Button>
+              </>
+            ) : null}
           </View>
         ) : null}
-        <CheckBox check={item.allowShowUpdateAlert} label={t('user_api_allow_show_update_alert')} onChange={changeAllowShowUpdateAlert} size={0.86} />
-        <CheckBox check={Boolean(item.autoUpdate)} label={t('user_api_auto_update')} onChange={changeAutoUpdate} size={0.86} />
+
         <View style={styles.actionRow}>
-          <Button
-            accessibilityLabel={t('user_api_source_url_edit')}
-            style={{ ...styles.compactBtn, backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }}
-            onPress={() => { onEditUrl(item) }}
-          >
-            <Text size={12} color={theme['c-font']}>{t('user_api_source_url_edit')}</Text>
-          </Button>
           <Button
             disabled={updating || disableUpdate}
             accessibilityLabel={t('user_api_btn_update')}
-            style={{ ...styles.compactBtn, backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'], opacity: updating || disableUpdate ? 0.55 : 1 }}
+            style={{ ...styles.compactBtn, backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'], opacity: updating || disableUpdate ? 0.55 : 1 }}
             onPress={() => { onUpdateOne(item) }}
           >
             <Text size={12} color={theme['c-font']}>{updating ? t('user_api_btn_updating') : t('user_api_btn_update')}</Text>
           </Button>
+          {item.hasRollback ? (
+            <Button
+              disabled={updating || disableUpdate}
+              accessibilityLabel={t('user_api_btn_rollback')}
+              style={{ ...styles.compactBtn, backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'], opacity: updating || disableUpdate ? 0.55 : 1 }}
+              onPress={() => { onRollbackOne(item) }}
+            >
+              <Text size={12} color={theme['c-font']}>{t('user_api_btn_rollback')}</Text>
+            </Button>
+          ) : null}
+          <Button
+            accessibilityLabel={expanded ? t('user_api_less_options') : t('user_api_more_options')}
+            style={{ ...styles.compactBtn, backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }}
+            onPress={() => { setExpanded(prev => !prev) }}
+          >
+            <Text size={12} color={theme['c-font-label']}>{expanded ? t('user_api_less_options') : t('user_api_more_options')}</Text>
+          </Button>
         </View>
+
         {statusResult ? (
           <Text size={11} color={statusColor}>{getStatusText(t, statusResult)}</Text>
+        ) : null}
+        {changelog ? (
+          <Text size={11} color={theme['c-font-label']} numberOfLines={2}>{changelog}</Text>
+        ) : null}
+
+        {expanded ? (
+          <View style={[styles.moreDrawer, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}>
+            <View style={styles.urlRow}>
+              <Text size={11} color={theme['c-font-label']} style={{ flex: 1 }} numberOfLines={2}>
+                {item.sourceUrl ? t('user_api_source_url_label', { url: item.sourceUrl }) : t('user_api_source_url_empty')}
+              </Text>
+              <Button
+                accessibilityLabel={t('user_api_source_url_edit')}
+                style={{ ...styles.compactBtn, backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }}
+                onPress={() => { onEditUrl(item) }}
+              >
+                <Text size={12} color={theme['c-font']}>{t('user_api_source_url_edit')}</Text>
+              </Button>
+            </View>
+            <CheckBox check={item.allowShowUpdateAlert} label={t('user_api_allow_show_update_alert')} onChange={changeAllowShowUpdateAlert} size={0.86} />
+            <CheckBox check={Boolean(item.autoUpdate)} label={t('user_api_auto_update')} onChange={changeAutoUpdate} size={0.86} />
+          </View>
         ) : null}
       </View>
     </View>
@@ -164,7 +255,6 @@ const ListItem = ({
 
 export interface UserApiEditModalProps {
   onSave: (rules: string) => void
-  // onSourceChange: SourceSelectorProps['onSourceChange']
 }
 export interface UserApiEditModalType {
   show: (rules: string) => void
@@ -196,8 +286,21 @@ export default ({ children }: { children: React.ReactNode }) => {
   const preferQuality = useSettingValue('common.apiPreferQuality')
   const [updatingIds, setUpdatingIds] = useState<Record<string, boolean>>({})
   const [updatingAll, setUpdatingAll] = useState(false)
-  const [statusMap, setStatusMap] = useState<Record<string, UserApiUpdateItemResult<LX.UserApi.UserApiInfo>>>({})
+  const [statusMap, setStatusMap] = useState<Record<string, ExtendedStatusResult>>({})
   const [batchSummary, setBatchSummary] = useState<UserApiBatchUpdateResult<LX.UserApi.UserApiInfo>['summary'] | null>(null)
+  const [, setHealthTick] = useState(0)
+  useEffect(() => userApiHealth.subscribe(() => { setHealthTick(v => v + 1) }), [])
+  const handleResetHealth = useCallback((id: string) => { userApiHealth.reset(id) }, [])
+
+  const handleSetPrimary = useCallback((id: string) => {
+    if (settingState.setting['common.apiSource'] === id) return
+    if (settingState.setting['common.apiBackupSources'].includes(id)) {
+      updateSetting({
+        'common.apiBackupSources': settingState.setting['common.apiBackupSources'].filter(value => value !== id),
+      })
+    }
+    setApiSource(id)
+  }, [])
 
   const urlAlertRef = useRef<ConfirmAlertType>(null)
   const urlInputRef = useRef<InputType>(null)
@@ -275,6 +378,7 @@ export default ({ children }: { children: React.ReactNode }) => {
         ...prev,
         [item.id]: { id: item.id, name: item.name, status: 'failed', message: t('user_api_update_no_url') },
       }))
+      openUrlEditor(item)
       return
     }
     setUpdatingIds(prev => ({ ...prev, [item.id]: true }))
@@ -290,7 +394,31 @@ export default ({ children }: { children: React.ReactNode }) => {
         return rest
       })
     }
-  }, [t, updatingAll, updatingIds])
+  }, [openUrlEditor, t, updatingAll, updatingIds])
+
+  const handleRollbackOne = useCallback(async(item: LX.UserApi.UserApiInfo) => {
+    if (updatingIds[item.id] || updatingAll) return
+    setUpdatingIds(prev => ({ ...prev, [item.id]: true }))
+    try {
+      const { restored, apiInfo } = await rollbackUserApiScriptContent(item.id)
+      if (restored) {
+        setStatusMap(prev => ({
+          ...prev,
+          [item.id]: { id: item.id, name: apiInfo.name, status: 'rolled_back', apiInfo },
+        }))
+      }
+    } catch (error: unknown) {
+      setStatusMap(prev => ({
+        ...prev,
+        [item.id]: { id: item.id, name: item.name, status: 'failed', message: error instanceof Error ? error.message : String(error) },
+      }))
+    } finally {
+      setUpdatingIds(prev => {
+        const { [item.id]: _done, ...rest } = prev
+        return rest
+      })
+    }
+  }, [updatingAll, updatingIds])
 
   const handleUpdateAll = useCallback(async() => {
     if (updatingAll || !userApiList.length) return
@@ -320,7 +448,7 @@ export default ({ children }: { children: React.ReactNode }) => {
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', paddingHorizontal: 8 }}>
               {[false, true].map(quality => <Button key={String(quality)} accessibilityRole="radio" accessibilityState={{ checked: preferQuality === quality }}
                 onPress={() => { updateSetting({ 'common.apiPreferQuality': quality }) }}
-                style={{ paddingHorizontal: 14, minHeight: 44, justifyContent: 'center', borderRadius: 12, backgroundColor: quality === preferQuality ? theme['q-surface-tint'] : theme['q-surface-raised'] }}>
+                style={{ paddingHorizontal: 14, minHeight: 40, justifyContent: 'center', borderRadius: 12, backgroundColor: quality === preferQuality ? theme['q-surface-tint'] : theme['q-surface-raised'] }}>
                 <Text size={13} color={quality === preferQuality ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(quality ? 'user_api_quality_first' : 'user_api_play_first')}</Text>
               </Button>)}
             </View>
@@ -360,11 +488,15 @@ export default ({ children }: { children: React.ReactNode }) => {
                     updating={Boolean(updatingIds[item.id])}
                     disableUpdate={updatingAll}
                     statusResult={statusMap[item.id]}
+                    health={userApiHealth.getSnapshot(item.id)}
+                    onSetPrimary={handleSetPrimary}
+                    onResetHealth={handleResetHealth}
                     onRemove={handleRemove}
                     onChangeAllowShowUpdateAlert={handleChangeAllowShowUpdateAlert}
                     onChangeAutoUpdate={handleChangeAutoUpdate}
                     onEditUrl={openUrlEditor}
                     onUpdateOne={handleUpdateOne}
+                    onRollbackOne={handleRollbackOne}
                   />
                 )
               })
@@ -412,19 +544,51 @@ const styles = createStyle({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
-    marginTop: 2,
+    marginTop: 4,
   },
   compactBtn: {
-    minHeight: 34,
+    minHeight: 32,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backupOrder: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-  orderBtn: { minWidth: 44, minHeight: 40, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
+  primaryPill: {
+    minHeight: 28,
+    paddingHorizontal: 10,
+    borderRadius: 99,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backupOrder: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  orderBtn: {
+    minWidth: 38,
+    minHeight: 34,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreDrawer: {
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 4,
+  },
+  urlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   scrollView: {
     flex: 1,
   },
@@ -437,28 +601,35 @@ const styles = createStyle({
     flexShrink: 0,
   },
   listItem: {
-    padding: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: BorderRadius.normal,
+    borderWidth: StyleSheet.hairlineWidth,
     flexShrink: 0,
   },
   itemHeading: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
+  },
+  titleBlock: {
+    flex: 1,
+    gap: 2,
   },
   sourceName: {
-    flex: 1,
+    fontWeight: '600',
   },
   itemDetails: {
+    marginTop: 4,
     gap: 4,
   },
   btn: {
-    width: 48,
-    minWidth: 48,
-    height: 48,
-    minHeight: 48,
+    width: 38,
+    minWidth: 38,
+    height: 38,
+    minHeight: 38,
     padding: 0,
-    borderRadius: 12,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },

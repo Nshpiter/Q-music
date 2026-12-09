@@ -57,8 +57,11 @@ const styles = createStyle({
   info: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    marginTop: 1,
   },
   timeText: {
+    fontWeight: '500',
+    letterSpacing: 0.2,
     fontVariant: ['tabular-nums'],
   },
   status: {

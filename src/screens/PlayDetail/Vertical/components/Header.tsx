@@ -17,18 +17,17 @@ import PlaybackQualityBadge from '../../components/PlaybackQualityBadge'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 
-
 const Title = () => {
   const theme = useTheme()
 
   return (
-    <View pointerEvents="none" style={styles.titleContent}>
+    <View pointerEvents="none" style={styles.titleSlot}>
       <Text numberOfLines={1} style={styles.title} size={12} color={theme['q-text-secondary']}>{global.i18n.t('mobile_now_playing')}</Text>
     </View>
   )
 }
 
-export default memo(() => {
+export default memo(({ immersive = false }: { immersive?: boolean }) => {
   const popupRef = useRef<SettingPopupType>(null)
   const statusBarHeight = useStatusbarHeight()
 
@@ -44,11 +43,10 @@ export default memo(() => {
       <StatusBar />
       <View style={styles.container}>
         <Btn icon="chevron-down" accessibilityLabel={global.i18n.t('back')} onPress={back} />
-        <PlaybackQualityBadge compact />
-        <View style={styles.spacer} />
+        <PlaybackQualityBadge compact onPress={showSetting} />
+        {immersive ? <View style={styles.spacer} /> : <Title />}
         <TimeoutExitBtn />
         <Btn icon="slider" accessibilityLabel={global.i18n.t('play_detail_setting_title')} onPress={showSetting} />
-        <Title />
       </View>
       <SettingPopup ref={popupRef} direction="vertical" />
     </View>
@@ -58,7 +56,6 @@ export default memo(() => {
 
 const styles = StyleSheet.create({
   container: {
-    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
     height: '100%',
@@ -66,12 +63,10 @@ const styles = StyleSheet.create({
   spacer: {
     flex: 1,
   },
-  titleContent: {
-    position: 'absolute',
-    left: 64,
-    right: 64,
-    top: 0,
-    bottom: 0,
+  titleSlot: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -79,9 +74,5 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontWeight: '600',
     letterSpacing: 1,
-  },
-  icon: {
-    paddingLeft: 4,
-    paddingRight: 4,
   },
 })

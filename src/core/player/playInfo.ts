@@ -87,7 +87,20 @@ export const resetPlayerMusicInfo = () => {
 }
 
 const setPlayerMusicInfo = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem | null) => {
-  setMusicInfo({ requestedQuality: null, quality: null, apiSourceId: '', apiSourceUrl: '' })
+  setMusicInfo({
+    requestedQuality: null,
+    initialRequestedQuality: null,
+    quality: null,
+    resolvedSource: null,
+    resolvedSongName: '',
+    resolvedSinger: '',
+    isOfficialRoute: false,
+    isFromCache: false,
+    streamUrl: '',
+    streamSpec: '',
+    apiSourceId: '',
+    apiSourceUrl: '',
+  })
   if (musicInfo) {
     setMusicInfo('progress' in musicInfo ? {
       id: musicInfo.id,

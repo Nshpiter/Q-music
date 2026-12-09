@@ -4,9 +4,14 @@ export const fallbackPlatformOrder = (value: string): string[] => [...new Set([
   ...value.split(',').filter(source => FALLBACK_PLATFORMS.some(item => item == source)),
   ...FALLBACK_PLATFORMS,
 ])]
-export const orderFallbackCandidates = <T extends { source: string }>(items: T[], order: string): T[] => {
+export const orderFallbackCandidates = <T extends { source: string }>(items: T[], order: string, connectedSources?: Iterable<string>): T[] => {
   const platforms = fallbackPlatformOrder(order)
-  const rank = (source: string) => { const index = platforms.indexOf(source); return index < 0 ? platforms.length : index }
+  const connected = connectedSources ? new Set(connectedSources) : null
+  const rank = (source: string) => {
+    const index = platforms.indexOf(source)
+    const base = index < 0 ? platforms.length : index
+    return connected?.has(source) ? base - platforms.length - 1 : base
+  }
   return [...items].sort((a, b) => rank(a.source) - rank(b.source))
 }
 export const playbackQualitySteps = (quality: LX.Quality, downgrade: boolean): LX.Quality[] => {
@@ -14,6 +19,74 @@ export const playbackQualitySteps = (quality: LX.Quality, downgrade: boolean): L
   const levels: LX.Quality[] = ['flac24bit', 'flac', 'wav', 'ape', '320k', '192k', '128k']
   const index = levels.indexOf(quality)
   return index < 0 ? [quality] : levels.slice(index)
+}
+
+export const resolveWithSlowBackup = async<T>(options: {
+  primary: (signal: AbortSignal) => Promise<T>
+  official: (signal: AbortSignal) => Promise<T | null>
+  backup: (signal: AbortSignal) => Promise<T>
+  onBackup?: () => void
+  signal?: AbortSignal
+  cancelledMessage: string
+}): Promise<T> => {
+  const controller = new AbortController()
+  const { signal } = controller
+  const cancel = () => { controller.abort() }
+  const check = (error?: unknown) => {
+    if (signal.aborted || (error as Error | undefined)?.message === options.cancelledMessage) throw new Error(options.cancelledMessage)
+  }
+  let backup: Promise<T> | undefined
+  const startBackup = async() => {
+    check()
+    if (!backup) {
+      options.onBackup?.()
+      backup = options.backup(signal)
+    }
+    return backup
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let rejectOnAbort: (() => void) | undefined
+  options.signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    if (options.signal?.aborted) cancel()
+    check()
+    // 主源很快失败时先走官方。只有主源还在等待时才提前启动备用，之后复用同一次取址。
+    const delayedBackup = new Promise<T>((resolve, reject) => {
+      rejectOnAbort = () => { reject(new Error(options.cancelledMessage)) }
+      signal.addEventListener('abort', rejectOnAbort, { once: true })
+      timer = setTimeout(() => {
+        if (signal.aborted) return
+        void startBackup().then(resolve, error => {
+          if (signal.aborted || (error as Error)?.message === options.cancelledMessage) reject(error)
+          // 备用失败时仍等待主源或官方完成。
+        })
+      }, 3500)
+    })
+    const preferred = async() => {
+      try {
+        const result = await options.primary(signal)
+        check()
+        return result
+      } catch (error) {
+        check(error)
+        clearTimeout(timer)
+      }
+      try {
+        const result = await options.official(signal)
+        check()
+        if (result) return result
+      } catch (error) { check(error) }
+      return startBackup()
+    }
+    const result = await Promise.race([preferred(), delayedBackup])
+    check()
+    return result
+  } finally {
+    clearTimeout(timer)
+    if (rejectOnAbort) signal.removeEventListener('abort', rejectOnAbort)
+    cancel()
+    options.signal?.removeEventListener('abort', cancel)
+  }
 }
 
 // 每档音质先尝试原平台，再尝试其他平台；候选只搜索一次，取消后不继续搜索或请求。

@@ -56,7 +56,9 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
       Animated.timing(drift, { toValue: 0, duration: 16000, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
     ]))
     animation.start()
-    return () => { animation.stop() }
+    // 手势区是系统绘制的纯色，封面缓慢移动时低频同步当前底边。
+    const timer = setInterval(refreshGestureBarColor, 2000)
+    return () => { clearInterval(timer); animation.stop() }
   }, [drift, moving, pic])
 
   const translateX = drift.interpolate({ inputRange: [0, 1], outputRange: [-36, 36] })
@@ -78,7 +80,7 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
           />
         </Animated.View>
       </Animated.View> : null}
-      <View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(12,16,24,0.46)' }} />
+      <View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(12,15,22,0.52)' }} />
       {lyricActive && dimming > 0 && <View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: `rgba(0,0,0,${dimming / 100})` }} />}
     </View>
   )

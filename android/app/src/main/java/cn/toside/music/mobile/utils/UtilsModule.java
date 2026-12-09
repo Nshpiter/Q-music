@@ -43,9 +43,54 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Map;
 import java.util.HashMap;
+import java.io.IOException;
+import java.util.concurrent.TimeUnit;
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 public class UtilsModule extends ReactContextBaseJavaModule {
   private final ReactApplicationContext reactContext;
+  private final OkHttpClient probeClient = new OkHttpClient.Builder().callTimeout(3500, TimeUnit.MILLISECONDS).build();
+  private Call activeProbe;
+  private int activeProbeId;
+
+  @ReactMethod
+  public synchronized void cancelAudioHeader(int id) {
+    if (activeProbeId == id && activeProbe != null) activeProbe.cancel();
+  }
+
+  @ReactMethod
+  public synchronized void readAudioHeader(int id, String url, Promise promise) {
+    if (activeProbe != null) activeProbe.cancel();
+    try {
+      Request request = new Request.Builder().url(url).header("Range", "bytes=0-191").build();
+      Call call = probeClient.newCall(request);
+      activeProbe = call;
+      activeProbeId = id;
+      call.enqueue(new Callback() {
+        @Override public void onFailure(Call ignored, IOException error) { promise.resolve(null); }
+        @Override public void onResponse(Call ignored, Response response) {
+          try (Response stream = response) {
+            if (!stream.isSuccessful() || stream.body() == null) { promise.resolve(null); return; }
+            // 即使服务器忽略 Range，也只取文件头，随即关闭音频连接。
+            byte[] prefix = stream.peekBody(192).bytes();
+            WritableArray bytes = Arguments.createArray();
+            for (byte value : prefix) bytes.pushInt(value & 255);
+            WritableMap result = Arguments.createMap();
+            result.putArray("bytes", bytes);
+            result.putInt("status", stream.code());
+            result.putString("type", stream.header("Content-Type"));
+            result.putString("range", stream.header("Content-Range"));
+            result.putString("length", stream.header("Content-Length"));
+            promise.resolve(result);
+          } catch (IOException e) { promise.resolve(null); }
+        }
+      });
+    } catch (IllegalArgumentException e) { promise.resolve(null); }
+  }
 
   private int listenerCount = 0;
 

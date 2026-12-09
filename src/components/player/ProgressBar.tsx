@@ -77,15 +77,15 @@ const Progress = ({ progress, duration, buffered }: {
   const activeTop = draging ? -(progressDragHeight - progressHeight) / 2 : 0
 
   const progressDotStyle = useMemo(() => {
-    const size = draging ? progressDotSize * 1.65 : progressDotSize
+    const size = draging ? progressDotDragSize : progressDotSize
     const barH = draging ? scaleSizeH(progressDragHeight) : progressHeightSize
     return {
       width: size,
       height: size,
       borderRadius: size / 2,
-      backgroundColor: theme['q-text-primary'],
-      borderWidth: draging ? 2 : 0,
-      borderColor: theme['q-accent'],
+      backgroundColor: theme['q-accent'],
+      borderWidth: draging ? 1.5 : 0,
+      borderColor: theme['q-on-accent'],
       position: 'absolute',
       right: -size / 2,
       top: -(size - barH) / 2,
@@ -155,12 +155,13 @@ const Progress = ({ progress, duration, buffered }: {
 
 
 const progressContentPadding = 10
-const progressHeight = 3.6
-const progressDragHeight = 5.6
+const progressHeight = 4
+const progressDragHeight = 6
 const PREVIEW_PILL_WIDTH = 56
 const progressContentHeight = progressContentPadding * 2 + progressHeight
 const progressHeightSize = scaleSizeH(progressHeight)
-const progressDotSize = scaleSizeW(8)
+const progressDotSize = scaleSizeW(6.5)
+const progressDotDragSize = scaleSizeW(13)
 const styles = createStyle({
   progress: {
     width: '100%',
@@ -188,7 +189,7 @@ const styles = createStyle({
   },
   progressBar: {
     height: progressHeight,
-    borderRadius: 4,
+    borderRadius: 999,
   },
   pressBar: {
     position: 'absolute',

@@ -23,7 +23,11 @@ final class GestureBarColor {
     if (insets == null || !decor.hasWindowFocus() || insets.isVisible(WindowInsetsCompat.Type.ime())) return;
     int bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
     if (bottom == 0 || insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom != 0) return;
-    int y = decor.getHeight() - bottom;
+    View content = window.findViewById(android.R.id.content);
+    if (content == null) return;
+    int[] location = new int[2];
+    content.getLocationInWindow(location);
+    int y = Math.min(location[1] + content.getHeight(), decor.getHeight() - bottom);
     int width = decor.getWidth();
     if (width < 16 || y < 3) return;
 
@@ -43,6 +47,7 @@ final class GestureBarColor {
           }
           int color = Color.rgb(red / 16, green / 16, blue / 16);
           window.setNavigationBarColor(color);
+          window.setNavigationBarDividerColor(color);
           new WindowInsetsControllerCompat(window, decor).setAppearanceLightNavigationBars(Color.luminance(color) > 0.18f);
         } finally {
           pixels.recycle();

@@ -71,6 +71,7 @@ const { addDelayNextTimeout, clearDelayNextTimeout } = createDelayNextTimeout(50
 const { addDelayNextTimeout: addLoadTimeout, clearDelayNextTimeout: clearLoadTimeout } = createDelayNextTimeout(100000)
 let musicUrlRequestId = 0
 let qualityRequestPending = false
+let deferredPlatform: { track: LX.Music.MusicInfoOnline, target: LX.Music.MusicInfoOnline | null } | null = null
 let musicUrlAbortController = new AbortController()
 
 const cancelPendingPlayback = () => {
@@ -184,13 +185,30 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
         if (!isCurrent() || diffCurrentMusicInfo(musicInfo)) return
         setStatusText(global.i18n.t('toggle_source_try'))
       },
+      onSwitchBackup() {
+        if (!isCurrent() || diffCurrentMusicInfo(musicInfo)) return
+        setStatusText(global.i18n.t('player__trying_backup_source'))
+      },
     })
-  }).then(({ url, quality, providerId }) => {
+  }).then((result) => {
     if (!isCurrent() || global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) return null
 
-    // 回写实际播放音质（音源降级后可能与请求档位不同）
-    setMusicInfo({ quality, requestedQuality: null, apiSourceId: providerId ?? '', apiSourceUrl: providerId ? url : '' })
-    return url
+    // 回写实际播放音质与实际命中的线路来源（主源/备用源/官方直连/跨平台）
+    setMusicInfo({
+      quality: result.quality,
+      requestedQuality: null,
+      initialRequestedQuality: result.requestedQuality ?? null,
+      resolvedSource: result.resolvedSource ?? null,
+      resolvedSongName: result.resolvedSongName ?? '',
+      resolvedSinger: result.resolvedSinger ?? '',
+      isOfficialRoute: Boolean(result.isOfficial),
+      isFromCache: Boolean(result.isFromCache),
+      streamUrl: result.url,
+      streamSpec: '',
+      apiSourceId: result.providerId ?? '',
+      apiSourceUrl: result.providerId ? result.url : '',
+    })
+    return result.url
   }).catch(async err => {
     // console.log('err', err.message)
     if (!isCurrent() || global.lx.isPlayedStop ||
@@ -257,13 +275,85 @@ export const setPlayQuality = (quality: LX.Quality, resume = false) => {
     if (!isCurrent()) return
     const position = isEmpty() ? playerState.progress.nowPlayTime : await getPosition().catch(() => playerState.progress.nowPlayTime)
     if (!isCurrent()) return
-    setMusicInfo({ quality: result.quality, requestedQuality: null, apiSourceId: result.providerId ?? '', apiSourceUrl: result.providerId ? result.url : '' })
+    setMusicInfo({
+      quality: result.quality,
+      requestedQuality: null,
+      initialRequestedQuality: result.requestedQuality ?? quality,
+      resolvedSource: result.resolvedSource ?? null,
+      resolvedSongName: result.resolvedSongName ?? '',
+      resolvedSinger: result.resolvedSinger ?? '',
+      isOfficialRoute: Boolean(result.isOfficial),
+      isFromCache: Boolean(result.isFromCache),
+      streamUrl: result.url,
+      streamSpec: '',
+      apiSourceId: result.providerId ?? '',
+      apiSourceUrl: result.providerId ? result.url : '',
+    })
     qualityRequestPending = false
     setResource(track, result.url, position, isCurrent)
   }).catch(() => {
     if (!isCurrent()) return
     qualityRequestPending = false
     setMusicInfo({ requestedQuality: null })
+    setIsPlayPending(false)
+    setStatusText(global.i18n.t('quality_switch_failed'))
+    if (isEmpty()) setMusicUrl(track)
+    else if (resume) void setPlay()
+  })
+}
+
+export const setPlaybackSource = (selected: LX.Music.MusicInfoOnline | null, resume = false) => {
+  const track = playerState.playMusicInfo.musicInfo
+  if (!track || 'progress' in track || track.source == 'local') return
+  const target = selected && (selected.source !== track.source || selected.id !== track.id) ? selected : null
+  const quality = playerState.musicInfo.requestedQuality ?? settingState.setting['player.playQuality']
+  if (!isInitialized() || (!resume && !playerState.isPlay && !playerState.isPlayPending)) {
+    deferredPlatform = { track, target }
+    return
+  }
+  deferredPlatform = null
+  musicUrlAbortController.abort()
+  musicUrlAbortController = new AbortController()
+  const request = ++musicUrlRequestId
+  qualityRequestPending = true
+  const isCurrent = () => request == musicUrlRequestId && !playbackRecovery.isCancelled() && track.id == playerState.playMusicInfo.musicInfo?.id
+  clearLoadTimeout()
+  clearDelayNextTimeout()
+  cancelDelayRetry?.()
+  global.lx.gettingUrlId = ''
+  setIsPlayPending(true)
+  setStatusText(global.i18n.t('player__switching_source'))
+  const signal = musicUrlAbortController.signal
+  void getMusicPlayUrlInfo({
+    musicInfo: target ?? track,
+    quality,
+    isRefresh: true,
+    allowToggleSource: false,
+    signal,
+  }).then(async result => {
+    if (!isCurrent()) return
+    const position = isEmpty() ? playerState.progress.nowPlayTime : await getPosition().catch(() => playerState.progress.nowPlayTime)
+    if (!isCurrent()) return
+    track.meta.toggleMusicInfo = target
+    setMusicInfo({
+      quality: result.quality,
+      requestedQuality: null,
+      initialRequestedQuality: result.requestedQuality ?? quality,
+      resolvedSource: result.resolvedSource ?? null,
+      resolvedSongName: result.resolvedSongName ?? '',
+      resolvedSinger: result.resolvedSinger ?? '',
+      isOfficialRoute: Boolean(result.isOfficial),
+      isFromCache: Boolean(result.isFromCache),
+      streamUrl: result.url,
+      streamSpec: '',
+      apiSourceId: result.providerId ?? '',
+      apiSourceUrl: result.providerId ? result.url : '',
+    })
+    qualityRequestPending = false
+    setResource(track, result.url, position, isCurrent)
+  }).catch(() => {
+    if (!isCurrent()) return
+    qualityRequestPending = false
     setIsPlayPending(false)
     setStatusText(global.i18n.t('quality_switch_failed'))
     if (isEmpty()) setMusicUrl(track)
@@ -773,6 +863,14 @@ export const play = () => {
   playbackRecovery.begin()
   playbackRecovery.resetFailures()
   if (playerState.playMusicInfo.musicInfo == null) return
+  if (deferredPlatform) {
+    const pending = deferredPlatform
+    deferredPlatform = null
+    if (pending.track === playerState.playMusicInfo.musicInfo) {
+      if (isInitialized()) { setPlaybackSource(pending.target, true); return }
+      pending.track.meta.toggleMusicInfo = pending.target
+    }
+  }
   if (!isInitialized()) { void handlePlay(); return }
   if (playerState.musicInfo.requestedQuality) {
     setPlayQuality(playerState.musicInfo.requestedQuality, true)

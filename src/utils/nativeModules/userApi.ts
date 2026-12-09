@@ -56,6 +56,7 @@ export interface ResponseParams {
   result: any
 }
 export interface UpdateInfoParams {
+  id: string
   name: string
   log: string
   updateUrl: string
@@ -96,6 +97,7 @@ export const onScriptAction = (handler: (event: ActionsEvent) => void): () => vo
       event.data.info = { ...info, sources: event.data.info?.sources }
     } else if (event.action == 'showUpdateAlert') {
       if (!info.allowShowUpdateAlert) return
+      event.data = { ...event.data, id: info.id, name: info.name }
     }
     handler(event as ActionsEvent)
   })

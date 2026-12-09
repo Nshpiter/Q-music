@@ -17,6 +17,14 @@ declare global {
         album: string
         quality?: LX.Quality | null
         requestedQuality?: LX.Quality | null
+        initialRequestedQuality?: LX.Quality | null
+        resolvedSource?: LX.Source | null
+        resolvedSongName?: string
+        resolvedSinger?: string
+        isOfficialRoute?: boolean
+        isFromCache?: boolean
+        streamUrl?: string
+        streamSpec?: string
         apiSourceId?: string
         apiSourceUrl?: string
       }

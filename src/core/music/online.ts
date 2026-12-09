@@ -189,26 +189,49 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
 /**
  * 获取播放 URL 并附带实际音质（音源降级/官方线路后可能与请求档位不同）
  */
-export const getMusicPlayUrlInfo = async({ musicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {}, signal }: {
+export const getMusicPlayUrlInfo = async({ musicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {}, onSwitchBackup, signal }: {
   signal?: AbortSignal
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
   isRefresh: boolean
   allowToggleSource?: boolean
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
-}): Promise<{ url: string, quality: LX.Quality, providerId?: string }> => {
-  if (musicInfo.source == 'bi') return { ...await bilibiliClient.playback(String(musicInfo.meta.songId), signal), providerId: 'bilibili:public' }
+  onSwitchBackup?: () => void
+}): Promise<{
+  url: string
+  quality: LX.Quality
+  requestedQuality?: LX.Quality
+  providerId?: string
+  resolvedSource?: LX.Source
+  resolvedSongName?: string
+  resolvedSinger?: string
+  isOfficial?: boolean
+  isFromCache?: boolean
+}> => {
+  if (musicInfo.source == 'bi') return { ...await bilibiliClient.playback(String(musicInfo.meta.songId), signal), providerId: 'bilibili:public', resolvedSource: 'bi' }
+  const desiredQuality = quality ?? settingState.setting['player.playQuality']
   const targetQuality = quality ?? (!settingState.setting['player.autoQualityFallback'] || settingState.setting['player.fallbackOrder'] == 'quality' ? settingState.setting['player.playQuality'] : getPlayQuality(settingState.setting['player.playQuality'], musicInfo))
   if (!isCustomApiSource() && musicInfo.source != 'tx' && musicInfo.source != 'wy') {
     const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
-    if (cachedUrl && !isRefresh) return { url: cachedUrl, quality: targetQuality }
+    if (cachedUrl && !isRefresh) return { url: cachedUrl, quality: targetQuality, requestedQuality: desiredQuality, resolvedSource: musicInfo.source, resolvedSongName: musicInfo.name, resolvedSinger: musicInfo.singer, isFromCache: true }
   }
 
-  return handleGetOnlineMusicUrl({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource, signal }).then(({ url, quality: targetQuality, musicInfo: targetMusicInfo, isFromCache, isOfficial, providerId }) => {
-    if (isOfficial === true || !!providerId) return { url, quality: targetQuality, providerId }
-    if (targetMusicInfo.id != musicInfo.id && !isFromCache) void saveMusicUrl(targetMusicInfo, targetQuality, url)
-    void saveMusicUrl(musicInfo, targetQuality, url)
-    return { url, quality: targetQuality }
+  return handleGetOnlineMusicUrl({ musicInfo, quality, onToggleSource, onSwitchBackup, isRefresh, allowToggleSource, signal }).then(({ url, quality: resolvedQuality, musicInfo: targetMusicInfo, isFromCache, isOfficial, providerId }) => {
+    const meta = {
+      url,
+      quality: resolvedQuality,
+      requestedQuality: desiredQuality,
+      providerId,
+      resolvedSource: targetMusicInfo.source,
+      resolvedSongName: targetMusicInfo.name,
+      resolvedSinger: targetMusicInfo.singer,
+      isOfficial: Boolean(isOfficial),
+      isFromCache: Boolean(isFromCache),
+    }
+    if (isOfficial === true || !!providerId) return meta
+    if (targetMusicInfo.id != musicInfo.id && !isFromCache) void saveMusicUrl(targetMusicInfo, resolvedQuality, url)
+    void saveMusicUrl(musicInfo, resolvedQuality, url)
+    return meta
   })
 }
 

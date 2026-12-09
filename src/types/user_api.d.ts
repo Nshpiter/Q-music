@@ -21,6 +21,9 @@ declare namespace LX {
       allowShowUpdateAlert: boolean
       sourceUrl?: string
       autoUpdate?: boolean
+      hasRollback?: boolean
+      previousVersion?: string
+      updateLog?: string
       author: string
       homepage: string
       version: string

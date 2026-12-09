@@ -7,9 +7,10 @@ import Text from '@/components/common/Text'
 export const BTN_WIDTH = 48
 export const BTN_ICON_SIZE = 20
 
-export default ({ icon, color, onPress, onLongPress, accessibilityLabel, selected, label }: {
+export default ({ icon, color, iconSize = BTN_ICON_SIZE, onPress, onLongPress, accessibilityLabel, selected, label }: {
   icon: string
   color?: string
+  iconSize?: number
   onPress: () => void
   onLongPress?: () => void
   accessibilityLabel: string
@@ -25,7 +26,7 @@ export default ({ icon, color, onPress, onLongPress, accessibilityLabel, selecte
     ripple={null}
     style={styles.button}
   >
-    <Icon accessible={false} name={icon} rawSize={BTN_ICON_SIZE} color={color ?? (selected ? theme['q-accent-text'] : theme['q-text-secondary'])} />
+    <Icon accessible={false} name={icon} rawSize={iconSize} color={color ?? (selected ? theme['q-accent-text'] : theme['q-text-secondary'])} style={{ textShadowRadius: 0 }} />
     {label ? <Text accessible={false} size={10} color={theme['q-text-secondary']} style={styles.label}>{label}</Text> : null}
   </Button>
 }

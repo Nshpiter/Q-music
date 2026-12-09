@@ -10,6 +10,7 @@ import Pic from './Pic'
 import Lyric from './Lyric'
 import PlayBg from './PlayBg'
 import useKeepLyricsAwake from '../useKeepLyricsAwake'
+import useLyricPager from '../useLyricPager'
 import type { PagedPlayerProps } from '../index'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
@@ -39,6 +40,7 @@ const PageDot = ({ active }: { active: boolean }) => {
 export default memo(({ componentId, page: pageIndex, onPageChange }: PagedPlayerProps) => {
   const t = useI18n()
   const pagerViewRef = useRef<PagerView>(null)
+  const { lyricVisible, onPageScrollStateChanged } = useLyricPager(pageIndex)
   useKeepLyricsAwake(pageIndex == 1)
 
   return (
@@ -50,14 +52,14 @@ export default memo(({ componentId, page: pageIndex, onPageChange }: PagedPlayer
           ref={pagerViewRef}
           initialPage={pageIndex}
           onPageSelected={({ nativeEvent }) => { onPageChange(nativeEvent.position) }}
-          // onPageScrollStateChanged={onPageScrollStateChanged}
+          onPageScrollStateChanged={onPageScrollStateChanged}
           style={styles.pagerView}
         >
           <View collapsable={false}>
             <Pic componentId={componentId} />
           </View>
           <View collapsable={false}>
-            <Lyric active={pageIndex == 1} />
+            <Lyric active={lyricVisible} />
           </View>
         </PagerView>
         <View style={styles.pageIndicator}>

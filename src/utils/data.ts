@@ -1,7 +1,7 @@
 import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple } from '@/plugins/storage'
 import { DEFAULT_SETTING, LIST_IDS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
 import { throttle } from './common'
-import { normalizeUserApiUrl } from './userApiImport'
+import { normalizeUserApiUrl, parseUserApiScriptMeta, validateUserApiScriptSyntax } from './userApiImport'
 // import { gzip, ungzip } from '@/utils/nativeModules/gzip'
 // import { readFile, writeFile, temporaryDirectoryPath, unlink } from '@/utils/fs'
 // import { isNotificationsEnabled, openNotificationPermissionActivity, shareText } from '@/utils/nativeModules/utils'
@@ -358,6 +358,7 @@ export const removeListMusics = async(ids: string[]): Promise<void> => {
 const musicUrlKey = (musicInfo: LX.Music.MusicInfo, type: LX.Quality, providerId?: string) => `${storageDataPrefix.musicUrl}${providerId ? `${encodeURIComponent(providerId)}@` : ''}${musicInfo.id}_${type}`
 export const getMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality, providerId?: string) => getData<string>(musicUrlKey(musicInfo, type, providerId)).then((url) => url ?? '')
 export const saveMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality, url: string, providerId?: string) => saveData(musicUrlKey(musicInfo, type, providerId), url)
+export const removeMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Quality, providerId?: string) => removeData(musicUrlKey(musicInfo, type, providerId))
 export const clearMusicUrl = async(keys?: string[]) => {
   if (!keys) keys = (await getAllKeys()).filter(key => key.startsWith(storageDataPrefix.musicUrl))
   await removeDataMultiple(keys)
@@ -562,13 +563,16 @@ const matchInfo = (scriptInfo: string) => {
 export const addUserApi = async(script: string, sourceUrl?: string): Promise<LX.UserApi.UserApiInfo> => {
   const result = /^\/\*[\S|\s]+?\*\//.exec(script)
   if (!result) throw new Error(global.i18n.t('user_api_add_failed_tip'))
+  validateUserApiScriptSyntax(script)
 
   let scriptInfo = matchInfo(result[0])
+  const parsedMeta = parseUserApiScriptMeta(script)
 
   scriptInfo.name ||= `user_api_${new Date().toLocaleString()}`
   const apiInfo: LX.UserApi.UserApiInfo = {
     id: `user_api_${Math.random().toString().substring(2, 5)}_${Date.now()}`,
     ...scriptInfo,
+    ...(parsedMeta?.updateLog ? { updateLog: parsedMeta.updateLog.slice(0, 160) } : {}),
     allowShowUpdateAlert: true,
     ...(sourceUrl?.trim() ? { sourceUrl: normalizeUserApiUrl(sourceUrl) } : {}),
   }
@@ -579,23 +583,61 @@ export const addUserApi = async(script: string, sourceUrl?: string): Promise<LX.
   ])
   return apiInfo
 }
-export const replaceUserApiScript = async(id: string, script: string): Promise<{ changed: boolean, apiInfo: LX.UserApi.UserApiInfo, apiList: LX.UserApi.UserApiInfo[] }> => {
+export const replaceUserApiScript = async(id: string, script: string, sourceUrl?: string): Promise<{ changed: boolean, apiInfo: LX.UserApi.UserApiInfo, apiList: LX.UserApi.UserApiInfo[] }> => {
   const targetApi = userApis?.find(api => api.id == id)
   if (!targetApi) throw new Error('API not found')
   const result = /^\/\*[\S|\s]+?\*\//.exec(script)
   if (!result) throw new Error(global.i18n.t('user_api_add_failed_tip'))
+  validateUserApiScriptSyntax(script)
 
   const currentScript = await getUserApiScript(id)
-  if (currentScript === script) return { changed: false, apiInfo: { ...targetApi }, apiList: [...userApis] }
+  const nextUrl = sourceUrl && normalizeUserApiUrl(sourceUrl)
+  if (currentScript === script) {
+    if (nextUrl && nextUrl !== targetApi.sourceUrl) await updateUserApiMeta(id, { sourceUrl: nextUrl })
+    return { changed: false, apiInfo: { ...targetApi }, apiList: [...userApis] }
+  }
 
+  const previousVersion = targetApi.version || ''
   const scriptInfo = matchInfo(result[0])
+  const parsedMeta = parseUserApiScriptMeta(script)
   scriptInfo.name ||= targetApi.name
-  Object.assign(targetApi, scriptInfo)
-  await saveDataMultiple([
+  Object.assign(targetApi, scriptInfo, {
+    hasRollback: Boolean(currentScript),
+    ...(nextUrl ? { sourceUrl: nextUrl } : {}),
+    previousVersion,
+    updateLog: parsedMeta?.updateLog ? parsedMeta.updateLog.slice(0, 160) : undefined,
+  })
+  const pairs: Array<[string, any]> = [
     [userApiPrefix, userApis],
     [`${userApiPrefix}${id}`, script],
-  ])
+  ]
+  if (currentScript) pairs.push([`${userApiPrefix}${id}_bak`, currentScript])
+  await saveDataMultiple(pairs)
   return { changed: true, apiInfo: { ...targetApi }, apiList: [...userApis] }
+}
+export const rollbackUserApiScript = async(id: string): Promise<{ restored: boolean, apiInfo: LX.UserApi.UserApiInfo, apiList: LX.UserApi.UserApiInfo[] }> => {
+  const targetApi = userApis?.find(api => api.id == id)
+  if (!targetApi) throw new Error('API not found')
+  const backupScript = await getData<string>(`${userApiPrefix}${id}_bak`) ?? ''
+  if (!backupScript) return { restored: false, apiInfo: { ...targetApi }, apiList: [...userApis] }
+  const result = /^\/\*[\S|\s]+?\*\//.exec(backupScript)
+  if (!result) throw new Error(global.i18n.t('user_api_add_failed_tip'))
+  const scriptInfo = matchInfo(result[0])
+  const parsedMeta = parseUserApiScriptMeta(backupScript)
+  scriptInfo.name ||= targetApi.name
+  Object.assign(targetApi, scriptInfo, {
+    hasRollback: false,
+    previousVersion: undefined,
+    updateLog: parsedMeta?.updateLog ? parsedMeta.updateLog.slice(0, 160) : undefined,
+  })
+  delete targetApi.hasRollback
+  delete targetApi.previousVersion
+  await saveDataMultiple([
+    [userApiPrefix, userApis],
+    [`${userApiPrefix}${id}`, backupScript],
+  ])
+  await removeData(`${userApiPrefix}${id}_bak`)
+  return { restored: true, apiInfo: { ...targetApi }, apiList: [...userApis] }
 }
 export const updateUserApiMeta = async(id: string, patch: { sourceUrl?: string, autoUpdate?: boolean }): Promise<LX.UserApi.UserApiInfo[]> => {
   const targetApi = userApis?.find(api => api.id == id)
@@ -614,7 +656,7 @@ export const removeUserApi = async(ids: string[]) => {
   const _ids: string[] = []
   for (let index = userApis.length - 1; index > -1; index--) {
     if (ids.includes(userApis[index].id)) {
-      _ids.push(`${userApiPrefix}${userApis[index].id}`)
+      _ids.push(`${userApiPrefix}${userApis[index].id}`, `${userApiPrefix}${userApis[index].id}_bak`)
       userApis.splice(index, 1)
       ids.splice(index, 1)
     }

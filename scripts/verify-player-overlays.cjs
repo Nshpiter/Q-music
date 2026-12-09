@@ -295,7 +295,7 @@ test('播放设置关闭后清理子面板，不留下下一帧回调重开；�
   assert.equal(h.render({}).type, 'Popup')
 })
 
-test('播放按钮仅纵向扩张热区，横向不进入相邻按钮；切换图标保持回调', () => {
+test('播放按钮仅纵向扩张热区，默认保持原有对齐；沉浸页显式开启 opticalAlign 时应用视觉中心偏移', () => {
   const h = harness('src/components/player/TransportButton.tsx', {
     '@/components/common/Button': 'Button', '@/components/common/Icon': { Icon: 'Icon' },
     '@/store/theme/hook': { useTheme: () => ({ 'q-text-primary': '#fff', 'c-content-background': '#000' }) },
@@ -303,13 +303,120 @@ test('播放按钮仅纵向扩张热区，横向不进入相邻按钮；切换�
   let presses = 0
   for (const size of [40, 44, 48, 56]) {
     for (const icon of ['prevMusic', 'play', 'pause', 'nextMusic']) {
-      const button = h.render({ size, icon, label: icon, onPress: () => presses++ })
-      assert.equal(button.props.hitSlop.left, 0)
-      assert.equal(button.props.hitSlop.right, 0)
-      assert.equal(button.props.pressRetentionOffset.left, 0)
-      assert.equal(button.props.pressRetentionOffset.right, 0)
-      button.props.onPress()
+      const classicBtn = h.render({ size, icon, label: icon, onPress: () => presses++ })
+      assert.equal(classicBtn.props.hitSlop.left, 0)
+      assert.equal(classicBtn.props.hitSlop.right, 0)
+      assert.equal(classicBtn.props.pressRetentionOffset.left, 0)
+      assert.equal(classicBtn.props.pressRetentionOffset.right, 0)
+      const classicInner = nodes(classicBtn).filter(node => node.type === 'AnimatedView')[1]
+      assert.equal(classicInner.props.style.transform.length, 1)
+      const classicIcon = nodes(classicBtn).find(node => node.type === 'Icon')
+      assert.equal(classicIcon.props.style?.marginLeft, icon === 'play' ? 2 : undefined)
+      classicBtn.props.onPress()
+
+      const immersiveBtn = h.render({ size, icon, label: icon, opticalAlign: true, onPress: () => presses++ })
+      const immersiveInner = nodes(immersiveBtn).filter(node => node.type === 'AnimatedView')[1]
+      const [tx, ty] = immersiveInner.props.style.transform
+      assert.ok(tx.translateX > 0 && ty.translateY < 0, `${icon} optical offset`)
+      const immersiveIcon = nodes(immersiveBtn).find(node => node.type === 'Icon')
+      assert.equal(immersiveIcon.props.style, undefined)
+      immersiveBtn.props.onPress()
     }
   }
-  assert.equal(presses, 16)
+  assert.equal(presses, 32)
+})
+
+test('Apple 沉浸主题提供高对比纯白已唱与半透明待唱色，且横滑半程与退回期间保持逐字激活', () => {
+  const appearance = loadTracks('src/theme/playerAppearance.ts', {
+    './themes': { buildActiveThemeColors: () => ({ id: 'black', isDark: true, 'bg-image': 'landingMoon.png', 'c-badge-primary': '#38bdf8' }) },
+    './themes/themes': { default: [{ id: 'black' }] },
+  })
+  const base = { id: 'green', 'q-lyric-sung': '#1f6b52', 'q-lyric-pending': '#666666' }
+  assert.equal(appearance.getPlayerTheme(base, 'classic'), base)
+  const immersive = appearance.getPlayerTheme(base, 'immersive')
+  assert.equal(immersive['q-lyric-sung'], '#ffffff')
+  assert.equal(immersive['q-lyric-pending'], 'rgba(255,255,255,0.62)')
+  assert.equal(immersive['bg-image'], undefined)
+  assert.equal(immersive['c-badge-primary'], 'rgba(255,255,255,0.92)')
+
+  const pager = harness('src/screens/PlayDetail/useLyricPager.ts')
+  let state = pager.render(0)
+  assert.equal(state.lyricVisible, false)
+  state.onPageScrollStateChanged({ nativeEvent: { pageScrollState: 'dragging' } })
+  state = pager.render(0)
+  assert.equal(state.lyricVisible, true)
+  state.onPageScrollStateChanged({ nativeEvent: { pageScrollState: 'settling' } })
+  state = pager.render(0)
+  assert.equal(state.lyricVisible, true)
+  state.onPageScrollStateChanged({ nativeEvent: { pageScrollState: 'idle' } })
+  assert.equal(pager.render(0).lyricVisible, false)
+  assert.equal(pager.render(1).lyricVisible, true)
+})
+
+test('Apple 沉浸歌词分层提亮紧邻上下句原文与译文，同时保持更远行渐隐', () => {
+  const lines = [0, 1, 2, 3, 4].map(i => ({ time: i * 1000, text: `Line ${i}`, extendedLyrics: [`译文 ${i}`] }))
+  const h = harness('src/screens/PlayDetail/Vertical/Lyric.tsx', {
+    react: {
+      memo: fn => fn, forwardRef: fn => fn,
+      createContext: initial => ({ Provider: 'Provider', _currentValue: initial }),
+      useContext: ctx => ctx._currentValue,
+      useState: initial => [typeof initial == 'function' ? initial() : initial, () => {}],
+      useRef: initial => ({ current: initial }),
+      useMemo: fn => fn(), useCallback: fn => fn, useEffect: () => {},
+    },
+    'react-native': {
+      Animated: {
+        View: 'AnimatedView', FlatList: 'FlatList',
+        Value: class { setValue() {} },
+        subtract: () => ({ interpolate: ({ outputRange }) => outputRange }),
+        event: () => () => {},
+      },
+      View: 'View', Pressable: 'Pressable', PixelRatio: { getPixelSizeForLayoutSize: v => v },
+      StyleSheet: { hairlineWidth: 0.5, absoluteFillObject: {} },
+    },
+    '../components/lyricSeek': { measuredLyricAt: () => 2 },
+    '@/utils/lyricStatus': { isInstrumental: () => false },
+    '@/plugins/lyric': { getCurrentLyricLine: () => 2, useLrcPlay: () => ({ line: 2 }), useLrcSet: () => lines },
+    '@/utils/tools': { createStyle: s => s },
+    '@/store/theme/hook': { useTheme: () => ({ 'q-lyric-sung': '#ffffff', 'q-text-primary': '#ffffff', 'q-text-secondary': 'rgba(255,255,255,0.74)' }) },
+    '@/store/setting/hook': { useSettingValue: key => ({ 'playDetail.vertical.style.lrcFontSize': 180, 'playDetail.style.align': 'left', 'playDetail.lyricEdgeFade': 15, 'playDetail.lyricDepth': 40 }[key] ?? true) },
+    '@/store/player/hook': { usePlayerMusicInfo: () => ({ name: 'Song', lrc: '[00:00.00]Line 0', tlrc: '[00:00.00]译文 0', lxlrc: '' }) },
+    '@/components/common/Text': 'Text', '@/components/common/Image': 'Image', '@/components/common/Button': 'Button',
+    '@/components/common/Icon': { Icon: 'Icon' },
+    '@/utils/pixelRatio': { setSpText: v => v },
+    '@/utils/useMotion': { useInteractionMotion: () => false },
+    '@/lang': { useI18n: () => k => k },
+    '@/core/common': { updateSetting: () => {} },
+    '@/core/lyric': { toggleTranslation: () => {} },
+    '../components/PlayLine': 'PlayLine',
+    '@/utils/hooks/useAdaptiveLayout': () => ({ isCar: false }),
+    '@/core/lyricFont': { getLyricFontFamily: () => undefined },
+    '../components/LyricCopy': { default: () => null, copyLyricLine: () => {} },
+    '../components/SongActions': { SongMetadata: () => null },
+    '../components/TimedLyricText': { default: 'TimedLyricText', matchingWords: () => undefined, useTimedLines: () => new Map() },
+  }, { global: { i18n: { t: k => k }, app_event: { on() {}, off() {}, setProgress() {} } }, clearTimeout, setTimeout })
+
+  const tree = h.render({ active: true, immersive: true })
+  const flatList = nodes(tree).find(n => n.type === 'FlatList')
+  const renderRow = index => {
+    const el = flatList.props.renderItem({ item: lines[index], index })
+    return el.type(el.props)
+  }
+  const distantPrev = renderRow(0)
+  const adjacentPrev = renderRow(1)
+  const currentRow = renderRow(2)
+  const adjacentNext = renderRow(3)
+  const distantNext = renderRow(4)
+
+  const opacityOf = row => row.props.children.props.style.opacity
+  const transColorOf = row => row.props.children.props.children[1][0].props.color
+
+  assert.equal(opacityOf(currentRow), 1)
+  assert.equal(opacityOf(adjacentPrev), 0.52)
+  assert.equal(opacityOf(adjacentNext), 0.52)
+  assert.equal(opacityOf(distantPrev), 0.18)
+  assert.equal(opacityOf(distantNext), 0.18)
+  assert.equal(transColorOf(currentRow), 'rgba(255,255,255,0.86)')
+  assert.equal(transColorOf(adjacentNext), 'rgba(255,255,255,0.88)')
+  assert.equal(transColorOf(distantNext), 'rgba(255,255,255,0.74)')
 })

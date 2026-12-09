@@ -21,12 +21,12 @@ type Page = 'menu' | SongBrowseKind
 const Context = createContext<(page?: Page) => void>(() => {})
 export const useSongActions = () => useContext(Context)
 
-export const SongMoreButton = () => {
+export const SongMoreButton = ({ iconSize = 23, color }: { iconSize?: number, color?: string }) => {
   const open = useSongActions()
   const theme = useTheme()
   const { musicInfo } = usePlayMusicInfo()
   return <Button accessibilityLabel={global.i18n.t('song_actions_title')} disabled={!musicInfo} onPress={() => { open() }} style={styles.iconButton}>
-    <Icon name="dots-horizontal" rawSize={23} color={theme['q-text-primary']} />
+    <Icon name="dots-horizontal" rawSize={iconSize} color={color ?? theme['q-text-primary']} />
   </Button>
 }
 

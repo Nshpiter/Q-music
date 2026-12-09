@@ -24,7 +24,7 @@ const getPlayModeMessage = (mode: typeof MUSIC_TOGGLE_MODE_LIST[number]): PlayMo
 }
 
 
-export default memo(() => {
+export default memo(({ iconSize, color }: { iconSize?: number, color?: string }) => {
   const togglePlayMethod = useSettingValue('player.togglePlayMethod')
   const t = useI18n()
 
@@ -58,5 +58,5 @@ export default memo(() => {
     return playModeIcon
   }, [togglePlayMethod])
 
-  return <Btn icon={playModeIcon} accessibilityLabel={t(getPlayModeMessage(togglePlayMethod))} onPress={toggleNextPlayMode} />
+  return <Btn icon={playModeIcon} iconSize={iconSize} color={color} accessibilityLabel={t(getPlayModeMessage(togglePlayMethod))} onPress={toggleNextPlayMode} />
 })

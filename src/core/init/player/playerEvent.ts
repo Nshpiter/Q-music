@@ -5,12 +5,58 @@ import { getPosition, isEmpty, setStop } from '@/plugins/player'
 import BackgroundTimer from 'react-native-background-timer'
 import playerState from '@/store/player/state'
 import { setNowPlayTime } from '@/core/player/progress'
+import { setMusicInfo } from '@/core/player/playInfo'
 import { excludeFailedUserApiUrl } from '@/core/music/userApiFallback'
+import { removeMusicUrl } from '@/utils/data'
+import { parseIntervalSeconds, probeRemoteAudioStream } from '@/utils/audioStreamProbe'
+import { readAudioHeader } from '@/utils/nativeModules/utils'
+
+const evictFailedPlaybackCache = () => {
+  const current = playerState.playMusicInfo.musicInfo
+  const quality = playerState.musicInfo.quality
+  const providerId = playerState.musicInfo.apiSourceId ? playerState.musicInfo.apiSourceId : undefined
+  excludeFailedUserApiUrl(playerState.musicInfo.apiSourceUrl ?? '', providerId)
+  if (!current || 'progress' in current || current.source === 'local' || !quality) return
+  const target = current.meta.toggleMusicInfo ?? current
+  void removeMusicUrl(target, quality, providerId)
+  if (providerId) void removeMusicUrl(target, quality)
+}
 
 
 export default () => {
   let retryNum = 0
   let prevTimeoutId: string | null = null
+  let probeController: AbortController | null = null
+  let probedStreamUrl = ''
+
+  const cancelStreamProbe = () => {
+    probeController?.abort()
+    probeController = null
+  }
+
+  const runStreamQualityProbe = () => {
+    const streamUrl = playerState.musicInfo.streamUrl ?? ''
+    const currentId = playerState.musicInfo.id
+    if (!currentId || !/^https?:\/\//i.test(streamUrl) || probedStreamUrl === `${currentId}:${streamUrl}`) return
+    const playTrack = playerState.playMusicInfo.musicInfo
+    if (!playTrack || 'progress' in playTrack || playTrack.source === 'local') return
+    cancelStreamProbe()
+    probedStreamUrl = `${currentId}:${streamUrl}`
+    const controller = new AbortController()
+    probeController = controller
+    void probeRemoteAudioStream(streamUrl, {
+      readHeader: readAudioHeader,
+      durationSec: parseIntervalSeconds(playTrack.interval) ?? (playerState.progress.maxPlayTime > 0 ? playerState.progress.maxPlayTime : undefined),
+      fallbackQuality: playerState.musicInfo.quality ?? undefined,
+      signal: controller.signal,
+    }).then(inspected => {
+      if (controller.signal.aborted || playerState.musicInfo.id !== currentId || playerState.musicInfo.streamUrl !== streamUrl || !inspected) return
+      setMusicInfo({
+        streamSpec: inspected.spec,
+        quality: inspected.quality,
+      })
+    })
+  }
 
   let loadingTimeout: number | null = null
   const startLoadingTimeout = () => {
@@ -25,8 +71,8 @@ export default () => {
       //   return
       // }
 
-      // 如果加载超时，则尝试刷新URL
-      excludeFailedUserApiUrl(playerState.musicInfo.apiSourceUrl ?? '')
+      // 如果加载超时，则拉黑并清掉失效缓存后刷新URL
+      evictFailedPlaybackCache()
       if (prevTimeoutId == playerState.musicInfo.id) {
         prevTimeoutId = null
         handlePlaybackFailure()
@@ -34,7 +80,7 @@ export default () => {
         prevTimeoutId = playerState.musicInfo.id
         if (playerState.playMusicInfo.musicInfo) setMusicUrl(playerState.playMusicInfo.musicInfo, true)
       }
-    }, 25000)
+    }, 14000)
   }
   const clearLoadingTimeout = () => {
     if (!loadingTimeout) return
@@ -65,6 +111,7 @@ export default () => {
     playbackRecovery.resetFailures()
     setStatusText('')
     clearLoadingTimeout()
+    runStreamQualityProbe()
   }
 
   const handleEmpied = () => {
@@ -82,8 +129,8 @@ export default () => {
     if (!playerState.musicInfo.id) return
     clearLoadingTimeout()
     if (global.lx.isPlayedStop || playbackRecovery.isCancelled()) return
-    if (playerState.playMusicInfo.musicInfo && retryNum < 2) { // 若音频URL无效则尝试刷新2次URL
-      excludeFailedUserApiUrl(playerState.musicInfo.apiSourceUrl ?? '')
+    if (playerState.playMusicInfo.musicInfo && retryNum < 2) { // 若音频URL无效则拉黑死链并无感换源重取
+      evictFailedPlaybackCache()
       let musicInfo = playerState.playMusicInfo.musicInfo
       const token = playbackRecovery.token()
       retryNum++
@@ -105,6 +152,8 @@ export default () => {
   const handleSetPlayInfo = () => {
     retryNum = 0
     prevTimeoutId = null
+    probedStreamUrl = ''
+    cancelStreamProbe()
     clearLoadingTimeout()
   }
 

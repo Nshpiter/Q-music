@@ -1,16 +1,29 @@
-import { getUserApiProviderIds, resolveUserApiFallback, USER_API_CANCELLED, type UserApiProviderScope } from '@/utils/userApiFallback'
+import {
+  createUserApiHealthTracker,
+  getUserApiProviderIds,
+  isMusicUrlExpired,
+  resolveUserApiFallback,
+  USER_API_CANCELLED,
+  type UserApiProviderScope,
+} from '@/utils/userApiFallback'
 import { loadUserApiRuntime, requestUserApi } from '@/core/userApiRuntime'
 import settingState from '@/store/setting/state'
 import { state } from '@/store/userApi'
 import { toOldMusicInfo } from '@/utils'
-import { getMusicUrl, saveMusicUrl } from '@/utils/data'
+import { getMusicUrl, removeMusicUrl, saveMusicUrl } from '@/utils/data'
 import { requestMsg } from '@/utils/message'
 
+export const userApiHealth = createUserApiHealthTracker()
+
 const failedUrls = new Map<string, number>()
-export const excludeFailedUserApiUrl = (url: string) => {
-  if (!url) return
-  failedUrls.set(url, Date.now() + 120_000)
-  if (failedUrls.size > 80) failedUrls.delete(failedUrls.keys().next().value!)
+export const excludeFailedUserApiUrl = (url: string, providerId?: string) => {
+  if (url) {
+    failedUrls.set(url, Date.now() + 180_000)
+    if (failedUrls.size > 80) failedUrls.delete(failedUrls.keys().next().value!)
+  }
+  if (providerId) {
+    userApiHealth.recordFailure(providerId, new Error('stream playback error'), 0, false)
+  }
 }
 
 export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, quality: LX.Quality, isRefresh: boolean, signal?: AbortSignal, providerScope: UserApiProviderScope = 'all', allowQualityFallback = true) => {
@@ -24,7 +37,9 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
   global.state_event.on('configUpdated', onConfigChanged)
   try {
     for (const [url, expiresAt] of failedUrls) if (expiresAt <= Date.now()) failedUrls.delete(url)
+    const allConfigured = getUserApiProviderIds(settingState.setting['common.apiSource'], settingState.setting['common.apiBackupSources'], state.list, 'all')
     const providers = getUserApiProviderIds(settingState.setting['common.apiSource'], settingState.setting['common.apiBackupSources'], state.list, providerScope)
+    const hasFallbacks = allConfigured.length > 1 || (musicInfo.source === 'tx' || musicInfo.source === 'wy')
     const result = await resolveUserApiFallback({
       providers,
       source: musicInfo.source,
@@ -32,11 +47,29 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
       metadataQualitys: 'progress' in musicInfo || musicInfo.source === 'local' ? undefined : musicInfo.meta?._qualitys,
       allowQualityFallback,
       preferQuality: settingState.setting['common.apiPreferQuality'],
+      verifyActualQuality: true,
+      hedgeDelayMs: providers.length > 1 ? 3_500 : 0,
+      timeoutMs: hasFallbacks ? 8_500 : 18_000,
       signal: controller.signal,
       excludedUrls: new Set(failedUrls.keys()),
+      isProviderBlocked: id => userApiHealth.isCoolingDown(id, allConfigured),
       isCurrent: () => providers.every(id => state.list.some(api => api.id === id)),
       getInfo: async id => loadUserApiRuntime(id),
-      readCache: isRefresh ? undefined : async(id, type) => getMusicUrl(musicInfo, type, id),
+      readCache: isRefresh ? undefined : async(id, type) => {
+        const cached = await getMusicUrl(musicInfo, type, id)
+        if (!cached) return ''
+        if (failedUrls.has(cached) || isMusicUrlExpired(cached)) {
+          void removeMusicUrl(musicInfo, type, id)
+          return ''
+        }
+        return cached
+      },
+      onSuccess(id, _actualQuality, latencyMs, isFromCache) {
+        if (!isFromCache) userApiHealth.recordSuccess(id, latencyMs)
+      },
+      onFailure(id, _failedQuality, error) {
+        userApiHealth.recordFailure(id, error)
+      },
       request(id, type) {
         const requestKey = `fallback_${id}_${Math.random().toString(36).slice(2)}`
         const request = requestUserApi(id, { requestKey, data: { source: musicInfo.source, action: 'musicUrl', info: { type: musicInfo.source === 'local' ? null : type, musicInfo: toOldMusicInfo(musicInfo) } } })

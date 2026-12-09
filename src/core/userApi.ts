@@ -3,19 +3,22 @@ import {
   addUserApi,
   removeUserApi as removeUserApiFromStore,
   replaceUserApiScript,
+  rollbackUserApiScript,
   setUserApiAllowShowUpdateAlert as setUserApiAllowShowUpdateAlertFromStore,
   updateUserApiMeta,
 } from '@/utils/data'
 import { hasUserApiRuntime, loadUserApiRuntime, resetUserApiRuntimes } from './userApiRuntime'
+import { userApiHealth } from './music/userApiFallback'
 import { log as writeLog } from '@/utils/log'
 import settingState from '@/store/setting/state'
 import { httpFetch } from '@/utils/request'
-import { runUserApiUpdates, type UserApiBatchUpdateResult } from '@/utils/userApiImport'
+import { fetchUserApiScript, runUserApiUpdates, type UserApiBatchUpdateResult } from '@/utils/userApiImport'
 
 
 export const setUserApi = async(apiId: string) => {
   global.lx.qualityList = {}
   setUserApiStatus(false, 'initing')
+  userApiHealth.reset(apiId)
 
   resetUserApiRuntimes()
   await loadUserApiRuntime(apiId, true)
@@ -52,10 +55,11 @@ export const setUserApiAutoUpdate = async(id: string, enable: boolean) => {
   return list
 }
 
-export const replaceUserApiScriptContent = async(id: string, script: string): Promise<{ changed: boolean, apiInfo: LX.UserApi.UserApiInfo, apiList: LX.UserApi.UserApiInfo[] }> => {
-  const result = await replaceUserApiScript(id, script)
+export const replaceUserApiScriptContent = async(id: string, script: string, sourceUrl?: string): Promise<{ changed: boolean, apiInfo: LX.UserApi.UserApiInfo, apiList: LX.UserApi.UserApiInfo[] }> => {
+  const result = await replaceUserApiScript(id, script, sourceUrl)
   action.setUserApiList(result.apiList)
   if (result.changed) {
+    userApiHealth.reset(id)
     const isPrimary = settingState.setting['common.apiSource'] === id
     if (isPrimary || hasUserApiRuntime(id)) {
       resetUserApiRuntimes([id])
@@ -63,6 +67,25 @@ export const replaceUserApiScriptContent = async(id: string, script: string): Pr
     }
   }
   return result
+}
+
+export const rollbackUserApiScriptContent = async(id: string): Promise<{ restored: boolean, apiInfo: LX.UserApi.UserApiInfo, apiList: LX.UserApi.UserApiInfo[] }> => {
+  const result = await rollbackUserApiScript(id)
+  action.setUserApiList(result.apiList)
+  if (result.restored) {
+    userApiHealth.reset(id)
+    const isPrimary = settingState.setting['common.apiSource'] === id
+    if (isPrimary || hasUserApiRuntime(id)) {
+      resetUserApiRuntimes([id])
+      await loadUserApiRuntime(id, isPrimary)
+    }
+  }
+  return result
+}
+
+export const applyUserApiUpdateAlert = async(id: string, sourceUrl: string) => {
+  const script = await fetchUserApiScript(url => httpFetch(url), sourceUrl)
+  return replaceUserApiScriptContent(id, script, sourceUrl)
 }
 
 export const updateUserApisFromUrls = async(targetIds?: string[]): Promise<UserApiBatchUpdateResult<LX.UserApi.UserApiInfo>> => {
@@ -80,6 +103,7 @@ export const updateUserApisFromUrls = async(targetIds?: string[]): Promise<UserA
 }
 
 export const removeUserApi = async(ids: string[]) => {
+  for (const id of ids) userApiHealth.reset(id)
   resetUserApiRuntimes(ids)
   const list = await removeUserApiFromStore(ids)
   action.setUserApiList(list)

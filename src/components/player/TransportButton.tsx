@@ -6,8 +6,22 @@ import { useTheme } from '@/store/theme/hook'
 import { useMotion } from '@/utils/useMotion'
 import { Q_UI } from '@/theme/ui'
 
-// 迷你栏与详情共用控制规范：固定触控区域、光学校正、按压反馈。
-export default ({ icon, label, onPress, size = 48, faceSize = size, iconSize = 24, primary = false, outlined = false, color }: {
+// 根据 Ionicons 字形表真实度量校正几何与视觉重心（lsb=0 导致字形偏左、基线偏下）。
+const getOpticalOffset = (icon: string, iconSize: number) => {
+  switch (icon) {
+    case 'prevMusic':
+      return [{ translateX: iconSize * 0.085 }, { translateY: -iconSize * 0.06 }]
+    case 'nextMusic':
+      return [{ translateX: iconSize * 0.1 }, { translateY: -iconSize * 0.06 }]
+    case 'pause':
+      return [{ translateX: iconSize * 0.14 }, { translateY: -iconSize * 0.078 }]
+    case 'play':
+      return [{ translateX: iconSize * 0.135 }, { translateY: -iconSize * 0.07 }]
+    default:
+      return []
+  }
+}
+export default ({ icon, label, onPress, size = 48, faceSize = size, iconSize = 24, primary = false, outlined = false, opticalAlign = false, color }: {
   icon: string
   label: string
   onPress: () => void
@@ -16,6 +30,7 @@ export default ({ icon, label, onPress, size = 48, faceSize = size, iconSize = 2
   iconSize?: number
   primary?: boolean
   outlined?: boolean
+  opticalAlign?: boolean
   color?: ColorValue
 }) => {
   const theme = useTheme()
@@ -43,6 +58,9 @@ export default ({ icon, label, onPress, size = 48, faceSize = size, iconSize = 2
     Animated.spring(iconScale, { toValue: 1, stiffness: 420, damping: 18, mass: 0.7, useNativeDriver: true }).start()
   }, [icon, iconScale, motion])
   useEffect(() => () => { iconScale.stopAnimation() }, [iconScale])
+  const iconTransform = opticalAlign
+    ? [...getOpticalOffset(icon, iconSize), { scale: iconScale }]
+    : [{ scale: iconScale }]
   return <Button
     accessibilityLabel={label}
     ripple={null}
@@ -63,10 +81,10 @@ export default ({ icon, label, onPress, size = 48, faceSize = size, iconSize = 2
       borderColor: foreground,
       transform: [{ scale }],
     }]}>
-      <Animated.View style={{ transform: [{ scale: iconScale }] }}>
+      <Animated.View style={{ transform: iconTransform }}>
         <Icon accessible={false} name={icon} rawSize={iconSize}
           color={primary && !outlined ? theme['c-content-background'] : foreground}
-          style={icon == 'play' ? { marginLeft: 2 } : undefined} />
+          style={!opticalAlign && icon == 'play' ? { marginLeft: 2 } : undefined} />
       </Animated.View>
     </Animated.View>
   </Button>

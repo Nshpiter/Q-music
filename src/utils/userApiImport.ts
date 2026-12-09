@@ -7,8 +7,19 @@ export type FetchUserApiScript = (url: string) => ImportRequest
 export interface UserApiUpdateTarget {
   id: string
   name: string
+  version?: string
   sourceUrl?: string
   autoUpdate?: boolean
+}
+
+export interface UserApiScriptMeta {
+  name: string
+  version: string
+  author: string
+  description: string
+  homepage: string
+  lastUpdate: string
+  updateLog: string
 }
 
 export interface UserApiUpdateItemResult<TInfo = unknown> {
@@ -17,6 +28,10 @@ export interface UserApiUpdateItemResult<TInfo = unknown> {
   status: 'updated' | 'unchanged' | 'failed' | 'skipped'
   apiInfo?: TInfo
   message?: string
+  previousVersion?: string
+  nextVersion?: string
+  updateLog?: string
+  canRollback?: boolean
 }
 
 export interface UserApiBatchUpdateResult<TInfo = unknown> {
@@ -35,10 +50,67 @@ export const normalizeUserApiUrl = (input: string): string => {
   return url
 }
 
+export const isDirectUserApiScriptUrl = (input?: string | null): boolean => {
+  if (!input) return false
+  try {
+    const url = normalizeUserApiUrl(input)
+    const path = /^https?:\/\/[^/?#]+([^?#]*)/i.exec(url)?.[1] ?? ''
+    return /\.m?js$/i.test(path)
+  } catch {
+    return false
+  }
+}
+
+export const parseUserApiScriptMeta = (script: string): UserApiScriptMeta | null => {
+  const header = /^\s*\/\*[\S\s]+?\*\//.exec(script)?.[0]
+  if (!header) return null
+  const fields: Record<string, string> = {}
+  for (const line of header.split(/\r?\n/)) {
+    const match = /^\s*\*?\s*@(\w+)\s+(.+)$/.exec(line)
+    if (!match) continue
+    const key = match[1].toLowerCase()
+    const val = match[2].trim()
+    if (val && !fields[key]) fields[key] = val
+  }
+  return {
+    name: fields.name ?? '',
+    version: fields.version ?? '',
+    author: fields.author ?? '',
+    description: fields.description ?? '',
+    homepage: fields.homepage ?? '',
+    lastUpdate: fields.lastupdate ?? '',
+    updateLog: fields.update ?? fields.changelog ?? '',
+  }
+}
+
+/**
+ * 写入存储前对脚本做语法级预检（不执行脚本代码），
+ * 拦截下载截断、网关报错文本或合并冲突标记，避免覆盖原本可用的旧版音源。
+ */
+export const validateUserApiScriptSyntax = (script: string): void => {
+  if (/^\s*<(?:!doctype\s+html|html|head|body)\b/i.test(script)) {
+    throw new Error('无效的自定义源文件：返回了 HTML 网页而非脚本')
+  }
+  if (/^(?:<{7}|={7}|>{7})\s/m.test(script)) {
+    throw new Error('无效的自定义源文件：包含未解决的冲突标记')
+  }
+  try {
+    const Fn = (({}).constructor as unknown as { constructor: FunctionConstructor }).constructor
+    // 仅编译检查语法，不调用生成的函数；包一层 async 以兼容顶层 await 语法。
+    void new Fn(`return (async function() {\n${script}\n})`)
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`无效的自定义源文件：脚本语法错误 (${detail})`)
+  }
+}
+
 export const validateUserApiScriptResponse = (response: ImportResponse): string => {
   if (response.statusCode < 200 || response.statusCode >= 300) throw new Error(`HTTP ${response.statusCode}`)
   if (typeof response.body !== 'string' || !response.body.trim()) throw new Error('Invalid script response')
   if (response.body.length > 9_000_000) throw new Error('Too large script')
+  if (/^\s*<(?:!doctype\s+html|html|head|body)\b/i.test(response.body)) {
+    throw new Error('Invalid script response: HTML page received')
+  }
   return response.body
 }
 
@@ -95,14 +167,33 @@ export const runUserApiUpdates = async<TInfo>({
       return { id: api.id, name: api.name, status: 'skipped' }
     }
     try {
+      const previousVersion = api.version ?? ''
       const script = await fetchUserApiScript(fetchScript, rawUrl)
+      const meta = parseUserApiScriptMeta(script)
       const { changed, apiInfo } = await replaceScript(api.id, script)
+      const nextVersion = (apiInfo as { version?: string })?.version ?? meta?.version ?? ''
       if (changed) {
         summary.updated++
-        return { id: api.id, name: (apiInfo as { name?: string })?.name ?? api.name, status: 'updated', apiInfo }
+        return {
+          id: api.id,
+          name: (apiInfo as { name?: string })?.name ?? api.name,
+          status: 'updated',
+          apiInfo,
+          previousVersion,
+          nextVersion,
+          updateLog: meta?.updateLog ?? '',
+          canRollback: true,
+        }
       }
       summary.unchanged++
-      return { id: api.id, name: (apiInfo as { name?: string })?.name ?? api.name, status: 'unchanged', apiInfo }
+      return {
+        id: api.id,
+        name: (apiInfo as { name?: string })?.name ?? api.name,
+        status: 'unchanged',
+        apiInfo,
+        previousVersion,
+        nextVersion,
+      }
     } catch (error) {
       summary.failed++
       return {

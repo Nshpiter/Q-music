@@ -79,7 +79,7 @@ export default ({ visible, onClose, onClosed, onOpened, onBack = onClose, transi
     <View style={styles.root} pointerEvents={visible ? 'box-none' : 'none'}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: offset.interpolate({ inputRange: [0, sheetHeight], outputRange: [0.3, 0], extrapolate: 'clamp' }) }]} />
       <Pressable accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} onPress={onClose} />
-      <Animated.View testID={testID} accessibilityViewIsModal style={[styles.sheet, { height: sheetHeight, backgroundColor: theme['c-content-background'], transform: [{ translateY: offset }] }]}>
+      <Animated.View testID={testID} accessibilityViewIsModal style={[styles.sheet, { height: sheetHeight, backgroundColor: theme['c-content-background'], borderColor: theme['q-outline'], transform: [{ translateY: offset }] }]}>
         <View {...drag.panHandlers} testID="bottom-sheet-handle" style={styles.gripArea} accessible={false}>
           <View style={[styles.grip, { backgroundColor: theme['q-text-secondary'] }]} />
         </View>
@@ -91,7 +91,7 @@ export default ({ visible, onClose, onClosed, onOpened, onBack = onClose, transi
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  sheet: { width: '100%', maxWidth: 600, alignSelf: 'center', borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden', paddingBottom: 12 },
+  sheet: { width: '100%', maxWidth: 600, alignSelf: 'center', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: 0, overflow: 'hidden', paddingBottom: 12 },
   gripArea: { height: 28, alignItems: 'center', justifyContent: 'center' },
   grip: { width: 34, height: 4, borderRadius: 2, opacity: 0.3 },
 })

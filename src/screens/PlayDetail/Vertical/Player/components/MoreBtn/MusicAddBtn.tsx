@@ -9,7 +9,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { toast } from '@/utils/tools'
 
 
-export default ({ iconOnly = false }: { iconOnly?: boolean }) => {
+export default ({ iconOnly = false, iconSize, color }: { iconOnly?: boolean, iconSize?: number, color?: string }) => {
   const musicAddModalRef = useRef<MusicAddModalType>(null)
   const current = usePlayMusicInfo().musicInfo
   const target = useSettingValue('list.favoriteTargetId')
@@ -45,7 +45,7 @@ export default ({ iconOnly = false }: { iconOnly?: boolean }) => {
 
   return (
     <>
-      <Btn icon={loved ? 'heart-filled' : 'love'} selected={loved} label={iconOnly ? undefined : global.i18n.t(loved ? 'favorite_saved' : 'favorite_save')} accessibilityLabel={global.i18n.t('favorite_default_toggle')} onPress={() => { void toggle() }} onLongPress={handleShowMusicAddModal} />
+      <Btn icon={loved ? 'heart-filled' : 'love'} iconSize={iconSize} color={loved ? undefined : color} selected={loved} label={iconOnly ? undefined : global.i18n.t(loved ? 'favorite_saved' : 'favorite_save')} accessibilityLabel={global.i18n.t('favorite_default_toggle')} onPress={() => { void toggle() }} onLongPress={handleShowMusicAddModal} />
       <MusicAddModal ref={musicAddModalRef} />
     </>
   )

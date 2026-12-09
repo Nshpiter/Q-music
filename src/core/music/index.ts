@@ -52,11 +52,24 @@ export const getMusicUrl = async({
  * 获取播放 URL 并附带实际音质（音源降级后可能与请求档位不同）
  * 本地/下载源无音质概念，固定返回 128k 标记
  */
+export interface MusicPlayUrlResult {
+  url: string
+  quality: LX.Quality
+  requestedQuality?: LX.Quality
+  providerId?: string
+  resolvedSource?: LX.Source
+  resolvedSongName?: string
+  resolvedSinger?: string
+  isOfficial?: boolean
+  isFromCache?: boolean
+}
+
 export const getMusicPlayUrlInfo = async({
   musicInfo,
   quality,
   isRefresh = false,
   onToggleSource,
+  onSwitchBackup,
   allowToggleSource,
   signal,
 }: {
@@ -64,9 +77,10 @@ export const getMusicPlayUrlInfo = async({
   isRefresh?: boolean
   quality?: LX.Quality
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
+  onSwitchBackup?: () => void
   allowToggleSource?: boolean
   signal?: AbortSignal
-}): Promise<{ url: string, quality: LX.Quality, providerId?: string }> => {
+}): Promise<MusicPlayUrlResult> => {
   if ('progress' in musicInfo) {
     return getDownloadMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource }).then(url => ({ url, quality: '128k' as const }))
   } else if (musicInfo.source == 'local') {
@@ -76,7 +90,7 @@ export const getMusicPlayUrlInfo = async({
       const local = await findLocalPlayback(musicInfo, quality ?? settingState.setting['player.playQuality']).catch(() => null)
       if (local) return local
     }
-    return getOnlineMusicPlayUrlInfo({ musicInfo, isRefresh, quality, onToggleSource, allowToggleSource, signal })
+    return getOnlineMusicPlayUrlInfo({ musicInfo, isRefresh, quality, onToggleSource, onSwitchBackup, allowToggleSource, signal })
   }
 }
 

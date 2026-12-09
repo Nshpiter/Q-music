@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FlatList, Keyboard, ScrollView, View } from 'react-native'
+import { FlatList, Keyboard, ScrollView, StyleSheet, View } from 'react-native'
 import Clipboard from '@react-native-clipboard/clipboard'
 import { type Line } from '@/plugins/lyric'
 import { usePlayerMusicInfo } from '@/store/player/hook'
@@ -23,7 +23,7 @@ export const copyLyricLine = (line: Parameters<typeof lyricCopyText>[0][number])
 }
 
 // 复制面板保留打开时的歌词快照，播放滚动和翻译补全不会打断系统文字选择。
-export default ({ lines, onSeek }: { lines: Line[], onSeek: (seconds: number) => void }) => {
+export default ({ lines, onSeek, immersive = false }: { lines: Line[], onSeek: (seconds: number) => void, immersive?: boolean }) => {
   const t = useI18n()
   const theme = useTheme()
   const music = usePlayerMusicInfo()
@@ -48,14 +48,28 @@ export default ({ lines, onSeek }: { lines: Line[], onSeek: (seconds: number) =>
       accessibilityLabel={t('play_detail_page_lyric')}
       accessibilityRole="button"
       disabled={!available}
+      hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
       onPress={() => {
         setQuery('')
         setSnapshot({ id: music.id, title: music.name, lines, text: lyricCopyText(lines) })
       }}
-      style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 10, marginLeft: 4, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', opacity: available ? 1 : 0.35 }}
+      style={{
+        minWidth: 44,
+        height: 34,
+        paddingHorizontal: 10,
+        marginLeft: 7,
+        borderRadius: 17,
+        borderWidth: StyleSheet.hairlineWidth,
+        backgroundColor: immersive ? 'rgba(255,255,255,0.08)' : theme['q-surface-raised'],
+        borderColor: immersive ? 'rgba(255,255,255,0.16)' : theme['q-outline'],
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: available ? 1 : 0.35,
+      }}
     >
-      <Icon name="lyric-on" rawSize={18} color={theme['q-text-secondary']} />
-      <Text size={11} color={theme['q-text-secondary']} style={{ marginLeft: 5 }}>{t('play_detail_page_lyric')}</Text>
+      <Icon name="lyric-on" rawSize={16} color={theme['q-text-secondary']} />
+      <Text size={11} color={theme['q-text-secondary']} style={{ marginLeft: 4 }}>{t('play_detail_page_lyric')}</Text>
     </Button>
     {snapshot && <Popup ref={popup} title={snapshot.title || t('play_detail_page_lyric')} onHide={() => { setSnapshot(null) }}>
       <Input value={query} onChangeText={setQuery} returnKeyType="search"

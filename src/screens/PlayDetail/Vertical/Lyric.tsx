@@ -2,7 +2,7 @@ import type { CellRendererProps } from '@react-native/virtualized-lists'
 import { measuredLyricAt, type LyricFrame } from '../components/lyricSeek'
 import { isInstrumental } from '@/utils/lyricStatus'
 import { memo, useMemo, useEffect, useRef, useCallback, useState, createContext, useContext } from 'react'
-import { Animated, View, Pressable, PixelRatio, type FlatList, type FlatListProps, type LayoutChangeEvent, type NativeSyntheticEvent, type NativeScrollEvent } from 'react-native'
+import { Animated, View, Pressable, PixelRatio, StyleSheet, type FlatList, type FlatListProps, type LayoutChangeEvent, type NativeSyntheticEvent, type NativeScrollEvent } from 'react-native'
 import { type Line, getCurrentLyricLine, useLrcPlay, useLrcSet } from '@/plugins/lyric'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
@@ -30,19 +30,19 @@ const CellOffset = createContext<Animated.Value | null>(null)
 
 interface LineProps {
   current: boolean
+  adjacent: boolean
   words?: LyricWord[]
   scrollY: Animated.Value
   viewport: number
   line: Line
   depth: number
-  distance: number
   motion: boolean
   immersive: boolean
 }
 
 const getLyricSize = (fontSize: number, immersive: boolean) => immersive ? Math.max(28, Math.min(40, fontSize / 10 + 9)) : fontSize / 10 + 3
 
-const LrcLine = memo(({ line, current, words, distance, motion, immersive, depth, scrollY, viewport }: LineProps) => {
+const LrcLine = memo(({ line, current, adjacent, words, motion, immersive, depth, scrollY, viewport }: LineProps) => {
   const theme = useTheme()
   const fontSize = useSettingValue('playDetail.vertical.style.lrcFontSize')
   const textAlign = useSettingValue('playDetail.style.align')
@@ -50,9 +50,11 @@ const LrcLine = memo(({ line, current, words, distance, motion, immersive, depth
   const size = getLyricSize(fontSize, immersive)
   const cellOffset = useContext(CellOffset)
   const visual = useMemo(() => {
-    const rest = immersive ? 0.24 : 0.32
-    if (!cellOffset || !motion || viewport <= 0) return { opacity: distance == 0 ? 1 : rest }
-    // 原生滚动直接驱动可见行；整段文字同步移动，长句和译文仍共用一个时间点。
+    const rest = immersive ? 0.16 : 0.32
+    if (!cellOffset || !motion || viewport <= 0) {
+      return { opacity: current ? 1 : (immersive ? (adjacent ? 0.52 : 0.18) : rest) }
+    }
+    // 原生滚动直接驱动可见行；沉浸模式下第一眼锁定当前句逐字高亮，第二眼清晰可读紧邻上下句，更远行继续渐隐。
     const span = Math.max(70, viewport * 0.45)
     const relative = Animated.subtract(scrollY, cellOffset)
     const interpolate = (range: number[]) => relative.interpolate({
@@ -62,20 +64,27 @@ const LrcLine = memo(({ line, current, words, distance, motion, immersive, depth
     })
     const fraction = depth / 100
     const offset = Math.min(8, span * fraction * 0.22)
+    const opacity = immersive
+      ? (current ? 1 : adjacent ? interpolate([0.46, 0.55, 0.58, 0.55, 0.46]) : interpolate([rest, 0.24, 0.30, 0.24, rest]))
+      : interpolate([rest, 0.56, 1, 0.56, rest])
     return {
-      opacity: interpolate([rest, 0.56, 1, 0.56, rest]),
+      opacity,
       transform: [
         { translateY: interpolate([-offset, -offset * 0.5, 0, offset * 0.5, offset]) },
         { scale: interpolate([1 - fraction, 1 - fraction * 0.45, 1, 1 - fraction * 0.45, 1 - fraction]) },
       ],
     }
-  }, [cellOffset, depth, distance, immersive, motion, scrollY, viewport])
-  return <Pressable onLongPress={() => { copyLyricLine(line) }} accessibilityHint={global.i18n.t('lyric_copy_line_hint')} style={[styles.line, immersive && { paddingVertical: 18 }]}>
+  }, [adjacent, cellOffset, depth, current, immersive, motion, scrollY, viewport])
+  const translationSize = immersive ? Math.round(size * 0.58) : size * 0.72
+  const translationColor = immersive
+    ? (current ? 'rgba(255,255,255,0.86)' : adjacent ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.74)')
+    : theme['q-text-primary']
+  return <Pressable onLongPress={() => { copyLyricLine(line) }} accessibilityHint={global.i18n.t('lyric_copy_line_hint')} style={[styles.line, immersive && { paddingVertical: 16 }]}>
     <Animated.View style={visual}>
       <TimedLyricText words={words} time={line.time}>
-        <Text style={[styles.lineText, { textAlign, fontFamily, lineHeight: setSpText(size) * (immersive ? 1.24 : 1.4) }, immersive && { fontWeight: '800', letterSpacing: -0.7 }]} textBreakStrategy="simple" color={current ? theme['q-lyric-sung'] : theme['q-text-primary']} size={size}>{line.text}</Text>
+        <Text style={[styles.lineText, { textAlign, fontFamily, lineHeight: setSpText(size) * (immersive ? 1.24 : 1.4) }, immersive && { fontWeight: current ? '800' : '700', letterSpacing: -0.6 }]} textBreakStrategy="simple" color={current ? theme['q-lyric-sung'] : theme['q-text-primary']} size={size}>{line.text}</Text>
       </TimedLyricText>
-      {line.extendedLyrics.map((text, index) => <Text key={index} style={{ textAlign, fontFamily, marginTop: 7, lineHeight: setSpText(size * (immersive ? 0.6 : 0.72)) * 1.45 }} color={immersive ? theme['q-text-secondary'] : theme['q-text-primary']} size={size * (immersive ? 0.6 : 0.72)}>{text}</Text>)}
+      {line.extendedLyrics.map((text, index) => <Text key={index} style={{ textAlign, fontFamily, marginTop: immersive ? 6 : 7, fontWeight: immersive ? (current ? '600' : '500') : '400', lineHeight: setSpText(translationSize) * (immersive ? 1.38 : 1.45) }} color={translationColor} size={translationSize}>{text}</Text>)}
     </Animated.View>
   </Pressable>
 })
@@ -243,12 +252,15 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   }
   const onLayout = ({ nativeEvent }: LayoutChangeEvent) => { setHeight(nativeEvent.layout.height) }
   const spacer = useMemo(() => <View style={{ height: spaceHeight }} />, [spaceHeight])
-  const renderItem: FlatListType['renderItem'] = ({ item, index }) => <LrcLine line={item} current={index === line} words={active && index === line ? matchingWords(timed, item) : undefined} depth={depth} scrollY={scrollY} viewport={height} distance={motion ? 0 : index - Math.max(0, line)} motion={motion && active} immersive={immersive} />
+  const renderItem: FlatListType['renderItem'] = ({ item, index }) => <LrcLine line={item} current={index === line} adjacent={line >= 0 && Math.abs(index - line) === 1} words={active && index === line ? matchingWords(timed, item) : undefined} depth={depth} scrollY={scrollY} viewport={height} motion={motion} immersive={immersive} />
 
   return <View style={styles.page}>
     <View style={[styles.trackHeader, wide && { paddingBottom: 6, minHeight: isCar ? 64 : 56 }, immersive && wide && { paddingHorizontal: 0 }]}>
       {wide ? <View style={{ flex: 1 }}>{!immersive && <Text size={13} color={theme['q-text-secondary']}>{t('play_detail_page_lyric')}</Text>}</View> : <>
-        <Image url={musicInfo.pic} style={styles.cover} />
+        <View style={styles.coverWrap}>
+          <Image url={musicInfo.pic} style={styles.cover} />
+          {immersive ? <View pointerEvents="none" style={styles.coverRim} /> : null}
+        </View>
         <View style={styles.trackText}>
           <Text size={13} style={styles.trackTitle} color={theme['q-text-primary']} numberOfLines={1}>{musicInfo.name}</Text>
           <SongMetadata size={11} />
@@ -258,16 +270,29 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
         accessibilityLabel={t('setting_play_show_translation')}
         accessibilityRole="switch"
         accessibilityState={{ checked: showTranslation }}
-        style={[styles.translationButton, wide && { height: isCar ? 52 : 44, paddingHorizontal: 14, borderRadius: 22 }, { backgroundColor: showTranslation ? theme['q-surface-tint'] : theme['q-surface-raised'], borderColor: showTranslation && !wide ? theme['q-accent'] : theme['q-outline'] }]}
+        hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
+        style={[
+          styles.translationButton,
+          wide && { height: isCar ? 52 : 44, paddingHorizontal: 14, borderRadius: 22 },
+          immersive
+            ? {
+                backgroundColor: showTranslation ? 'rgba(255,255,255,0.20)' : 'rgba(255,255,255,0.08)',
+                borderColor: showTranslation ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.16)',
+              }
+            : {
+                backgroundColor: showTranslation ? theme['q-surface-tint'] : theme['q-surface-raised'],
+                borderColor: showTranslation && !wide ? theme['q-accent'] : theme['q-outline'],
+              },
+        ]}
         onPress={() => {
           updateSetting({ 'player.isShowLyricTranslation': !showTranslation })
           void toggleTranslation(!showTranslation)
         }}
       >
-        <Icon accessible={false} name="translation" rawSize={18} color={showTranslation ? theme['q-accent-text'] : theme['q-text-secondary']} />
-        <Text size={11} color={showTranslation ? theme['q-accent-text'] : theme['q-text-secondary']}>{t('play_detail_bilingual')}</Text>
+        <Icon accessible={false} name="translation" rawSize={17} color={showTranslation ? theme['q-accent-text'] : theme['q-text-secondary']} />
+        <Text size={11} style={showTranslation ? styles.pillActiveText : undefined} color={showTranslation ? theme['q-accent-text'] : theme['q-text-secondary']}>{t('play_detail_bilingual')}</Text>
       </Button> : null}
-      <LyricCopy lines={lyricLines} onSeek={handlePlayLine} />
+      <LyricCopy lines={lyricLines} onSeek={handlePlayLine} immersive={immersive} />
     </View>
     <View style={styles.page} onLayout={onLayout}>
       {lyricLines.length ? <Animated.FlatList
@@ -278,7 +303,7 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
         CellRendererComponent={Cell}
         renderItem={renderItem}
         keyExtractor={(item, index) => `${index}:${item.text}:${item.extendedLyrics.join('|')}`}
-        style={[styles.container, immersive && { paddingHorizontal: wide ? 0 : 30 }]}
+        style={[styles.container, immersive && { paddingHorizontal: wide ? 0 : 28 }]}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={spacer}
         ListFooterComponent={<View style={{ height: height * 0.5 }} />}
@@ -304,10 +329,13 @@ const styles = createStyle({
   page: { flex: 1 },
   container: { flex: 1, paddingHorizontal: 28 },
   trackHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 28, paddingTop: 6, paddingBottom: 14 },
-  cover: { width: 34, height: 34, borderRadius: 8 },
+  coverWrap: { width: 36, height: 36, borderRadius: 8 },
+  cover: { width: 36, height: 36, borderRadius: 8 },
+  coverRim: { ...StyleSheet.absoluteFillObject, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.20)' },
   trackText: { flex: 1, minWidth: 0, marginLeft: 10 },
-  trackTitle: { fontWeight: '600', marginBottom: 3 },
-  translationButton: { minWidth: 74, height: 36, paddingHorizontal: 8, marginLeft: 10, borderRadius: 18, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  trackTitle: { fontWeight: '600', marginBottom: 2 },
+  translationButton: { minWidth: 72, height: 34, paddingHorizontal: 10, marginLeft: 8, borderRadius: 17, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  pillActiveText: { fontWeight: '600' },
   line: { paddingVertical: 14 },
   lineText: { fontWeight: '700' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', opacity: 0.65 },

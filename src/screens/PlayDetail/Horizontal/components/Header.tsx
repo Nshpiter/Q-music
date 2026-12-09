@@ -15,7 +15,7 @@ import PlaybackQualityBadge from '../../components/PlaybackQualityBadge'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 
-const Title = () => {
+const Title = ({ onShowSetting }: { onShowSetting: () => void }) => {
   const theme = useTheme()
   const musicInfo = usePlayerMusicInfo()
 
@@ -24,7 +24,7 @@ const Title = () => {
     <View style={styles.titleContent}>
       <View style={styles.titleRow}>
         <Text numberOfLines={1} style={styles.title} size={14}>{musicInfo.name}</Text>
-        <PlaybackQualityBadge compact />
+        <PlaybackQualityBadge compact onPress={onShowSetting} />
       </View>
       <Text numberOfLines={1} style={styles.title} size={12} color={theme['c-font-label']}>{musicInfo.singer}</Text>
     </View>
@@ -45,7 +45,7 @@ export default memo(() => {
     <View style={{ height: HEADER_HEIGHT }} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_header}>
       <View style={styles.container}>
         <Btn icon="chevron-left" accessibilityLabel={global.i18n.t('back')} onPress={back} />
-        <Title />
+        <Title onShowSetting={showSetting} />
         <CommentBtn />
         <Btn icon="slider" accessibilityLabel={global.i18n.t('play_detail_setting_title')} onPress={showSetting} />
       </View>

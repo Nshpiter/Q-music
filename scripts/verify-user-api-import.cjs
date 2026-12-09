@@ -15,6 +15,26 @@ const { createUserApiImporter, normalizeUserApiUrl, runUserApiUpdates } = sandbo
 const script = '/** @name fixture */'
 const deferred = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej }); return { promise, resolve, reject } }
 
+test('安卓更新事件使用宿主记录的脚本 ID 和名称', () => {
+  let listener
+  const native = {
+    NativeModules: { UserApiModule: { loadScript() {} } },
+    NativeEventEmitter: class {
+      addListener(_, fn) { listener = fn; return { remove() {} } }
+    },
+  }
+  const context = { exports: {}, require: () => native }
+  const source = fs.readFileSync(path.join(root, 'src/utils/nativeModules/userApi.ts'), 'utf8')
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context)
+  const bridge = context.exports
+  const events = []
+  bridge.onScriptAction(event => events.push(event.data))
+  bridge.loadScript({ id: 'first', name: '同名源', allowShowUpdateAlert: true, script })
+  const runtimeId = bridge.loadScript({ id: 'second', name: '同名源', allowShowUpdateAlert: true, script }, false)
+  listener({ runtimeId, action: 'showUpdateAlert', data: JSON.stringify({ id: 'first', name: 'other', log: 'update', updateUrl: 'https://example.test/new.js' }) })
+  assert.deepEqual(events.map(({ id, name }) => [id, name]), [['second', '同名源']])
+})
+
 test('accepts a successful script response and trims pasted links', async() => {
   const calls = []
   const importer = createUserApiImporter(url => { calls.push(url); return { promise: Promise.resolve({ statusCode: 200, body: script }) } })
@@ -143,4 +163,37 @@ test('runUserApiUpdates leaves existing script intact if replaceScript rejects i
   assert.equal(outcome.results[0].status, 'failed')
   assert.match(outcome.results[0].message, /无效的自定义源文件/)
   assert.equal(stored, '/** @name stable */')
+})
+
+
+test('rejects HTML gateway pages, validates JS syntax, and extracts @version/@update metadata on update', async() => {
+  const { isDirectUserApiScriptUrl, parseUserApiScriptMeta, validateUserApiScriptSyntax } = sandbox.exports
+  const importer = createUserApiImporter(() => ({
+    promise: Promise.resolve({ statusCode: 200, body: '<!DOCTYPE html><html><body>502 Bad Gateway</body></html>' }),
+  }))
+  await assert.rejects(importer.load('https://example.test/source.js'), /HTML page/)
+
+  assert.throws(() => validateUserApiScriptSyntax('/* @name broken */\nconst x = {'), /语法错误/)
+  assert.throws(() => validateUserApiScriptSyntax('/* @name conflict */\n<<<<<<< HEAD\nconst a = 1\n'), /冲突标记/)
+  assert.doesNotThrow(() => validateUserApiScriptSyntax('/* @name ok */\nconst x = { a: 1 }'))
+
+  assert.equal(isDirectUserApiScriptUrl('https://cdn.example.test/lx-source.js?v=2'), true)
+  assert.equal(isDirectUserApiScriptUrl('https://cdn.example.test/lx/vers.php'), false)
+
+  const v2Script = '/*!\n * @name 星海源\n * @version v3.2.23\n * @update 切换新域名并修复无损解析\n */\nconst ok = 1'
+  const meta = parseUserApiScriptMeta(v2Script)
+  assert.equal(meta.name, '星海源')
+  assert.equal(meta.version, 'v3.2.23')
+  assert.equal(meta.updateLog, '切换新域名并修复无损解析')
+
+  const outcome = await runUserApiUpdates({
+    apis: [{ id: 's1', name: '星海源', version: 'v3.2.22', sourceUrl: 'https://example.test/s1.js' }],
+    fetchScript: () => ({ promise: Promise.resolve({ statusCode: 200, body: v2Script }) }),
+    replaceScript: async(_id, next) => ({ changed: true, apiInfo: { name: '星海源', version: parseUserApiScriptMeta(next).version } }),
+  })
+  assert.equal(outcome.results[0].status, 'updated')
+  assert.equal(outcome.results[0].previousVersion, 'v3.2.22')
+  assert.equal(outcome.results[0].nextVersion, 'v3.2.23')
+  assert.equal(outcome.results[0].updateLog, '切换新域名并修复无损解析')
+  assert.equal(outcome.results[0].canRollback, true)
 })

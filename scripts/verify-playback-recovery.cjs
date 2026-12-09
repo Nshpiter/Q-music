@@ -317,6 +317,30 @@ test('整页追加保留当前曲与暂停状态，插播优先级及源歌单�
 })
 
 if (mobile) {
+  test('暂停切平台后继续播放从原进度换源，下一次切换失败时保留已成功的平台', async() => {
+    const h = harness()
+    h.request(async() => 'original')
+    await h.start()
+    await h.api.pause()
+    const track = h.state.playMusicInfo.musicInfo
+    const match = { ...track, source: 'wy', id: 'matched', meta: {} }
+    const calls = []
+    h.request(async({ musicInfo }) => { calls.push(musicInfo.id); return 'matched-url' })
+    h.api.setPlaybackSource(match)
+    assert.deepEqual(calls, [])
+    h.api.play()
+    await flush()
+    assert.deepEqual(calls, ['matched'])
+    assert.equal(h.positions.at(-1), 37)
+    assert.equal(track.meta.toggleMusicInfo, match)
+    h.state.isPlay = true
+    h.request(async() => { throw Error('unavailable') })
+    h.api.setPlaybackSource(null)
+    await flush()
+    assert.equal(track.meta.toggleMusicInfo, match)
+    assert.deepEqual(h.resources, ['original', 'matched-url'])
+  })
+
   test('单曲热切使用最新位置和实际返回的音质，暂停和过期请求不会重新开播', async() => {
     const h = harness()
     h.request(async() => 'old')

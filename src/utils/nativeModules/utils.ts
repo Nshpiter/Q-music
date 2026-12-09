@@ -5,6 +5,26 @@ const { UtilsModule } = NativeModules
 
 export const exitApp = UtilsModule.exitApp
 
+interface AudioHeader {
+  bytes: number[]
+  status: number
+  type?: string
+  length?: string
+  range?: string
+}
+let probeId = 0
+export const readAudioHeader = async(url: string, signal?: AbortSignal): Promise<AudioHeader | null> => {
+  if (signal?.aborted) return null
+  const id = ++probeId
+  const cancel = () => { UtilsModule.cancelAudioHeader(id) }
+  signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    return await UtilsModule.readAudioHeader(id, url) as AudioHeader | null
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+  }
+}
+
 let gestureBarTimer: ReturnType<typeof setTimeout> | undefined
 export const refreshGestureBarColor = () => {
   clearTimeout(gestureBarTimer)

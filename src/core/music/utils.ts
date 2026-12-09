@@ -1,4 +1,4 @@
-import { orderFallbackCandidates, resolveQualityFirst } from '@/utils/playbackPolicy'
+import { orderFallbackCandidates, resolveQualityFirst, resolveWithSlowBackup } from '@/utils/playbackPolicy'
 import { resolveCustomMusicUrl } from './userApiFallback'
 import type { UserApiProviderScope } from '@/utils/userApiFallback'
 import musicSdk, { findMusic } from '@/utils/musicSdk'
@@ -14,7 +14,8 @@ import settingState from '@/store/setting/state'
 import { requestMsg } from '@/utils/message'
 import BackgroundTimer from 'react-native-background-timer'
 import { apis } from '@/utils/musicSdk/api-source'
-import { getOfficialMusicUrl } from './official'
+import * as officialModule from './official'
+const { getOfficialMusicUrl } = officialModule
 
 
 const getOtherSourcePromises = new Map()
@@ -306,10 +307,41 @@ const getOfficialMusicUrlWithSignal = async(musicInfo: LX.Music.MusicInfoOnline,
   }
 }
 
-export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggleSource, isRefresh, signal, retryedSource = [], allowQualityFallback = settingState.setting['player.autoQualityFallback'] }: {
+const resolveSongRoutes = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, isRefresh: boolean, signal: AbortSignal | undefined, allowQualityFallback: boolean, onSwitchBackup?: () => void) => {
+  const custom = isCustomApiSource()
+  const official = async(routeSignal?: AbortSignal) => {
+    const result = await getOfficialMusicUrlWithSignal(musicInfo, quality, isRefresh, routeSignal, allowQualityFallback)
+    return result ? { musicInfo, ...result, isFromCache: false, isOfficial: true } : null
+  }
+  const api = async(scope: UserApiProviderScope, routeSignal?: AbortSignal) => ({
+    musicInfo, ...await getApiMusicUrl(musicInfo, quality, isRefresh, routeSignal, scope, allowQualityFallback),
+  })
+  if (custom && !settingState.setting['common.apiPreferQuality'] && settingState.setting['common.apiBackupSources']?.length) {
+    return resolveWithSlowBackup({
+      signal,
+      cancelledMessage: requestMsg.cancelRequest,
+      onBackup: onSwitchBackup,
+      primary: async s => api('primary', s),
+      official,
+      backup: async s => api('backup', s),
+    })
+  }
+  if (!custom) return await official(signal) ?? api('all', signal)
+  try {
+    return await api('all', signal)
+  } catch (error: any) {
+    if (signal?.aborted === true || error.message === requestMsg.cancelRequest) throw error
+    const result = await official(signal)
+    if (result) return result
+    throw error
+  }
+}
+
+export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggleSource, onSwitchBackup, isRefresh, signal, retryedSource = [], allowQualityFallback = settingState.setting['player.autoQualityFallback'] }: {
   musicInfos: LX.Music.MusicInfoOnline[]
   quality?: LX.Quality
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
+  onSwitchBackup?: () => void
   isRefresh: boolean
   retryedSource?: LX.OnlineSource[]
   allowQualityFallback?: boolean
@@ -324,8 +356,10 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
 }> => {
   let lastError: unknown
   let musicInfo: LX.Music.MusicInfoOnline | undefined
-  const preferCustomApi = isCustomApiSource()
-  musicInfos = orderFallbackCandidates(musicInfos, settingState.setting['player.fallbackPlatforms'] ?? '')
+  const connectedSources = !isCustomApiSource() && typeof officialModule.getConnectedOfficialSources === 'function'
+    ? await officialModule.getConnectedOfficialSources().catch(() => [])
+    : []
+  musicInfos = orderFallbackCandidates(musicInfos, settingState.setting['player.fallbackPlatforms'] ?? '', connectedSources)
   while ((musicInfo = musicInfos.shift())) {
     if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
     if (retryedSource.includes(musicInfo.source)) continue
@@ -333,37 +367,12 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
     console.log('try toggle to: ', musicInfo.source, musicInfo.name, musicInfo.singer, musicInfo.interval)
     onToggleSource(musicInfo)
 
-    if (!preferCustomApi) {
-      const officialResult = await getOfficialMusicUrlWithSignal(musicInfo, quality ?? settingState.setting['player.playQuality'], isRefresh, signal, allowQualityFallback)
-      if (officialResult) return { musicInfo, ...officialResult, isFromCache: false, isOfficial: true }
-    }
-
     try {
-      const result = await getApiMusicUrl(musicInfo, quality ?? settingState.setting['player.playQuality'], isRefresh, signal, preferCustomApi && !settingState.setting['common.apiPreferQuality'] ? 'primary' : 'all', allowQualityFallback)
-      return { musicInfo, ...result }
+      return await resolveSongRoutes(musicInfo, quality ?? settingState.setting['player.playQuality'], isRefresh, signal, allowQualityFallback, onSwitchBackup)
     } catch (error: any) {
-      if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
-      if (error.message === requestMsg.cancelRequest) throw error
+      if (signal?.aborted === true || error.message === requestMsg.cancelRequest) throw new Error(requestMsg.cancelRequest)
+      if (error.message === requestMsg.tooManyRequests) throw error
       lastError = error
-      if (!preferCustomApi && error.message == requestMsg.tooManyRequests) throw error
-    }
-
-    if (preferCustomApi) {
-      const officialResult = await getOfficialMusicUrlWithSignal(musicInfo, quality ?? settingState.setting['player.playQuality'], isRefresh, signal, allowQualityFallback)
-      if (officialResult) return { musicInfo, ...officialResult, isFromCache: false, isOfficial: true }
-      if (!settingState.setting['common.apiPreferQuality'] && settingState.setting['common.apiBackupSources'].length) {
-        try {
-          const result = await getApiMusicUrl(musicInfo, quality ?? settingState.setting['player.playQuality'], isRefresh, signal, 'backup', allowQualityFallback)
-          return { musicInfo, ...result }
-        } catch (error: any) {
-          if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
-          if (error.message === requestMsg.cancelRequest) throw error
-          lastError = error
-        }
-      }
-      if ((lastError as Error | undefined)?.message == requestMsg.tooManyRequests) {
-        throw lastError instanceof Error ? lastError : new Error(requestMsg.tooManyRequests)
-      }
     }
   }
   throw lastError instanceof Error ? lastError : new Error(global.i18n.t('toggle_source_failed'))
@@ -372,7 +381,7 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
 /**
  * 获取在线音乐URL
  */
-export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource, signal, allowQualityFallback = settingState.setting['player.autoQualityFallback'], exact = false }: {
+export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSource, onSwitchBackup, isRefresh, allowToggleSource, signal, allowQualityFallback = settingState.setting['player.autoQualityFallback'], exact = false }: {
   signal?: AbortSignal
   allowQualityFallback?: boolean
   exact?: boolean
@@ -381,6 +390,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   isRefresh: boolean
   allowToggleSource: boolean
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
+  onSwitchBackup?: () => void
 }): Promise<{
   url: string
   musicInfo: LX.Music.MusicInfoOnline
@@ -398,43 +408,17 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
       downgrade: allowQualityFallback,
       signal,
       cancelledMessage: requestMsg.cancelRequest,
-      original: async target => handleGetOnlineMusicUrl({ musicInfo, quality: target, isRefresh, onToggleSource, allowToggleSource: false, signal, allowQualityFallback: false, exact: true }),
+      original: async target => handleGetOnlineMusicUrl({ musicInfo, quality: target, isRefresh, onToggleSource, onSwitchBackup, allowToggleSource: false, signal, allowQualityFallback: false, exact: true }),
       alternatives: allowToggleSource ? async() => { onToggleSource(); return getOtherSource(musicInfo) } : async() => [],
-      fallback: async(items, target) => getOnlineOtherSourceMusicUrl({ musicInfos: items, quality: target, isRefresh, onToggleSource, retryedSource: [musicInfo.source], signal, allowQualityFallback: false }),
+      fallback: async(items, target) => getOnlineOtherSourceMusicUrl({ musicInfos: items, quality: target, isRefresh, onToggleSource, onSwitchBackup, retryedSource: [musicInfo.source], signal, allowQualityFallback: false }),
     })
   }
-  const preferCustomApi = isCustomApiSource()
   let routeError: any
-
-  if (!preferCustomApi) {
-    const officialResult = await getOfficialMusicUrlWithSignal(musicInfo, targetQuality, isRefresh, signal, allowQualityFallback)
-    if (officialResult) return { musicInfo, ...officialResult, isFromCache: false, isOfficial: true }
-  }
-
   try {
-    const result = await getApiMusicUrl(musicInfo, targetQuality, isRefresh, signal, preferCustomApi && !settingState.setting['common.apiPreferQuality'] ? 'primary' : 'all', allowQualityFallback)
-    return { musicInfo, ...result }
-  } catch (err: any) {
-    if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
-    if (err.message === requestMsg.cancelRequest) throw err
-    routeError = err
-    console.warn('[music] selected API route unavailable', musicInfo.source, err)
-  }
-
-  if (preferCustomApi) {
-    const officialResult = await getOfficialMusicUrlWithSignal(musicInfo, targetQuality, isRefresh, signal, allowQualityFallback)
-    if (officialResult) return { musicInfo, ...officialResult, isFromCache: false, isOfficial: true }
-    // 与不开备用时保持相同的主源/官方顺序，二者都不可用才追加备用。
-    if (!settingState.setting['common.apiPreferQuality'] && settingState.setting['common.apiBackupSources'].length) {
-      try {
-        const result = await getApiMusicUrl(musicInfo, targetQuality, isRefresh, signal, 'backup', allowQualityFallback)
-        return { musicInfo, ...result }
-      } catch (error: any) {
-        if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
-        if (error.message === requestMsg.cancelRequest) throw error
-        routeError = error
-      }
-    }
+    return await resolveSongRoutes(musicInfo, targetQuality, isRefresh, signal, allowQualityFallback, onSwitchBackup)
+  } catch (error: any) {
+    if (signal?.aborted === true || error.message === requestMsg.cancelRequest) throw new Error(requestMsg.cancelRequest)
+    routeError = error
   }
 
   if (!allowToggleSource || routeError?.message == requestMsg.tooManyRequests) throw routeError
@@ -444,6 +428,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   return getOnlineOtherSourceMusicUrl({
     musicInfos: [...otherSource],
     onToggleSource,
+    onSwitchBackup,
     quality: targetQuality,
     isRefresh,
     retryedSource: [musicInfo.source],

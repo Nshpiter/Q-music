@@ -309,3 +309,150 @@ test('QQ quality parser ignores missing, null or "0" size_hires while preserving
   assert.equal(res.quality, 'flac24bit')
   assert.equal(res.providerId, primary)
 })
+
+
+test('inferUrlAudioQuality detects real CDN bitrate/prefix and defeats silent fake-FLAC downgrades', async() => {
+  const { inferUrlAudioQuality } = sandbox.exports
+  assert.equal(inferUrlAudioQuality('https://dl.stream.qqmusic.qq.com/RS01001abc.flac?vkey=1', 'flac'), 'flac24bit')
+  assert.equal(inferUrlAudioQuality('https://dl.stream.qqmusic.qq.com/F000001abc.flac?vkey=1', 'flac24bit'), 'flac')
+  assert.equal(inferUrlAudioQuality('https://dl.stream.qqmusic.qq.com/M800001abc.mp3?vkey=1', 'flac'), '320k')
+  assert.equal(inferUrlAudioQuality('https://dl.stream.qqmusic.qq.com/M500001abc.mp3?vkey=1', 'flac'), '128k')
+  assert.equal(inferUrlAudioQuality('https://api.example/audio?br=128000', 'flac'), '128k')
+  assert.equal(inferUrlAudioQuality('https://api.example/audio?level=lossless', '320k'), 'flac')
+  assert.equal(inferUrlAudioQuality('https://m801.music.126.net/hash/track.mp3', 'flac', true), '320k')
+  assert.equal(inferUrlAudioQuality('https://cdn.test/track.mp3?level=lossless&br=128000', 'flac', true), '128k')
+  assert.equal(inferUrlAudioQuality('https://cdn.test/track.mp3?level=lossless', 'flac', true), '320k')
+  assert.equal(inferUrlAudioQuality('https://cdn.test/track.flac?br=960000', 'flac24bit', true), 'flac')
+  assert.equal(inferUrlAudioQuality('https://cdn.test/track-24bit.flac', 'flac24bit', true), 'flac24bit')
+
+  // Under preferQuality, primary silently returning 128k MP3 yields to a backup with real FLAC
+  const upgraded = harness({
+    quality: 'flac',
+    preferQuality: true,
+    verifyActualQuality: true,
+    getInfo: async id => info(id, ['128k', '320k', 'flac']),
+    request: (id, quality) => {
+      upgraded.calls.push(`${id}:${quality}`)
+      return {
+        promise: Promise.resolve(id === primary
+          ? 'https://dl.stream.qqmusic.qq.com/M500001silent.mp3'
+          : 'https://dl.stream.qqmusic.qq.com/F000001true.flac'),
+      }
+    },
+  })
+  const win = await upgraded.run()
+  assert.equal(win.providerId, backup)
+  assert.equal(win.quality, 'flac')
+
+  // When backup also lacks FLAC, falls back to primary's already-fetched 128k URL with honest quality and no duplicate 128k request
+  const honestFallback = harness({
+    quality: 'flac',
+    preferQuality: true,
+    verifyActualQuality: true,
+    getInfo: async id => info(id, ['128k', 'flac']),
+    request: (id, quality) => {
+      honestFallback.calls.push(`${id}:${quality}`)
+      return {
+        promise: id === primary
+          ? Promise.resolve('https://dl.stream.qqmusic.qq.com/M500001silent.mp3')
+          : Promise.reject(Error('unavailable')),
+      }
+    },
+  })
+  const kept = await honestFallback.run()
+  assert.equal(kept.providerId, primary)
+  assert.equal(kept.quality, '128k')
+  assert.equal(kept.requestedQuality, 'flac')
+  assert.deepEqual(honestFallback.calls, [`${primary}:flac`, `${backup}:flac`])
+})
+
+test('isMusicUrlExpired skips expired CDN URLs in cache and refreshes automatically', async() => {
+  const { isMusicUrlExpired } = sandbox.exports
+  const now = 1_800_000_000_000
+  const pastSec = Math.floor((now - 60_000) / 1000)
+  const futureSec = Math.floor((now + 600_000) / 1000)
+  assert.equal(isMusicUrlExpired(`https://cdn.example/a.mp3?expire=${pastSec}`, now), true)
+  assert.equal(isMusicUrlExpired(`https://cdn.example/a.mp3?expire=${futureSec}`, now), false)
+  assert.equal(isMusicUrlExpired(`https://cdn.example/a.mp3?wsTime=${pastSec.toString(16)}`, now), true)
+  assert.equal(isMusicUrlExpired('https://s3.example/a.flac?X-Amz-Date=20250101T000000Z&X-Amz-Expires=300', now), true)
+
+  const expiredEpoch = Math.floor((Date.now() - 120_000) / 1000)
+  const h = harness({
+    readCache: async id => id === primary ? `https://cdn.example/stale.mp3?expire=${expiredEpoch}` : null,
+    request: () => ({ promise: Promise.resolve('https://cdn.example/live.mp3') }),
+  })
+  const res = await h.run()
+  assert.equal(res.url, 'https://cdn.example/live.mp3')
+  assert.equal(res.isFromCache, false)
+})
+
+test('hedged primary-to-backup racing wakes backup when primary stalls and cancels the loser', async() => {
+  let primaryCancelled = 0
+  const h = harness({
+    timeoutMs: 250,
+    hedgeDelayMs: 12,
+    request: id => id === primary
+      ? { promise: new Promise(() => {}), cancel: () => { primaryCancelled++ } }
+      : { promise: Promise.resolve('https://music.example/fast-backup.mp3') },
+  })
+  const res = await h.run()
+  assert.equal(res.providerId, backup)
+  assert.equal(res.url, 'https://music.example/fast-backup.mp3')
+  assert.equal(primaryCancelled, 1)
+})
+
+test('获胜后，仍在初始化或读缓存的另一源不会再取址或更改健康记录', async() => {
+  for (const phase of ['init', 'cache']) {
+    const pending = deferred(), started = deferred(), winner = deferred()
+    const requests = [], reports = []
+    const h = harness({
+      hedgeDelayMs: 5, timeoutMs: 2000, budgetMs: 4000,
+      getInfo: async id => {
+        if (id === backup && phase === 'init') { started.resolve(); await pending.promise }
+        return info(id)
+      },
+      readCache: async id => {
+        if (id === backup && phase === 'cache') { started.resolve(); await pending.promise }
+        return null
+      },
+      request: id => { requests.push(id); return { promise: winner.promise } },
+      onFailure: id => reports.push(id),
+    })
+    const result = h.run()
+    await started.promise
+    winner.resolve('https://music.example/main.mp3')
+    assert.equal((await result).providerId, primary)
+    pending.resolve()
+    await flush()
+    assert.deepEqual(requests, [primary])
+    assert.deepEqual(reports, [])
+  }
+})
+
+test('health tracker trips cooldown on consecutive transport errors but keeps half-open safety valve when all cool down', () => {
+  const { createUserApiHealthTracker } = sandbox.exports
+  const tracker = createUserApiHealthTracker({ failureThreshold: 2, cooldownMs: 60_000 })
+  tracker.recordSuccess(primary, 240)
+  assert.equal(tracker.getSnapshot(primary).successRate, 100)
+  assert.equal(tracker.getSnapshot(primary).avgLatencyMs, 240)
+
+  // Non-transport business error (song unavailable) does NOT trip circuit breaker
+  tracker.recordFailure(primary, new Error('song unavailable'), 180)
+  tracker.recordFailure(primary, new Error('quality unavailable'), 190)
+  assert.equal(tracker.isCoolingDown(primary, [primary, backup]), false)
+
+  // Two consecutive transport timeouts DO trip cooldown
+  tracker.recordFailure(primary, new Error('music API request timeout'), 8500)
+  assert.equal(tracker.isCoolingDown(primary, [primary, backup]), false)
+  tracker.recordFailure(primary, new Error('ETIMEDOUT'), 8500)
+  assert.equal(tracker.isCoolingDown(primary, [primary, backup]), true)
+
+  // Safety valve: if backup ALSO trips cooldown, earliest recovering provider is unblocked so playback never deadlocks
+  tracker.recordFailure(backup, new Error('network error'), 1000)
+  tracker.recordFailure(backup, new Error('network error'), 1000)
+  const blockedCount = [primary, backup].filter(id => tracker.isCoolingDown(id, [primary, backup])).length
+  assert.equal(blockedCount, 1)
+
+  tracker.reset(primary)
+  assert.equal(tracker.isCoolingDown(primary, [primary, backup]), false)
+})

@@ -2,11 +2,12 @@ package cn.toside.music.mobile.lyric;
 
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
+import android.graphics.Region;
+import android.os.Build;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.view.View;
@@ -34,7 +35,8 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
 
   @ReactProp(name = "sungColor", customType = "Color", defaultInt = Color.WHITE)
   public void setSungColor(Sweep view, int color) {
-    view.ink.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
+    view.sungColor = color;
+    view.filterReady = false;
     view.invalidate();
   }
 
@@ -64,11 +66,38 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
     private final ArrayList<Piece> pieces = new ArrayList<>();
     private final Path reveal = new Path();
     private final Paint ink = new Paint();
+    private int sungColor = Color.WHITE;
+    private boolean filterReady = false;
+    private int filterSungColor = Color.WHITE;
+    private int filterBaseAlpha = 255;
     private long anchor;
     private double position;
     private double rate;
 
     Sweep(ThemedReactContext context) { super(context); }
+
+    @SuppressWarnings("deprecation")
+    private static void clipOutReveal(Canvas canvas, Path path) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        canvas.clipOutPath(path);
+      } else {
+        canvas.clipPath(path, Region.Op.DIFFERENCE);
+      }
+    }
+
+    private void updateInkFilter(int baseAlpha) {
+      if (filterReady && filterSungColor == sungColor && filterBaseAlpha == baseAlpha) return;
+      filterReady = true;
+      filterSungColor = sungColor;
+      filterBaseAlpha = baseAlpha;
+      float scaleA = Color.alpha(sungColor) / Math.max(1f, (float) baseAlpha);
+      ink.setColorFilter(new ColorMatrixColorFilter(new float[] {
+          0f, 0f, 0f, 0f, Color.red(sungColor),
+          0f, 0f, 0f, 0f, Color.green(sungColor),
+          0f, 0f, 0f, 0f, Color.blue(sungColor),
+          0f, 0f, 0f, scaleA, 0f,
+      }));
+    }
 
     // 使用歌词 TextView 自己的排版，保留系统字体、连字、对齐与自动换行的位置。
     private void measureWords(Layout layout) {
@@ -111,12 +140,17 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
     }
 
     @Override protected void dispatchDraw(Canvas canvas) {
-      super.dispatchDraw(canvas);
       View child = getChildAt(0);
-      if (!(child instanceof TextView)) return;
+      if (!(child instanceof TextView)) {
+        super.dispatchDraw(canvas);
+        return;
+      }
       TextView text = (TextView) child;
       Layout layout = text.getLayout();
-      if (layout == null) return;
+      if (layout == null) {
+        super.dispatchDraw(canvas);
+        return;
+      }
       if (measuredLayout != layout) measureWords(layout);
       double elapsed = position + (SystemClock.uptimeMillis() - anchor) * rate;
       double nextStart = Double.POSITIVE_INFINITY;
@@ -137,19 +171,33 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
             piece.rtl ? b.right : b.left + width, b.bottom, Path.Direction.CW);
       }
 
-      if (!reveal.isEmpty()) {
-        int save = canvas.save();
+      if (reveal.isEmpty()) {
+        super.dispatchDraw(canvas);
+      } else {
+        int x = text.getLeft() + text.getCompoundPaddingLeft() - text.getScrollX();
+        int y = text.getTop() + text.getTotalPaddingTop() - text.getScrollY();
+
+        int pendingSave = canvas.save();
         try {
-          int x = text.getLeft() + text.getCompoundPaddingLeft() - text.getScrollX();
-          int y = text.getTop() + text.getTotalPaddingTop() - text.getScrollY();
+          canvas.translate(x, y);
+          clipOutReveal(canvas, reveal);
+          canvas.translate(-x, -y);
+          super.dispatchDraw(canvas);
+        } finally {
+          canvas.restoreToCount(pendingSave);
+        }
+
+        updateInkFilter(Color.alpha(text.getCurrentTextColor()));
+        int sungSave = canvas.save();
+        try {
           canvas.translate(x, y);
           canvas.clipPath(reveal);
           canvas.translate(-x, -y);
-          // 复用子视图已排好的文字，裁剪后只为唱过的像素上色。
+          // 复用子视图已排好的文字，裁剪后按目标实色与完整不透明度重绘已唱像素。
           canvas.saveLayer(null, ink);
           super.dispatchDraw(canvas);
         } finally {
-          canvas.restoreToCount(save);
+          canvas.restoreToCount(sungSave);
         }
       }
       if (rate > 0 && isShown()) {

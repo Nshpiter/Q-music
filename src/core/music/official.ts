@@ -9,7 +9,7 @@ interface QQUrlResponse {
 }
 interface NeteaseUrlResponse {
   code?: number
-  data?: Array<{ code?: number, url?: string, level?: string, br?: number }>
+  data?: Array<{ code?: number, url?: string, level?: string, br?: number, freeTrialInfo?: Record<string, unknown> | null }>
 }
 
 const officialUrlCache = new Map<string, { url: string, quality: LX.Quality, expiresAt: number }>()
@@ -173,13 +173,30 @@ const getNeteaseMusicUrl = async(musicInfo: LX.Music.MusicInfo_online_common, qu
     })
     const { body } = await request.promise as unknown as { body: NeteaseUrlResponse }
     const item = body?.data?.[0]
-    if (body?.code == 200 && item?.code == 200 && item.url) {
+    if (body?.code == 200 && item?.code == 200 && item.url && !item.freeTrialInfo) {
       const actualQuality = neteasePlaybackQuality(item.level, item.br)
       if (!allowQualityFallback && actualQuality != quality) continue
       return { url: item.url, quality: actualQuality ?? candidate as LX.Quality }
     }
   }
   return null
+}
+
+const connectedCache = { sources: [] as string[], expiresAt: 0 }
+export const getConnectedOfficialSources = async(): Promise<string[]> => {
+  if (connectedCache.expiresAt > Date.now()) return connectedCache.sources
+  const sources: string[] = []
+  try {
+    const [txCookies, wyCookies] = await Promise.all([
+      getProviderCookies('tx').catch(() => ({})),
+      getProviderCookies('wy').catch(() => ({})),
+    ])
+    if (isQQLoginCookieValid(txCookies)) sources.push('tx')
+    if (isNeteaseLoginCookieValid(wyCookies)) sources.push('wy')
+  } catch {}
+  connectedCache.sources = sources
+  connectedCache.expiresAt = Date.now() + 15_000
+  return sources
 }
 
 export const getOfficialMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, refresh = false, allowQualityFallback = true) => {

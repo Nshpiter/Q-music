@@ -1,9 +1,10 @@
 import { type InitParams, onScriptAction, type UpdateInfoParams } from '@/utils/nativeModules/userApi'
-import { log, setUserApiList, setUserApiStatus, updateUserApisFromUrls } from '@/core/userApi'
+import { applyUserApiUpdateAlert, log, setUserApiList, setUserApiStatus, updateUserApisFromUrls } from '@/core/userApi'
 import settingState from '@/store/setting/state'
 import { requestUserApi, cancelUserApiRequest, handleUserApiRuntimeEvent, pruneUserApiRuntimes } from '@/core/userApiRuntime'
 import { getUserApiList } from '@/utils/data'
-import { confirmDialog, openUrl, tipDialog } from '@/utils/tools'
+import { isDirectUserApiScriptUrl } from '@/utils/userApiImport'
+import { confirmDialog, openUrl, tipDialog, toast } from '@/utils/tools'
 
 
 export default async(setting: LX.AppSetting) => {
@@ -126,16 +127,24 @@ export default async(setting: LX.AppSetting) => {
     }
     if (!global.lx.apiInitPromise[1]) global.lx.apiInitPromise[2](status)
   }
-  const showUpdateAlert = ({ name, log, updateUrl }: UpdateInfoParams) => {
+  const showUpdateAlert = ({ id, name, log, updateUrl }: UpdateInfoParams) => {
     if (updateUrl) {
+      const canDirectUpdate = isDirectUserApiScriptUrl(updateUrl)
       void confirmDialog({
         message: `${global.i18n.t('user_api_update_alert', { name })}\n${log}`,
-        // selection: true,
-        // showCancel: true,
-        confirmButtonText: global.i18n.t('user_api_update_alert_open_url'),
+        confirmButtonText: global.i18n.t(canDirectUpdate ? 'user_api_btn_update' : 'user_api_update_alert_open_url'),
         cancelButtonText: global.i18n.t('close'),
-      }).then(confirm => {
+      }).then(async confirm => {
         if (!confirm) return
+        if (canDirectUpdate) {
+          try {
+            const result = await applyUserApiUpdateAlert(id, updateUrl)
+            toast(global.i18n.t(result.changed ? 'user_api_status_updated' : 'user_api_status_unchanged'))
+          } catch (error) {
+            toast(global.i18n.t('user_api_status_failed', { message: error instanceof Error ? error.message : String(error) }), 'long')
+          }
+          return
+        }
         setTimeout(() => {
           void openUrl(updateUrl)
         }, 300)

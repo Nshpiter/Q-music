@@ -87,6 +87,17 @@ test('已取消的播放不能发出官方或备用请求', async() => {
   assert.deepEqual(h.calls, [])
 })
 
+test('默认播放入口在主源长时间未返回时启用已选备用', async() => {
+  const h = harness({
+    requestUrl: async(_source, _quality, id) => id === 'user_api_primary'
+      ? new Promise(() => {})
+      : 'https://audio.test/backup.mp3',
+  })
+  const result = await h.run()
+  assert.equal(result.url, 'https://audio.test/backup.mp3')
+  assert.deepEqual(h.calls, ['user_api_primary', 'user_api_backup'])
+})
+
 test('等待官方地址期间取消，迟到的结果不能恢复旧歌曲或启动备用源', async() => {
   for (const route of ['run', 'alternate']) {
     const controller = new AbortController()
