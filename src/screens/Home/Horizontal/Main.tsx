@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, StyleSheet } from 'react-native'
+import Discover from '../Views/Discover'
 import Search from '../Views/Search'
-import SongList from '../Views/SongList'
 import Mylist from '../Views/Mylist'
-import Leaderboard from '../Views/Leaderboard'
+import Me from '../Views/Me'
 import Download from '../Views/Download'
 import Setting from '../Views/Setting'
 import commonState, { type InitState as CommonState } from '@/store/common/state'
@@ -51,13 +51,13 @@ const Main = () => {
 
   const component = useMemo(() => {
     switch (id) {
-      case 'nav_songlist': return <SongList />
-      case 'nav_top': return <Leaderboard />
-      case 'nav_love': return <Mylist />
+      case 'nav_songlist': return <Mylist />
+      case 'nav_search': return <Search />
+      case 'nav_love': return <Me />
       case 'download': return <Download />
       case 'nav_setting': return <Setting />
-      case 'nav_search':
-      default: return <Search />
+      case 'nav_discover':
+      default: return <Discover />
     }
   }, [id])
 

@@ -8,7 +8,7 @@ import { useTheme } from '@/store/theme/hook'
 import { createStyle } from '@/utils/tools'
 import commonState from '@/store/common/state'
 import { pushMusicAccountScreen } from '@/navigation/navigation'
-import { isMusicAccountConnected } from '@/core/musicAccount'
+import { verifyMusicAccountConnection } from '@/core/musicAccount'
 
 const MusicAccountEntry = memo(() => {
   const theme = useTheme()
@@ -16,8 +16,12 @@ const MusicAccountEntry = memo(() => {
   const [connected, setConnected] = useState<boolean | null>(null)
 
   useEffect(() => {
-    void Promise.all([isMusicAccountConnected('tx'), isMusicAccountConnected('wy')])
-      .then(([tx, wy]) => { setConnected(tx || wy) })
+    void Promise.all([
+      verifyMusicAccountConnection('tx'),
+      verifyMusicAccountConnection('wy'),
+      verifyMusicAccountConnection('kg'),
+    ])
+      .then(([tx, wy, kg]) => { setConnected(tx || wy || kg) })
       .catch(() => { setConnected(false) })
   }, [])
 

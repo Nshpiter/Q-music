@@ -96,8 +96,22 @@ export default ({ isHome, onOpenDetail }: { isHome: boolean, onOpenDetail?: () =
             ],
           }}
         >
-          <Text style={styles.title} size={isCar ? 18 : wide ? 15 : 13} color={colors.primary} numberOfLines={1}>{title}</Text>
-          <Text style={styles.singer} size={isCar ? 13 : wide ? 12 : 10} color={colors.secondary} numberOfLines={1}>{singer}</Text>
+          <Text
+            style={[styles.title, colors.shadow ? { textShadowColor: colors.shadow, textShadowOffset: { width: 0, height: 0.8 }, textShadowRadius: 1.8 } : null]}
+            size={isCar ? 18 : wide ? 15 : 14}
+            color={colors.primary}
+            numberOfLines={1}
+          >
+            {title}
+          </Text>
+          <Text
+            style={[styles.singer, colors.shadow ? { textShadowColor: colors.shadow, textShadowOffset: { width: 0, height: 0.8 }, textShadowRadius: 1.5 } : null]}
+            size={isCar ? 13 : wide ? 12 : 11}
+            color={colors.secondary}
+            numberOfLines={1}
+          >
+            {singer}
+          </Text>
         </Animated.View>
       </Button>
     </Animated.View>
@@ -117,9 +131,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: {
-    fontWeight: '600',
+    fontWeight: '700',
+    letterSpacing: -0.15,
   },
   singer: {
-    marginTop: 3,
+    marginTop: 2,
+    fontWeight: '500',
   },
 })

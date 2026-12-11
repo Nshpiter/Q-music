@@ -10,8 +10,8 @@ import Input from '@/components/common/Input'
 import { Icon } from '@/components/common/Icon'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle, requestStoragePermission, confirmDialog } from '@/utils/tools'
-import { createList, addListMusics, setActiveList } from '@/core/list'
-import { setNavActiveId } from '@/core/common'
+import { createList, addListMusics } from '@/core/list'
+import { openPlaylistInTab } from '@/screens/Home/Views/Mylist/openPlaylist'
 import listState from '@/store/list/state'
 import settingState from '@/store/setting/state'
 import { LIST_IDS } from '@/config/constant'
@@ -285,7 +285,7 @@ export default memo(() => {
           <Button disabled={busy || !canUse || !selected.length} onPress={() => { importSelected('songs') }}>导入歌曲</Button>
         </View>
         {importedListId ? <View style={styles.actions}>
-          <Button onPress={() => { setActiveList(importedListId); setNavActiveId('nav_love') }}>查看导入结果</Button>
+          <Button onPress={() => { openPlaylistInTab(importedListId) }}>查看导入结果</Button>
         </View> : null}
         <View style={styles.trackList}>
           {visibleTracks.map(track => <View key={track.id} style={[styles.trackCard, { backgroundColor: selectedIds.has(track.id) ? theme['q-surface-tint'] : theme['q-surface-base'], borderColor: selectedIds.has(track.id) ? theme['q-accent'] : theme['q-outline'] }]}>

@@ -16,6 +16,7 @@ import com.facebook.react.bridge.ReactContext;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.modules.core.DeviceEventManagerModule;
 import cn.toside.music.mobile.utils.SettingsBackViewManager.BackView;
+import cn.toside.music.mobile.utils.GestureBarColor;
 import cn.toside.music.mobile.utils.MotionTrace;
 
 public class MainActivity extends NavigationActivity {
@@ -28,6 +29,7 @@ public class MainActivity extends NavigationActivity {
   @Override
   protected void onCreate(@Nullable Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    GestureBarColor.installEdgeToEdge(this);
     // 复用现有 AndroidX 分发器；仅设置详情启用，其他页面仍交给 RNN。
     settingsBack = new OnBackPressedCallback(false) {
       @Override
@@ -85,6 +87,7 @@ public class MainActivity extends NavigationActivity {
 
   @Override protected void onResume() {
     super.onResume();
+    GestureBarColor.refresh(this);
     settingsResumed = true;
     updateSettingsBackEnabled();
   }

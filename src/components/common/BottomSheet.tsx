@@ -3,6 +3,7 @@ import { Animated, AppState, PanResponder, Pressable, StyleSheet, View, useWindo
 import { Navigation } from 'react-native-navigation'
 import Modal, { type ModalType } from './Modal'
 import { useTheme } from '@/store/theme/hook'
+import { useNavigationBarHeight } from '@/store/common/hook'
 import { useMotion } from '@/utils/useMotion'
 import { Q_UI } from '@/theme/ui'
 
@@ -10,7 +11,9 @@ import { Q_UI } from '@/theme/ui'
 export default ({ visible, onClose, onClosed, onOpened, onBack = onClose, transient = false, maxHeight = 680, testID = 'playlist-bottom-sheet', children }: { visible: boolean, onClose: () => void, onClosed?: () => void, onOpened?: () => void, onBack?: () => void, transient?: boolean, maxHeight?: number, testID?: string, children: React.ReactNode }) => {
   const modal = useRef<ModalType>(null)
   const { height } = useWindowDimensions()
-  const sheetHeight = Math.min(height * 0.8, maxHeight)
+  const navBarHeight = useNavigationBarHeight()
+  const sheetBottomPad = 12 + Math.max(0, navBarHeight - 4)
+  const sheetHeight = Math.min(height * 0.82, maxHeight + Math.max(0, navBarHeight - 4))
   const theme = useTheme()
   const motion = useMotion()
   const offset = useRef(new Animated.Value(sheetHeight)).current
@@ -79,7 +82,7 @@ export default ({ visible, onClose, onClosed, onOpened, onBack = onClose, transi
     <View style={styles.root} pointerEvents={visible ? 'box-none' : 'none'}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: offset.interpolate({ inputRange: [0, sheetHeight], outputRange: [0.3, 0], extrapolate: 'clamp' }) }]} />
       <Pressable accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} onPress={onClose} />
-      <Animated.View testID={testID} accessibilityViewIsModal style={[styles.sheet, { height: sheetHeight, backgroundColor: theme['c-content-background'], borderColor: theme['q-outline'], transform: [{ translateY: offset }] }]}>
+      <Animated.View testID={testID} accessibilityViewIsModal style={[styles.sheet, { height: sheetHeight, paddingBottom: sheetBottomPad, backgroundColor: theme['c-content-background'], borderColor: theme['q-outline'], transform: [{ translateY: offset }] }]}>
         <View {...drag.panHandlers} testID="bottom-sheet-handle" style={styles.gripArea} accessible={false}>
           <View style={[styles.grip, { backgroundColor: theme['q-text-secondary'] }]} />
         </View>

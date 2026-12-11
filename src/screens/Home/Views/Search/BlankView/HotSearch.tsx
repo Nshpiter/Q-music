@@ -22,35 +22,45 @@ export interface HotSearchType {
 
 export type List = NonNullable<InitState['sourceList'][keyof InitState['sourceList']]>
 
-const ListItem = ({ keyword, onSearch }: {
+const RankedItem = ({ keyword, rank, onSearch }: {
   keyword: string
+  rank: number
   onSearch: (keyword: string) => void
 }) => {
   const theme = useTheme()
+  const isTop = rank <= 3
   return (
     <Button
-      accessibilityLabel={keyword}
-      hitSlop={Q_TOUCH_HIT_SLOP}
-      style={{
-        ...styles.button,
-        backgroundColor: theme['q-surface-tint'],
-        borderColor: theme['c-primary-alpha-700'],
-      }}
+      pressScale={0.97}
+      accessibilityLabel={`${rank}. ${keyword}`}
+      style={styles.rankRow}
       onPress={() => { onSearch(keyword) }}
     >
-      <Text color={theme['q-accent-text']} size={13}>{keyword}</Text>
+      <Text
+        size={14}
+        color={isTop ? theme['q-accent-text'] : theme['q-text-secondary']}
+        style={[styles.rankNum, isTop && styles.rankTop]}
+      >
+        {rank}
+      </Text>
+      <Text
+        size={13}
+        color={theme['q-text-primary']}
+        style={[styles.keyword, isTop && styles.keywordTop]}
+        numberOfLines={1}
+      >
+        {keyword}
+      </Text>
     </Button>
   )
 }
 
 export default forwardRef<HotSearchType, ListProps>((props, ref) => {
-  // const [listType, setListType] = useState<SearchState['searchType']>('music')
-  // const listRef = useRef<MusicListType>(null)
   const [list, setList] = useState<List>([])
   const t = useI18n()
   const theme = useTheme()
   const [loading, setLoading] = useState(false)
-  const sourceRef = useRef<Source>('kw')
+  const sourceRef = useRef<Source>('all')
   const requestIdRef = useRef(0)
 
   const isUnmountedRef = useRef(false)
@@ -84,23 +94,27 @@ export default forwardRef<HotSearchType, ListProps>((props, ref) => {
     },
   }), [load])
 
+  const displayList = list.slice(0, 20)
+
   return (
-    <View
-      style={{
-        ...styles.card,
-      }}
-    >
+    <View style={styles.card}>
       <View style={styles.titleContent}>
-        <Text style={styles.title} color={theme['q-text-primary']} size={14}>{t('search_hot_search')}</Text>
+        <Text style={styles.title} color={theme['q-text-primary']} size={15}>{t('search_hot_search')}</Text>
         <Button accessibilityLabel={t('search_hot_search_refresh')} hitSlop={Q_TOUCH_HIT_SLOP} style={styles.refreshBtn} onPress={() => { void load(sourceRef.current, true) }} disabled={loading}>
           <Icon accessible={false} name="available_updates" color={theme['q-text-secondary']} size={15} />
           <Text color={theme['q-text-secondary']} size={12}>{t('search_hot_search_refresh')}</Text>
         </Button>
       </View>
-      {loading && !list.length
+      {loading && !displayList.length
         ? <View style={styles.state}><ActivityIndicator color={theme['q-accent']} /><Text color={theme['q-text-secondary']} size={12}>{t('search_hot_search_loading')}</Text></View>
-        : list.length
-          ? <View style={styles.list}>{list.map(keyword => <ListItem keyword={keyword} key={keyword} onSearch={props.onSearch} />)}</View>
+        : displayList.length
+          ? (
+              <View style={styles.grid}>
+                {displayList.map((keyword, idx) => (
+                  <RankedItem key={keyword} keyword={keyword} rank={idx + 1} onSearch={props.onSearch} />
+                ))}
+              </View>
+            )
           : <Text style={styles.empty} color={theme['q-text-secondary']} size={12}>{t('search_hot_search_empty')}</Text>}
     </View>
   )
@@ -109,13 +123,13 @@ export default forwardRef<HotSearchType, ListProps>((props, ref) => {
 
 const styles = createStyle({
   card: {
-    paddingTop: 10,
-    paddingBottom: 12,
+    paddingTop: 8,
+    paddingBottom: 14,
     paddingLeft: 16,
     paddingRight: 16,
   },
   titleContent: {
-    minHeight: 48,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -124,7 +138,7 @@ const styles = createStyle({
     fontWeight: '700',
   },
   refreshBtn: {
-    minHeight: 40,
+    minHeight: 38,
     paddingLeft: 10,
     paddingRight: 10,
     borderRadius: 12,
@@ -133,7 +147,7 @@ const styles = createStyle({
     gap: 5,
   },
   state: {
-    minHeight: 72,
+    minHeight: 88,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -144,21 +158,34 @@ const styles = createStyle({
     paddingTop: 26,
     textAlign: 'center',
   },
-  list: {
+  grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    marginTop: 2,
   },
-  button: {
-    maxWidth: '100%',
-    minHeight: 40,
-    paddingLeft: 14,
-    paddingRight: 14,
-    paddingTop: 9,
-    paddingBottom: 9,
-    borderWidth: 1,
-    borderRadius: 20,
-    marginRight: 8,
-    marginTop: 8,
-    justifyContent: 'center',
+  rankRow: {
+    width: '50%',
+    minHeight: 42,
+    paddingVertical: 8,
+    paddingRight: 10,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  rankNum: {
+    width: 22,
+    textAlign: 'center',
+    fontWeight: '600',
+  },
+  rankTop: {
+    fontWeight: '800',
+  },
+  keyword: {
+    flex: 1,
+    minWidth: 0,
+  },
+  keywordTop: {
+    fontWeight: '600',
   },
 })

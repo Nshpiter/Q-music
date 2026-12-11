@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useState } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
 import { View, ScrollView } from 'react-native'
 
 import { createStyle } from '@/utils/tools'
@@ -8,6 +8,9 @@ import { type BoardItem } from '@/store/leaderboard/state'
 import { useDockInset } from '@/components/common/DockInset'
 
 export interface ListProps {
+  inSheet?: boolean
+  initialList?: BoardItem[]
+  initialActiveId?: string
   onBoundChange: (listId: string) => void
   onShowMenu: (info: { listId: string, name: string, index: number }, position: Position) => void
 }
@@ -16,11 +19,19 @@ export interface ListType {
   hideMenu: () => void
 }
 
-export default forwardRef<ListType, ListProps>(({ onBoundChange, onShowMenu }, ref) => {
+export default forwardRef<ListType, ListProps>(({ inSheet = false, initialList, initialActiveId, onBoundChange, onShowMenu }, ref) => {
   const dockInset = useDockInset()
-  const [activeId, setActiveId] = useState('')
+  const [activeId, setActiveId] = useState(initialActiveId ?? '')
   const [longPressIndex, setLongPressIndex] = useState(-1)
-  const [list, setList] = useState<BoardItem[]>([])
+  const [list, setList] = useState<BoardItem[]>(initialList ?? [])
+
+  useEffect(() => {
+    if (initialList) setList(initialList)
+  }, [initialList])
+
+  useEffect(() => {
+    if (initialActiveId !== undefined) setActiveId(initialActiveId)
+  }, [initialActiveId])
 
   useImperativeHandle(ref, () => ({
     setList(list, activeId) {
@@ -43,7 +54,11 @@ export default forwardRef<ListType, ListProps>(({ onBoundChange, onShowMenu }, r
   }
 
   return (
-    <ScrollView style={styles.scrollView} contentContainerStyle={{ paddingBottom: dockInset }} keyboardShouldPersistTaps={'always'}>
+    <ScrollView
+      style={inSheet ? styles.sheetScroll : styles.scrollView}
+      contentContainerStyle={inSheet ? styles.sheetContent : { paddingBottom: dockInset }}
+      keyboardShouldPersistTaps={'always'}
+    >
       <View>
         {
           list.map((item, index) => {
@@ -68,7 +83,17 @@ export default forwardRef<ListType, ListProps>(({ onBoundChange, onShowMenu }, r
 
 const styles = createStyle({
   scrollView: {
+    flex: 1,
     flexShrink: 1,
+  },
+  sheetScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  sheetContent: {
+    paddingHorizontal: 2,
+    paddingTop: 6,
+    paddingBottom: 8,
   },
 })
 

@@ -19,11 +19,11 @@ export interface MusicListType {
   loadList: (text: string, source: Source) => void
 }
 
-export default forwardRef<MusicListType, {}>((props, ref) => {
+export default forwardRef<MusicListType, { initialSource?: Source }>(({ initialSource }, ref) => {
   const theme = useTheme()
   const t = useI18n()
   const [sortMode, setSortMode] = useState<SearchSort>('relevance')
-  const [aggregate, setAggregate] = useState(false)
+  const [aggregate, setAggregate] = useState(initialSource == 'all')
   const sortRef = useRef<SearchSort>('relevance')
   const raw = useRef<LX.Music.MusicInfoOnline[]>([])
   const showResults = (list: LX.Music.MusicInfoOnline[], append: boolean, all: boolean) => {
@@ -32,33 +32,26 @@ export default forwardRef<MusicListType, {}>((props, ref) => {
   }
   const chooseSort = (mode: SearchSort) => { sortRef.current = mode; setSortMode(mode); showResults(raw.current, false, aggregate) }
   const listRef = useRef<OnlineListType>(null)
-  const searchInfoRef = useRef<{ text: string, source: Source }>({ text: '', source: 'kw' })
+  const searchInfoRef = useRef<{ text: string, source: Source }>({ text: '', source: initialSource ?? 'kw' })
   const isUnmountedRef = useRef(false)
   const requestIdRef = useRef(0)
   useImperativeHandle(ref, () => ({
     async loadList(text, source) {
       const requestId = ++requestIdRef.current
       searchInfoRef.current = { text, source }
-      setAggregate(source == 'all')
-      // const listDetailInfo = searchMusicState.listDetailInfo
-      showResults([], false, source == 'all')
+      const isAll = source == 'all'
+      setAggregate(isAll)
       if (searchMusicState.searchText == text && searchMusicState.source == source && searchMusicState.listInfos[searchMusicState.source]!.list.length) {
-        requestAnimationFrame(() => {
-          if (isUnmountedRef.current || requestId != requestIdRef.current) return
-          showResults(searchMusicState.listInfos[searchMusicState.source]!.list, false, source == 'all')
-          listRef.current?.setStatus(searchMusicState.listInfos[source]!.maxPage <= searchMusicState.listInfos[source]!.page ? 'end' : 'idle')
-        })
+        showResults(searchMusicState.listInfos[searchMusicState.source]!.list, false, isAll)
+        listRef.current?.setStatus(searchMusicState.listInfos[source]!.maxPage <= searchMusicState.listInfos[source]!.page ? 'end' : 'idle')
       } else {
         listRef.current?.setStatus('loading')
+        showResults([], false, isAll)
         const page = 1
         return search(text, page, source).then((list) => {
-          // const result = setListInfo(listDetail, id, page)
           if (isUnmountedRef.current || requestId != requestIdRef.current) return
-          requestAnimationFrame(() => {
-            if (isUnmountedRef.current || requestId != requestIdRef.current) return
-            showResults(list, false, source == 'all')
-            listRef.current?.setStatus(searchMusicState.listInfos[source]!.maxPage <= page ? 'end' : 'idle')
-          })
+          showResults(list, false, isAll)
+          listRef.current?.setStatus(searchMusicState.listInfos[source]!.maxPage <= page ? 'end' : 'idle')
         }).catch(() => {
           if (isUnmountedRef.current || requestId != requestIdRef.current) return
           listRef.current?.setStatus('error')

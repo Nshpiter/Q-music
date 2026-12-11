@@ -1,5 +1,5 @@
 import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple } from '@/plugins/storage'
-import { DEFAULT_SETTING, LIST_IDS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
+import { DEFAULT_SETTING, LIST_IDS, NAV_MENUS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
 import { throttle } from './common'
 import { normalizeUserApiUrl, parseUserApiScriptMeta, validateUserApiScriptSyntax } from './userApiImport'
 // import { gzip, ungzip } from '@/utils/nativeModules/gzip'
@@ -282,8 +282,13 @@ export const saveLeaderboardSetting = async(setting: Partial<typeof DEFAULT_SETT
   saveLeaderboardSettingThrottle()
 }
 
-export const getViewPrevState = async() => {
-  return (await getData<{ id: NAV_ID_Type }>(viewPrevStateKey)) ?? { ...DEFAULT_SETTING.viewPrevState }
+const validPrevNavIds = new Set<string>(NAV_MENUS.map(item => item.id).filter(id => id != 'nav_setting'))
+export const getViewPrevState = async(): Promise<{ id: NAV_ID_Type }> => {
+  const saved = await getData<{ id?: string }>(viewPrevStateKey)
+  if (saved?.id && validPrevNavIds.has(saved.id)) {
+    return { id: saved.id as NAV_ID_Type }
+  }
+  return { ...DEFAULT_SETTING.viewPrevState }
 }
 export const saveViewPrevState = (state: { id: NAV_ID_Type }) => {
   saveViewPrevStateThrottle(state)

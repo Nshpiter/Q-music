@@ -8,7 +8,7 @@ import { useNavActiveId } from '@/store/common/hook'
 import { setNavActiveId } from '@/core/common'
 import { useI18n } from '@/lang'
 import commonState from '@/store/common/state'
-import { backToSettingOverview, useSettingSection } from '@/store/setting/navigation'
+import { backToSettingOverview, consumeStandaloneSettingReturn, useSettingSection } from '@/store/setting/navigation'
 import { useMotion } from '@/utils/useMotion'
 import type { SettingScreenIds } from '../Views/Setting/Main'
 
@@ -21,6 +21,11 @@ export const SettingHeader = ({ section }: { section: SettingScreenIds }) => {
   return <View style={[styles.safeArea, { backgroundColor: theme['c-content-background'], borderBottomColor: theme['q-outline'] }]}>
     <View style={[styles.container, { height: HEADER_CONTENT_HEIGHT }]}>
       <Button pressScale={0.92} accessibilityLabel={t('back')} style={styles.action} onPress={() => {
+        const standaloneReturn = consumeStandaloneSettingReturn()
+        if (standaloneReturn) {
+          setNavActiveId(standaloneReturn == 'nav_setting' ? 'nav_love' : standaloneReturn)
+          return
+        }
         if (section != 'overview' && backToSettingOverview()) return
         setNavActiveId(commonState.lastNavActiveId == 'nav_setting' ? 'nav_love' : commonState.lastNavActiveId)
       }}><Icon name="chevron-left" rawSize={22} color={theme['q-text-primary']} /></Button>
@@ -61,7 +66,14 @@ const HeaderContent = () => {
   }, [motion, titleAnim, titleText])
 
   const handleBack = () => {
-    if (activeId == 'nav_setting' && backToSettingOverview()) return
+    if (activeId == 'nav_setting') {
+      const standaloneReturn = consumeStandaloneSettingReturn()
+      if (standaloneReturn) {
+        setNavActiveId(standaloneReturn == 'nav_setting' ? 'nav_love' : standaloneReturn)
+        return
+      }
+      if (backToSettingOverview()) return
+    }
     setNavActiveId(activeId == 'download' ? 'nav_love' : commonState.lastNavActiveId == 'nav_setting' ? 'nav_love' : commonState.lastNavActiveId)
   }
 

@@ -1,21 +1,23 @@
-import { forwardRef, useImperativeHandle, useState } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
+import { StyleSheet } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
-import { createStyle } from '@/utils/tools'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
-import Button from '@/components/common/Button'
-import { Q_UI } from '@/theme/ui'
+import Button, { type BtnType } from '@/components/common/Button'
+import type { DropdownAnchor } from '@/components/common/AnchoredDropdown'
 
 export interface ActiveListNameProps {
-  onShowBound: () => void
+  expanded?: boolean
+  onShowBound: (anchor: DropdownAnchor) => void
 }
 export interface ActiveListNameType {
   setBound: (id: string, name: string) => void
 }
 
-export default forwardRef<ActiveListNameType, ActiveListNameProps>(({ onShowBound }, ref) => {
+export default forwardRef<ActiveListNameType, ActiveListNameProps>(({ expanded = false, onShowBound }, ref) => {
   const theme = useTheme()
   const [currentListName, setCurrentListName] = useState('')
+  const buttonRef = useRef<BtnType>(null)
 
   useImperativeHandle(ref, () => ({
     setBound(id, name) {
@@ -23,45 +25,72 @@ export default forwardRef<ActiveListNameType, ActiveListNameProps>(({ onShowBoun
     },
   }), [])
 
+  const handlePress = () => {
+    if (buttonRef.current?.measure) {
+      buttonRef.current.measure((_fx, _fy, width, height, px, py) => {
+        onShowBound({
+          x: Math.ceil(px),
+          y: Math.ceil(py),
+          w: Math.ceil(width),
+          h: Math.ceil(height),
+        })
+      })
+    } else {
+      onShowBound({ x: 14, y: 140, w: 200, h: 38 })
+    }
+  }
+
   return (
     <Button
+      ref={buttonRef}
+      pressScale={0.98}
       accessibilityLabel={currentListName || global.i18n.t('songlist_open')}
       accessibilityHint={global.i18n.t('songlist_open')}
-      onPress={onShowBound}
-      style={styles.currentList}
+      accessibilityState={{ expanded }}
+      onPress={handlePress}
+      style={[
+        styles.currentList,
+        {
+          backgroundColor: expanded ? theme['q-surface-tint'] : theme['q-surface-raised'],
+          borderColor: expanded ? theme['q-accent'] : theme['q-outline'],
+        },
+      ]}
     >
-      <Text numberOfLines={1} style={styles.currentListText} color={theme['c-button-font']}>{currentListName}</Text>
-      <Icon accessible={false} name="chevron-down" rawSize={15} color={theme['q-text-secondary']} />
+      <Icon accessible={false} name="leaderboard" selected rawSize={15} color={theme['q-accent-text']} />
+      <Text size={13} numberOfLines={1} style={styles.currentListText} color={expanded ? theme['q-accent-text'] : theme['q-text-primary']}>
+        {currentListName}
+      </Text>
+      <Icon
+        accessible={false}
+        name="chevron-down"
+        rawSize={14}
+        color={expanded ? theme['q-accent-text'] : theme['q-text-secondary']}
+        style={expanded ? styles.chevronOpen : undefined}
+      />
     </Button>
   )
 })
 
 
-const styles = createStyle({
+const styles = StyleSheet.create({
   currentList: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
-    paddingRight: 16,
-    paddingLeft: 12,
-    minHeight: Q_UI.touchSize,
-    height: Q_UI.touchSize,
+    paddingHorizontal: 12,
+    height: 38,
     alignItems: 'center',
-    borderRadius: Q_UI.radius.control,
+    gap: 7,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    // backgroundColor: 'rgba(0,0,0,0.2)',
-  },
-  currentListIcon: {
-    paddingLeft: 15,
-    paddingRight: 10,
-    // paddingTop: 10,
-    // paddingBottom: 0,
   },
   currentListText: {
     flex: 1,
-    // minWidth: 70,
-    // paddingLeft: 10,
-    paddingRight: 10,
-    // paddingTop: 10,
-    // paddingBottom: 10,
+    minWidth: 0,
+    fontWeight: '600',
+  },
+  chevronOpen: {
+    transform: [{ rotate: '180deg' }],
   },
 })

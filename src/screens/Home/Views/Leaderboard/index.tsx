@@ -3,7 +3,7 @@ import Horizontal from './Horizontal'
 import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 // import { AppColors } from '@/theme'
 
-export default () => {
+export default ({ active = true }: { active?: boolean }) => {
   const { splitLibrary } = useAdaptiveLayout()
-  return splitLibrary ? <Horizontal /> : <Vertical />
+  return splitLibrary ? <Horizontal /> : <Vertical active={active} />
 }

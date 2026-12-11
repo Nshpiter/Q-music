@@ -58,6 +58,26 @@ test('未挂载时保留最后一次搜索，已挂载时即时消费，卸载�
   assert.equal(nav.takeSearchRequest().keyword, '歌曲')
 })
 
+test('发现页搜索入口聚焦请求：未挂载时挂起一次，挂载后立即单次消费', () => {
+  const nav = load('navigation.ts')
+  assert.equal(nav.takeSearchFocusRequest(), false)
+  nav.requestSearchFocus()
+  assert.equal(nav.takeSearchFocusRequest(), true)
+  assert.equal(nav.takeSearchFocusRequest(), false)
+
+  let focused = 0
+  const off = nav.onSearchFocusRequest(() => {
+    if (nav.takeSearchFocusRequest()) focused++
+  })
+  nav.requestSearchFocus()
+  assert.equal(focused, 1)
+  assert.equal(nav.takeSearchFocusRequest(), false)
+  off()
+  nav.requestSearchFocus()
+  assert.equal(focused, 1)
+  assert.equal(nav.takeSearchFocusRequest(), true)
+})
+
 test('多歌手单独搜索，缺专辑 ID 时降级关键词，本地音乐不请求平台专辑', () => {
   const nav = load('navigation.ts')
   const artist = nav.buildSongSearchRequest(song, 'artist', '歌手乙')

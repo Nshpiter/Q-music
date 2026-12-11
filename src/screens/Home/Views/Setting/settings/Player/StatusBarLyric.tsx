@@ -1,6 +1,7 @@
 import { tipDialog } from '@/utils/tools'
 import { memo, useEffect, useState } from 'react'
-import { AppState, View } from 'react-native'
+import { AppState, StyleSheet, View } from 'react-native'
+import SubTitle from '../../components/SubTitle'
 import Button from '../../components/Button'
 import Text from '@/components/common/Text'
 import { useI18n } from '@/lang'
@@ -27,12 +28,20 @@ export default memo(() => {
       setStatus(await enableStatusBarLyric(true))
     } finally { setBusy(false) }
   }
-  return <View style={{ marginHorizontal: 16, paddingVertical: 12, gap: 8 }}>
-    <Text size={14} color={theme['q-text-primary']}>{t('status_bar_lyric_title')}</Text>
-    <Text size={12} color={theme['q-text-secondary']}>{t(`status_bar_lyric_${status}`)}</Text>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {status != 'unsupported' && status != 'not_installed' ? <Button disabled={busy} onPress={() => { void reconnect() }}>{t('status_bar_lyric_retry')}</Button> : null}
-      <Button onPress={() => { void tipDialog({ title: t('status_bar_lyric_title'), message: t('status_bar_lyric_help') }) }}>{t('help')}</Button>
-    </View>
-  </View>
+  return (
+    <SubTitle title={t('status_bar_lyric_title')}>
+      <Text size={12.5} color={theme['q-text-secondary']} style={styles.status}>{t(`status_bar_lyric_${status}`)}</Text>
+      <View style={styles.actions}>
+        {status != 'unsupported' && status != 'not_installed' ? (
+          <Button disabled={busy} onPress={() => { void reconnect() }}>{t('status_bar_lyric_retry')}</Button>
+        ) : null}
+        <Button onPress={() => { void tipDialog({ title: t('status_bar_lyric_title'), message: t('status_bar_lyric_help') }) }}>{t('help')}</Button>
+      </View>
+    </SubTitle>
+  )
+})
+
+const styles = StyleSheet.create({
+  status: { lineHeight: 19, marginBottom: 10 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 })

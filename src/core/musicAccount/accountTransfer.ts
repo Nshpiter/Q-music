@@ -29,7 +29,18 @@ export const receiveAccountTransfer = async(code: string, signal: AbortSignal): 
     const { uin, isWeChat } = getQQCredentials(cookies)
     const profile = await request(`https://c6.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?ct=20&cv=4747474&cid=205360838&userid=${uin}`, cookies, { headers: { Referer: 'https://y.qq.com/' } }, signal)
     checkCode(profile.code, 0)
-    await qqRequest({ provider: 'tx', cookies }, { status: { module: 'music.musicasset.PlaylistBaseRead', method: 'GetPlaylistByUin', param: { uin } } }, signal)
+    const authCheck = await qqRequest(
+      { provider: 'tx', cookies },
+      {
+        status: { module: 'music.musicasset.PlaylistBaseRead', method: 'GetPlaylistByUin', param: { uin } },
+        verify: { module: 'music.musicasset.SongFavRead', method: 'IsSongFanByMid', param: { v_songMid: ['0039MnYb0qxYhV'] } },
+      },
+      signal,
+    )
+    const fanState = authCheck.verify?.data?.m_fan?.['0039MnYb0qxYhV']
+    if (fanState !== 0 && fanState !== 1 && fanState !== false && fanState !== true) {
+      throw new Error('login_required')
+    }
     if (signal.aborted) throw new Error('transfer_cancelled')
     return { cookies, expiresAt: payload.expiresAt, name: String(profile.data?.creator?.nick || profile.data?.creator?.nickname || 'QQ 音乐账号').slice(0, 80), hint: `${isWeChat ? '微信' : 'QQ'} · ••••${uin.slice(-4)}` }
   } finally { signal.removeEventListener('abort', cancel) }

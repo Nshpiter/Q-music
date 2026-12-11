@@ -80,6 +80,7 @@ export default forwardRef<SearchInputType, SearchInputProps>(({ onChangeText, on
       actionIcon="search-2"
       actionAccessibilityLabel={t('mobile_search')}
       onActionPress={handleSubmitPress}
+      style={styles.input}
       containerStyle={{
         ...styles.container,
         backgroundColor: 'transparent',
@@ -90,10 +91,13 @@ export default forwardRef<SearchInputType, SearchInputProps>(({ onChangeText, on
 })
 
 const styles = StyleSheet.create({
+  input: {
+    fontSize: 15,
+  },
   container: {
     flex: 1,
     borderWidth: 0,
     borderRadius: 999,
-    minHeight: 44,
+    minHeight: 50,
   },
 })

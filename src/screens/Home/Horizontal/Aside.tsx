@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef } from 'react'
 import { Animated, Image, ScrollView, StyleSheet, View } from 'react-native'
-import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
+import { useNavActiveId, useNavigationBarHeight, useStatusbarHeight } from '@/store/common/hook'
 import { useTheme } from '@/store/theme/hook'
 import { Icon } from '@/components/common/Icon'
 import { createStyle, exitApp as backHome } from '@/utils/tools'
@@ -86,6 +86,7 @@ export default memo(() => {
   const showBackBtn = useSettingValue('common.showBackBtn')
   const { railWidth, isCar, navigationPosition } = useAdaptiveLayout()
   const statusBarHeight = useStatusbarHeight()
+  const navBarHeight = useNavigationBarHeight()
 
   const handlePress = (id: IdType) => {
     switch (id) {
@@ -116,7 +117,7 @@ export default memo(() => {
           <MenuItem key={menu.id} id={menu.id} icon={menu.icon} onPress={handlePress} />
         ))}
       </ScrollView>
-      <View style={styles.footer}>
+      <View style={[styles.footer, navBarHeight > 0 && { paddingBottom: 8 + Math.max(0, navBarHeight - 4) }]}>
         {showBackBtn ? <MenuItem id="back_home" icon="home" onPress={handlePress} /> : null}
       </View>
     </View>

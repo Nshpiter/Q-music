@@ -126,6 +126,14 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   }
 
   @ReactMethod
+  public void configureSystemNavigationBar(boolean lightBars, boolean hideNavigationBar) {
+    reactContext.runOnUiQueueThread(() -> {
+      Activity activity = getCurrentActivity();
+      GestureBarColor.configure(activity, lightBars, hideNavigationBar);
+    });
+  }
+
+  @ReactMethod
   public void isExternalStorageManager(Promise promise) {
     promise.resolve(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager());
   }
@@ -226,10 +234,88 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   }
 
   @ReactMethod
+  public void setWebCookie(String url, String cookie, Promise promise) {
+    try {
+      android.webkit.CookieManager manager = android.webkit.CookieManager.getInstance();
+      manager.setAcceptCookie(true);
+      manager.setCookie(url, cookie, ok -> {
+        manager.flush();
+        promise.resolve(Boolean.TRUE.equals(ok));
+      });
+    } catch (Exception e) {
+      promise.reject("Utils", "setWebCookie failed for '" + url + "'", e);
+    }
+  }
+
+  private static java.util.List<String> collectCookieDomains(String host) {
+    java.util.List<String> domains = new java.util.ArrayList<>();
+    if (host == null || host.isEmpty()) return domains;
+    String normalized = host.toLowerCase(Locale.ROOT);
+    String[] parts = normalized.split("\\.");
+    if (parts.length < 2) return domains;
+    for (int i = 0; i <= parts.length - 2; i++) {
+      StringBuilder sb = new StringBuilder();
+      for (int j = i; j < parts.length; j++) {
+        if (j > i) sb.append('.');
+        sb.append(parts[j]);
+      }
+      String domain = sb.toString();
+      domains.add(domain);
+      domains.add("." + domain);
+    }
+    return domains;
+  }
+
+  private static java.util.Set<String> collectCookieNamesToClear(String host, String rawCookie) {
+    java.util.Set<String> names = new java.util.LinkedHashSet<>();
+    if (rawCookie != null && !rawCookie.isEmpty()) {
+      for (String pair : rawCookie.split(";")) {
+        int eq = pair.indexOf('=');
+        if (eq <= 0) continue;
+        String name = pair.substring(0, eq).trim();
+        if (!name.isEmpty()) names.add(name);
+      }
+    }
+    String lower = host == null ? "" : host.toLowerCase(Locale.ROOT);
+    if (lower.equals("qq.com") || lower.endsWith(".qq.com")) {
+      java.util.Collections.addAll(names,
+        "qqmusic_key", "qm_keyst", "musickey", "qqmusic_uin", "uin", "p_uin", "wxuin",
+        "musicid", "login_type", "skey", "p_skey", "lskey", "p_lskey", "pt2gguin",
+        "superuin", "superkey", "supertoken", "ptcz", "pt4_token", "euin",
+        "psrf_qqopenid", "psrf_qqaccess_token", "wxopenid", "wxrefresh_token");
+    } else if (lower.equals("163.com") || lower.endsWith(".163.com")) {
+      java.util.Collections.addAll(names,
+        "MUSIC_U", "__csrf", "NMTID", "MUSIC_A", "MUSIC_A_T", "MUSIC_R_T", "WM_TID", "JSESSIONID-WYYY");
+    }
+    return names;
+  }
+
+  @ReactMethod
   public void clearWebCookie(String url, Promise promise) {
     try {
-      // App 内 WebView 的 CookieManager 仅服务官方账号登录，退出时整体清空
-      android.webkit.CookieManager.getInstance().removeAllCookies(value -> promise.resolve(null));
+      // 按目标域名精准过期该平台 Cookie，绝不调用 removeAllCookies() 误清其他平台登录态
+      Uri parsed = url != null ? Uri.parse(url) : null;
+      String host = parsed != null ? parsed.getHost() : null;
+      if (host == null || host.isEmpty()) {
+        promise.resolve(null);
+        return;
+      }
+      android.webkit.CookieManager manager = android.webkit.CookieManager.getInstance();
+      String existing = manager.getCookie(url);
+      java.util.Set<String> names = collectCookieNamesToClear(host, existing);
+      java.util.List<String> domains = collectCookieDomains(host);
+      String expiredSuffix = "=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
+      String expiredSecureSuffix = "=; Path=/; Secure; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
+      for (String name : names) {
+        manager.setCookie(url, name + expiredSuffix);
+        manager.setCookie(url, name + expiredSecureSuffix);
+        for (String domain : domains) {
+          manager.setCookie(url, name + "=; Domain=" + domain + "; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+          manager.setCookie(url, name + "=; Domain=" + domain + "; Path=/; Secure; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+        }
+      }
+      manager.flush();
+      promise.resolve(null);
     } catch (Exception e) {
       promise.reject("Utils", "clearWebCookie failed for '" + url + "'", e);
     }
@@ -525,6 +611,7 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     if (currentActivity == null) {
       params.putInt("width", 0);
       params.putInt("height", 0);
+      params.putInt("navigationBarHeight", 0);
       promise.resolve(params);
       return;
     }
@@ -537,6 +624,7 @@ public class UtilsModule extends ReactContextBaseJavaModule {
     // int height = decorView.getMeasuredHeight();
     params.putInt("width", rect.width());
     params.putInt("height", rect.height());
+    params.putInt("navigationBarHeight", GestureBarColor.getGestureBottomInsetDp(currentActivity));
     promise.resolve(params);
   }
 

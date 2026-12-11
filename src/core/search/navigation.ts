@@ -21,6 +21,34 @@ export const onSearchRequest = (listener: () => void) => {
   return () => { listeners.delete(listener) }
 }
 
+// 从发现页点击顶部搜索框跳转搜索页时，自动聚焦输入框唤起键盘与热搜面板。
+let pendingFocus = false
+const focusListeners = new Set<() => void>()
+export const requestSearchFocus = () => {
+  pendingFocus = true
+  for (const listener of focusListeners) listener()
+}
+export const takeSearchFocusRequest = () => {
+  const shouldFocus = pendingFocus
+  pendingFocus = false
+  return shouldFocus
+}
+export const onSearchFocusRequest = (listener: () => void) => {
+  focusListeners.add(listener)
+  return () => { focusListeners.delete(listener) }
+}
+
+// 同步发现页与搜索页顶栏的平台选择器状态
+type SearchNavSource = LX.OnlineSource | 'all'
+const sourceListeners = new Set<(source: SearchNavSource) => void>()
+export const notifySearchSourceChanged = (source: SearchNavSource) => {
+  for (const listener of sourceListeners) listener(source)
+}
+export const onSearchSourceChanged = (listener: (source: SearchNavSource) => void) => {
+  sourceListeners.add(listener)
+  return () => { sourceListeners.delete(listener) }
+}
+
 export const buildSongSearchRequest = (song: LX.Music.MusicInfo, kind: 'song' | 'artist' | 'album', artist = song.singer): SearchNavigationRequest => {
   const keyword = (kind == 'artist' ? artist : kind == 'album' ? song.meta.albumName : song.name).trim()
   const albumId = song.source == 'local' ? null : song.source == 'tx' && song.meta.albumMid ? song.meta.albumMid : song.meta.albumId

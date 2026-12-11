@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 import { type InitState } from '@/store/hotSearch/state'
 import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
@@ -20,25 +20,29 @@ const ListItem = ({ keyword, onSearch, onRemove }: {
   onRemove: (keyword: string) => void
 }) => {
   const theme = useTheme()
-  return <View style={[styles.chip, { backgroundColor: theme['q-surface-tint'], borderColor: theme['c-primary-alpha-700'] }]}>
-    <Button accessibilityLabel={keyword} style={styles.chipSearch} onPress={() => { onSearch(keyword) }}>
-      <Text color={theme['q-accent-text']} size={13} numberOfLines={1}>{keyword}</Text>
-    </Button>
-    <Button accessibilityLabel={`${global.i18n.t('delete')} ${keyword}`} hitSlop={Q_TOUCH_HIT_SLOP} style={styles.chipRemove} onPress={() => { onRemove(keyword) }}>
-      <Icon accessible={false} name="close" rawSize={13} color={theme['q-text-secondary']} />
-    </Button>
-  </View>
+  return (
+    <View style={[styles.chip, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}>
+      <Button accessibilityLabel={keyword} style={styles.chipSearch} onPress={() => { onSearch(keyword) }}>
+        <Text color={theme['q-text-primary']} size={13} numberOfLines={1}>{keyword}</Text>
+      </Button>
+      <Button accessibilityLabel={`${global.i18n.t('delete')} ${keyword}`} hitSlop={Q_TOUCH_HIT_SLOP} style={styles.chipRemove} onPress={() => { onRemove(keyword) }}>
+        <Icon accessible={false} name="close" rawSize={12} color={theme['q-text-secondary']} />
+      </Button>
+    </View>
+  )
 }
 
 
 interface HistorySearchProps {
   onSearch: (keyword: string) => void
+  hideWhenEmpty?: boolean
+  card?: boolean
 }
 export interface HistorySearchType {
   show: () => void
 }
 
-export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) => {
+export default forwardRef<HistorySearchType, HistorySearchProps>(({ onSearch, hideWhenEmpty = false, card = false }, ref) => {
   const [list, setList] = useState<List>([])
   const [expanded, setExpanded] = useState(false)
   const isUnmountedRef = useRef(false)
@@ -55,9 +59,9 @@ export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) =>
   useImperativeHandle(ref, () => ({
     show() {
       setExpanded(false)
-      void getSearchHistory().then((list) => {
+      void getSearchHistory().then((nextList) => {
         if (isUnmountedRef.current) return
-        setList(list)
+        setList(nextList)
       }).catch(() => { if (!isUnmountedRef.current) setList([]) })
     },
   }), [])
@@ -75,19 +79,27 @@ export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) =>
     setList(list.filter(item => item != keyword))
   }, [list])
 
+  if (hideWhenEmpty && !list.length) return null
+
   return (
     <View
-      style={{
-        ...styles.card,
-      }}
+      style={[
+        styles.card,
+        card && {
+          backgroundColor: theme['q-surface-raised'],
+          borderColor: theme['q-outline'],
+          borderRadius: 18,
+          borderWidth: StyleSheet.hairlineWidth,
+        },
+      ]}
     >
       <View style={styles.titleContent}>
-        <Text style={styles.title} color={theme['q-text-primary']} size={14}>{t('search_history_search')}</Text>
+        <Text style={styles.title} color={theme['q-text-primary']} size={15}>{t('search_history_search')}</Text>
         {list.length ? <IconButton
           accessibilityLabel={`${t('delete')} ${t('search_history_search')}`}
           name="eraser"
-          size={40}
-          iconSize={16}
+          size={38}
+          iconSize={15}
           iconColor={theme['q-text-secondary']}
           variant="tonal"
           onPress={handleClear}
@@ -96,9 +108,9 @@ export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) =>
       </View>
       {!list.length ? <Text size={12} color={theme['q-text-secondary']} style={{ lineHeight: 20, paddingVertical: 8 }}>{t('search_history_empty')}</Text> : null}
       <View style={styles.list}>
-        {(expanded ? list : list.slice(0, 6)).map(keyword => <ListItem keyword={keyword} key={keyword} onSearch={props.onSearch} onRemove={handleRemove} />)}
+        {(expanded ? list : list.slice(0, 8)).map(keyword => <ListItem keyword={keyword} key={keyword} onSearch={onSearch} onRemove={handleRemove} />)}
       </View>
-      {list.length > 6 ? <Button accessibilityLabel={t(expanded ? 'search_history_less' : 'search_history_more')} style={styles.more} onPress={() => { setExpanded(value => !value) }}>
+      {list.length > 8 ? <Button accessibilityLabel={t(expanded ? 'search_history_less' : 'search_history_more')} style={styles.more} onPress={() => { setExpanded(value => !value) }}>
         <Text size={12} color={theme['q-accent-text']}>{t(expanded ? 'search_history_less' : 'search_history_more')}</Text>
         <Icon accessible={false} name="chevron-down" rawSize={15} color={theme['q-accent-text']} style={{ transform: [{ rotate: expanded ? '180deg' : '0deg' }] }} />
       </Button> : null}
@@ -109,13 +121,13 @@ export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) =>
 
 const styles = createStyle({
   card: {
-    paddingTop: 10,
-    paddingBottom: 12,
+    paddingTop: 8,
+    paddingBottom: 14,
     paddingLeft: 16,
     paddingRight: 16,
   },
   titleContent: {
-    minHeight: 48,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -130,22 +142,23 @@ const styles = createStyle({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+    marginTop: 2,
   },
   chip: {
     maxWidth: '100%',
-    minHeight: 38,
-    borderWidth: 1,
-    borderRadius: 20,
+    minHeight: 36,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 18,
     flexDirection: 'row',
     alignItems: 'center',
   },
   chipSearch: {
     maxWidth: 210,
-    paddingLeft: 14,
+    paddingLeft: 13,
     paddingRight: 4,
-    paddingVertical: 9,
+    paddingVertical: 8,
     justifyContent: 'center',
   },
-  chipRemove: { width: 32, height: 36, alignItems: 'center', justifyContent: 'center' },
+  chipRemove: { width: 30, height: 34, alignItems: 'center', justifyContent: 'center' },
   more: { height: 36, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
 })

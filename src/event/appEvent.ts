@@ -171,11 +171,11 @@ export class AppEvent extends Event {
   }
 
   jumpListPosition() {
-    if (commonState.navActiveId == 'nav_love') {
+    if (commonState.navActiveId == 'nav_songlist') {
       this.emit('jumpListPosition')
     } else {
       global.lx.jumpMyListPosition = true
-      setNavActiveId('nav_love')
+      setNavActiveId('nav_songlist')
       setTimeout(() => {
         this.emit('jumpListPosition')
       }, 200)
@@ -186,8 +186,8 @@ export class AppEvent extends Event {
     this.emit('changeLoveListVisible', visible)
   }
 
-  showSonglistTagList(source: SonglistSource, activeId: string) {
-    this.emit('showSonglistTagList', source, activeId)
+  showSonglistTagList(source: SonglistSource, activeId: string, anchor?: { x: number, y: number, w: number, h: number }) {
+    this.emit('showSonglistTagList', source, activeId, anchor)
   }
 
   hideSonglistTagList() {

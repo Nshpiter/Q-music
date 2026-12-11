@@ -7,6 +7,7 @@ import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
 import Button from '@/components/common/Button'
 import { useMotion } from '@/utils/useMotion'
+import { useHorizontalCarouselProps } from '@/core/homePagerLock'
 import { Q_UI } from '@/theme/ui'
 
 export interface SortTabProps {
@@ -25,6 +26,7 @@ export default forwardRef<SortTabType, SortTabProps>(({ onSortChange }, ref) => 
   const t = useI18n()
   const theme = useTheme()
   const motion = useMotion()
+  const carouselProps = useHorizontalCarouselProps()
   const scrollViewRef = useRef<ScrollView>(null)
   const pillLeft = useRef(new Animated.Value(0)).current
   const pillWidth = useRef(new Animated.Value(0)).current
@@ -72,7 +74,7 @@ export default forwardRef<SortTabType, SortTabProps>(({ onSortChange }, ref) => 
   }
 
   return (
-    <ScrollView ref={scrollViewRef} style={styles.container} contentContainerStyle={styles.content} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps={'always'} horizontal>
+    <ScrollView ref={scrollViewRef} style={styles.container} contentContainerStyle={styles.content} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps={'always'} horizontal {...carouselProps}>
       {activeLayout ? <Animated.View
         pointerEvents="none"
         style={[
@@ -122,23 +124,24 @@ const styles = createStyle({
   },
   activePill: {
     position: 'absolute',
-    top: 2,
-    bottom: 2,
-    borderRadius: 12,
+    top: 1,
+    bottom: 1,
+    borderRadius: 19,
     borderWidth: StyleSheet.hairlineWidth,
   },
   button: {
-    borderRadius: 12,
+    borderRadius: 19,
     marginRight: 4,
-    minHeight: Q_UI.touchSize,
+    minHeight: 38,
     justifyContent: 'center',
-    paddingLeft: 14,
-    paddingRight: 14,
+    paddingLeft: 13,
+    paddingRight: 13,
   },
   buttonText: {
+    fontSize: 13,
     textAlign: 'center',
     paddingHorizontal: 2,
-    paddingVertical: 3,
+    paddingVertical: 2,
   },
   activeText: {
     fontWeight: '700',

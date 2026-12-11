@@ -1,8 +1,8 @@
 import { memo, useCallback, useRef, useEffect } from 'react'
-import { type LayoutChangeEvent, StyleSheet, View, StatusBar, Dimensions } from 'react-native'
+import { type LayoutChangeEvent, StyleSheet, View, StatusBar, Dimensions, Keyboard } from 'react-native'
 import commonState from '@/store/common/state'
 import settingState from '@/store/setting/state'
-import { setStatusbarHeight } from '@/core/common'
+import { setNavigationBarHeight, setStatusbarHeight } from '@/core/common'
 import { windowSizeTools, getWindowSize } from '@/utils/windowSizeTools'
 
 const getStatusbarHeight = (winHeight: number, layoutHeight: number) => {
@@ -16,8 +16,20 @@ const getStatusbarHeight = (winHeight: number, layoutHeight: number) => {
 
 export default memo(() => {
   const currentHeightRef = useRef(commonState.statusbarHeight)
+  const currentNavHeightRef = useRef(commonState.navigationBarHeight)
   const sizeRef = useRef([0, 0])
   const dimensionsChangedRef = useRef(true)
+  const syncNavigationBarInset = useCallback(() => {
+    void getWindowSize().then(size => {
+      const navHeight = settingState.setting['theme.hideNavigationBar']
+        ? 0
+        : Math.max(0, Math.round(size.navigationBarHeight ?? 0))
+      if (currentNavHeightRef.current != navHeight) {
+        currentNavHeightRef.current = navHeight
+        setNavigationBarHeight(navHeight)
+      }
+    })
+  }, [])
   const handleLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent | { nativeEvent: { layout: { width: number, height: number } } }) => {
     // console.log('handleLayout')
     if (!dimensionsChangedRef.current) return
@@ -31,6 +43,13 @@ export default memo(() => {
         currentHeightRef.current = height
         setStatusbarHeight(height)
       }
+      const navHeight = settingState.setting['theme.hideNavigationBar']
+        ? 0
+        : Math.max(0, Math.round(size.navigationBarHeight ?? 0))
+      if (currentNavHeightRef.current != navHeight) {
+        currentNavHeightRef.current = navHeight
+        setNavigationBarHeight(navHeight)
+      }
       // console.log(layout, size)
       const currentSize = windowSizeTools.getSize()
       if (currentSize.width != layout.width || currentSize.height != layout.height) {
@@ -39,19 +58,25 @@ export default memo(() => {
     })
   }, [])
   useEffect(() => {
-    // let timeout: NodeJS.Timeout | null = null
+    let navSyncTimer: ReturnType<typeof setTimeout> | null = null
+    const scheduleNavSync = () => {
+      syncNavigationBarInset()
+      if (navSyncTimer) clearTimeout(navSyncTimer)
+      navSyncTimer = setTimeout(() => {
+        navSyncTimer = null
+        syncNavigationBarInset()
+      }, 180)
+    }
     const subscription = Dimensions.addEventListener('change', () => {
       dimensionsChangedRef.current = true
-      // if (timeout) clearTimeout(timeout)
-      // timeout = setTimeout(() => {
-      //   timeout = null
-      //   viewRef.current?.measureInWindow((x, y, width, height) => {
-      //     handleLayout({ nativeEvent: { layout: { width, height } } })
-      //   })
-      // }, 100)
+      scheduleNavSync()
     })
+    const keyboardHideSub = Keyboard.addListener('keyboardDidHide', scheduleNavSync)
 
     const handleSettingUpdate = (keys: Array<keyof LX.AppSetting>) => {
+      if (keys.includes('theme.hideNavigationBar')) {
+        scheduleNavSync()
+      }
       if (!keys.includes('common.alwaysKeepStatusbarHeight') || !sizeRef.current[1]) return
       const height = getStatusbarHeight(sizeRef.current[0], sizeRef.current[1])
 
@@ -63,10 +88,12 @@ export default memo(() => {
     global.state_event.on('configUpdated', handleSettingUpdate)
 
     return () => {
+      if (navSyncTimer) clearTimeout(navSyncTimer)
       subscription.remove()
+      keyboardHideSub.remove()
       global.state_event.off('configUpdated', handleSettingUpdate)
     }
-  }, [])
+  }, [syncNavigationBarInset])
   return (<View style={StyleSheet.absoluteFill} onLayout={handleLayout} />)
 }, () => true)
 

@@ -53,3 +53,64 @@ test('验证失败、过期和账号已变化时不保存；有效导入才清�
   assert.equal(saved, 1)
   assert.equal(cleared, 2)
 })
+
+test('QQ 与网易云登录必须通过官方鉴权接口核验，拒绝公开 uin + 伪造密钥或匿名会话', async () => {
+  let qqFanState = 0
+  let wyProfile = { userId: 889900 }
+  let wyAccount = { id: 889900, anonimousUser: false }
+  const verifier = load('verify', {
+    './cookies': {
+      getProviderCookies: async p => (p == 'tx'
+        ? { uin: '1008611', qm_keyst: 'Q_H_L_valid_secret_token_1234' }
+        : { MUSIC_U: 'valid_netease_music_u_token_1234567890' }),
+      isQQLoginCookieValid: c => Boolean(c.uin && c.qm_keyst),
+      isNeteaseLoginCookieValid: c => Boolean(c.MUSIC_U),
+    },
+    './kugou': { readKugouSession: async () => null, kugouApi: {} },
+    './qqCredentials': identity,
+    './requests': {
+      qqRequest: async () => ({
+        status: { code: 0, data: { v_playlist: [] } },
+        verify: { code: 0, data: { m_fan: qqFanState == null ? {} : { '0039MnYb0qxYhV': qqFanState } } },
+      }),
+      wyRequest: async () => ({
+        code: 200,
+        profile: wyProfile,
+        account: wyAccount,
+      }),
+    },
+  })
+
+  const qqOk = await verifier.verifyProviderCookies('tx', {
+    uin: '1008611',
+    qm_keyst: 'Q_H_L_valid_secret_token_1234',
+  })
+  assert.equal(qqOk.accountId, '2:1008611')
+
+  qqFanState = null
+  await assert.rejects(
+    verifier.verifyProviderCookies('tx', { uin: '1008611', qm_keyst: 'Q_H_L_forged_secret_token_0000' }),
+    /login_required/,
+  )
+  await assert.rejects(
+    verifier.verifyProviderCookies('tx', { uin: '1008611', qm_keyst: 'short' }),
+    /login_required/,
+  )
+
+  const wyOk = await verifier.verifyProviderCookies('wy', {
+    MUSIC_U: 'valid_netease_music_u_token_1234567890',
+  })
+  assert.equal(wyOk.accountId, '889900')
+
+  wyAccount = { id: 889900, anonimousUser: true }
+  await assert.rejects(
+    verifier.verifyProviderCookies('wy', { MUSIC_U: 'anon_netease_music_u_token_1234567890' }),
+    /login_required/,
+  )
+  wyAccount = { id: 889900, anonimousUser: false }
+  wyProfile = null
+  await assert.rejects(
+    verifier.verifyProviderCookies('wy', { MUSIC_U: 'expired_netease_music_u_token_1234567' }),
+    /login_required/,
+  )
+})

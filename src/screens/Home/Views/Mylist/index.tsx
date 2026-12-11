@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import MusicList from './MusicList'
 import MyList from './MyList'
 import { useTheme } from '@/store/theme/hook'
-import LibraryShortcuts from './LibraryShortcuts'
 import { View } from 'react-native'
 import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 import { setActiveList } from '@/core/list'
 import { getListPrevSelectId } from '@/utils/data'
 import playerState from '@/store/player/state'
+import { consumePendingPlaylistId, subscribeOpenPlaylist } from './openPlaylist'
 
 export default () => {
   const [opened, setOpened] = useState(false)
@@ -16,6 +16,27 @@ export default () => {
   const { splitLibrary, width, railWidth } = useAdaptiveLayout()
   const close = useCallback(() => { setOpened(false) }, [])
   const open = useCallback((id: string) => { selectionMade.current = true; setActiveList(id); setOpened(true) }, [])
+
+  useEffect(() => {
+    const pendingId = consumePendingPlaylistId()
+    if (pendingId) {
+      if (splitLibrary) {
+        selectionMade.current = true
+        setActiveList(pendingId)
+      } else {
+        open(pendingId)
+      }
+    }
+    return subscribeOpenPlaylist(listId => {
+      consumePendingPlaylistId()
+      if (splitLibrary) {
+        selectionMade.current = true
+        setActiveList(listId)
+      } else {
+        open(listId)
+      }
+    })
+  }, [open, splitLibrary])
 
   useEffect(() => {
     let cancelled = false
@@ -47,7 +68,7 @@ export default () => {
   if (splitLibrary) {
     return <View style={{ flex: 1, flexDirection: 'row' }}>
       <View style={{ width: Math.min(280, (width - railWidth) * 0.3), borderRightWidth: 1, borderRightColor: theme['q-outline'] }}><MyList embedded /></View>
-      <View style={{ flex: 1, minWidth: 0 }}><LibraryShortcuts /><MusicList /></View>
+      <View style={{ flex: 1, minWidth: 0 }}><MusicList /></View>
     </View>
   }
 

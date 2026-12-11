@@ -36,5 +36,5 @@ export default forwardRef<ListType, ListProps>(({ onSearch, onOpenAlbum }, ref) 
   if (!query?.text) return <BlankView ref={blankViewRef} onSearch={onSearch} />
   if (query.type == 'album') return <AlbumList key={JSON.stringify([query.source, query.text])} text={query.text} source={query.source} onOpen={onOpenAlbum} />
   if (query.type == 'songlist') return <SonglistList ref={listRef} />
-  return <MusicList ref={listRef} />
+  return <MusicList ref={listRef} initialSource={query.source} />
 })

@@ -23,7 +23,15 @@ import HotSearch, { type HotSearchType } from './BlankView/HotSearch'
 import { useNavActiveId } from '@/store/common/hook'
 import HistorySearch, { type HistorySearchType } from './BlankView/HistorySearch'
 import { useSettingValue } from '@/store/setting/hook'
-import { onSearchRequest, takeSearchRequest, type SearchNavigationRequest } from '@/core/search/navigation'
+import {
+  notifySearchSourceChanged,
+  onSearchFocusRequest,
+  onSearchRequest,
+  onSearchSourceChanged,
+  takeSearchFocusRequest,
+  takeSearchRequest,
+  type SearchNavigationRequest,
+} from '@/core/search/navigation'
 import RelatedList from './RelatedList'
 import { albumSources, type Album } from '@/core/search/albums'
 import Text from '@/components/common/Text'
@@ -106,10 +114,24 @@ export default () => {
       void saveSearchSetting({ type, source })
       listRef.current?.loadList(searchState.searchText, source, type)
     }
+    const handleExternalSource = (nextSource: SearchInfo['source']) => {
+      const normalized = normalizeSource(searchInfo.current.searchType, nextSource)
+      if (normalized == searchInfo.current.source) return
+      revision.current++
+      searchInfo.current.source = normalized
+      setSelectedSource(normalized)
+      headerBarRef.current?.setSourceList(getAvailableSources(searchInfo.current.searchType), normalized)
+      hotSearchRef.current?.show(normalized)
+      if (searchState.searchText.trim()) {
+        listRef.current?.loadList(searchState.searchText, normalized, searchInfo.current.searchType)
+      }
+    }
+    const offExternalSource = onSearchSourceChanged(handleExternalSource)
     global.app_event.on('searchTypeChanged', handleTypeChange)
 
     return () => {
       mounted = false
+      offExternalSource()
       global.app_event.off('searchTypeChanged', handleTypeChange)
       if (showTipTimeoutRef.current) clearTimeout(showTipTimeoutRef.current)
     }
@@ -128,6 +150,7 @@ export default () => {
     setSelectedSource(source)
     hotSearchRef.current?.show(source)
     void saveSearchSetting({ source })
+    notifySearchSourceChanged(source)
     listRef.current?.loadList(searchState.searchText, source, searchInfo.current.searchType)
   }
   const handleTipSearch: HeaderBarProps['onTipSearch'] = (text) => {
@@ -207,6 +230,22 @@ export default () => {
     if (activeId != 'nav_search') {
       handleHideTipList()
       headerBarRef.current?.blur()
+      return
+    }
+    let focusFrame = 0
+    const tryConsumeFocus = () => {
+      if (commonState.navActiveId != 'nav_search') return
+      if (!takeSearchFocusRequest()) return
+      cancelAnimationFrame(focusFrame)
+      focusFrame = requestAnimationFrame(() => {
+        headerBarRef.current?.focus()
+      })
+    }
+    const unsubscribe = onSearchFocusRequest(tryConsumeFocus)
+    tryConsumeFocus()
+    return () => {
+      unsubscribe()
+      cancelAnimationFrame(focusFrame)
     }
   }, [activeId])
 
@@ -227,6 +266,8 @@ export default () => {
 
   const handleBackHome = () => { if (selectedAlbum) setRelated(undefined); else handleSearch('') }
 
+  const showOverlaySuggestions = hasQuery && historyVisible && showSuggestions
+
   return (
     <View style={styles.container}>
       <HeaderBar
@@ -240,7 +281,7 @@ export default () => {
         onHideTipList={handleHideTipList}
         onShowTipList={handleShowTipList}
       />
-      <View style={{ ...styles.typeTabs, display: hasQuery ? 'flex' : 'none', borderBottomColor: theme['q-outline'] }}>
+      <View style={{ ...styles.typeTabs, borderBottomColor: theme['q-outline'] }}>
         <SearchTypeSelector selectedType={searchType} musicOnly={selectedSource == 'bi'} />
       </View>
       {selectedAlbum ? <View style={styles.albumHeading}>
@@ -254,7 +295,7 @@ export default () => {
         <TipList ref={searchTipListRef} source={selectedSource} onSearch={handleSearch} />
         <View style={{ flex: 1, display: related ? 'none' : 'flex' }}><List ref={listRef} onSearch={handleSearch} onOpenAlbum={setRelated} /></View>
         {related ? <RelatedList info={related} /> : null}
-        {historyVisible && showSuggestions ? <View style={[styles.historyOverlay, { bottom: dockInset }]}>
+        {showOverlaySuggestions ? <View style={[styles.historyOverlay, { bottom: dockInset }]}>
           <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={() => { handleHideTipList(); headerBarRef.current?.blur(); Keyboard.dismiss() }} />
           <ScrollView style={[styles.suggestions, { backgroundColor: theme['c-content-background'], borderColor: theme['q-outline'] }]} contentContainerStyle={styles.suggestionContent} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
             {isShowHistorySearch ? <HistorySearch ref={historyRef} onSearch={handleSearch} /> : null}

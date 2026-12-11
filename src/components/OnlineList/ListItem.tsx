@@ -102,6 +102,7 @@ export default memo(({ item, index, showSource, isMultiSelectMode, rowHeight, on
       ]}>
         {isPlaying ? <View pointerEvents="none" style={[styles.playingRail, { backgroundColor: theme['q-accent'] }]} /> : null}
         <Button
+          pressScale={0.988}
           accessibilityLabel={`${item.name} · ${singer}`}
           accessibilityRole={isMultiSelectMode ? 'checkbox' : 'button'}
           accessibilityState={isMultiSelectMode ? { checked: isSelected } : { selected: isPlaying }}
@@ -118,29 +119,40 @@ export default memo(({ item, index, showSource, isMultiSelectMode, rowHeight, on
                 </View>
               : isPlaying
                 ? <ActivePlayingWave style={styles.sn} size={14} color={theme['q-accent-text']} />
-                : <Text style={styles.sn} size={12} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} color={theme['q-text-secondary']}>{index + 1}</Text>
+                : <Text style={[styles.sn, index < 3 && styles.topRank]} size={12} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} color={index < 3 ? theme['q-accent-text'] : theme['q-text-secondary']}>{index + 1}</Text>
           }
-          <TrackArtwork item={item} style={{ width: isCar ? 48 : 40, height: isCar ? 48 : 40, borderRadius: 9, marginRight: 10, flexShrink: 0 }} />
+          <TrackArtwork
+            item={item}
+            style={{
+              width: isCar ? 48 : 42,
+              height: isCar ? 48 : 42,
+              borderRadius: 10,
+              marginRight: 11,
+              flexShrink: 0,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: theme['q-outline'],
+            }}
+          />
           <View style={styles.itemInfo}>
             <View style={styles.titleLine}>
-              <Text size={isCar ? 18 : 14} style={[styles.titleText, isPlaying ? styles.playingTitle : undefined]} color={isPlaying ? theme['q-accent-text'] : theme['c-font']} numberOfLines={item.source == 'bi' ? 2 : 1}>{item.name}</Text>
+              <Text size={isCar ? 18 : 14.5} style={[styles.titleText, isPlaying ? styles.playingTitle : undefined]} color={isPlaying ? theme['q-accent-text'] : theme['q-text-primary']} numberOfLines={item.source == 'bi' ? 2 : 1}>{item.name}</Text>
               {isMultiSelectMode && isPlaying ? <ActivePlayingWave size={12} color={theme['q-accent-text']} style={styles.inlineWave} /> : null}
             </View>
             <View style={styles.listItemSingle}>
               { tagInfo.type ? <Badge type={tagInfo.type}>{tagInfo.text}</Badge> : null }
-              { showSource ? <SourceLogo source={item.source} size={18} style={styles.sourceLogo} /> : null }
-              <Text style={styles.listItemSingleText} size={isCar ? 13 : 11} color={theme['q-text-secondary']} numberOfLines={1}>{singer}</Text>
+              { showSource ? <SourceLogo source={item.source} size={16} style={styles.sourceLogo} /> : null }
+              <Text style={styles.listItemSingleText} size={isCar ? 13 : 11.5} color={theme['q-text-secondary']} numberOfLines={1}>{singer}</Text>
             </View>
           </View>
           {
             isShowInterval && measuredWidth >= 360 && item.source != 'bi' ? (
-              <Text size={12} color={theme['q-text-secondary']} numberOfLines={1}>{item.interval}</Text>
+              <Text size={11.5} style={styles.intervalText} color={theme['q-text-secondary']} numberOfLines={1}>{item.interval}</Text>
             ) : null
           }
         </Button>
         {!isMultiSelectMode && item.source == 'bi' ? <BilibiliPartsButton music={item} /> : null}
         {!isMultiSelectMode && measuredWidth >= 480 ? <SongDownloadButton music={item} /> : null}
-        <Button accessibilityLabel={`${item.name} · ${global.i18n.t('more_actions')}`} onPress={handleShowMenu} ref={moreButtonRef} style={[styles.moreButton, isCar && { width: 48, height: 48 }]}>
+        <Button pressScale={0.9} accessibilityLabel={`${item.name} · ${global.i18n.t('more_actions')}`} onPress={handleShowMenu} ref={moreButtonRef} style={[styles.moreButton, isCar && { width: 48, height: 48 }]}>
           <Icon accessible={false} name="dots-vertical" style={{ color: theme['q-text-secondary'] }} size={18} />
         </Button>
       </View>
@@ -162,6 +174,7 @@ export default memo(({ item, index, showSource, isMultiSelectMode, rowHeight, on
 const styles = createStyle({
   row: {
     paddingHorizontal: 12,
+    paddingVertical: 1.5,
   },
   listItem: {
     flex: 1,
@@ -169,14 +182,14 @@ const styles = createStyle({
     flexWrap: 'nowrap',
     alignItems: 'center',
     overflow: 'hidden',
-    borderRadius: Q_UI.radius.item,
+    borderRadius: 14,
   },
   playingRail: {
     position: 'absolute',
     left: 0,
-    top: 8,
-    bottom: 8,
-    width: 3,
+    top: 10,
+    bottom: 10,
+    width: 3.5,
     borderTopRightRadius: 3,
     borderBottomRightRadius: 3,
   },
@@ -198,6 +211,15 @@ const styles = createStyle({
   },
   titleText: {
     flexShrink: 1,
+    fontWeight: '500',
+    letterSpacing: -0.1,
+  },
+  topRank: {
+    fontWeight: '700',
+  },
+  intervalText: {
+    marginLeft: 6,
+    fontVariant: ['tabular-nums'],
   },
   inlineWave: {
     flexShrink: 0,
@@ -227,25 +249,21 @@ const styles = createStyle({
   //   // fontSize: 15,
   // },
   listItemSingle: {
-    paddingTop: 2,
+    paddingTop: 3,
     flexDirection: 'row',
     alignItems: 'center',
-    // alignItems: 'flex-end',
-    // backgroundColor: 'rgba(0,0,0,0.2)',
   },
   listItemTimeLabel: {
     marginRight: 5,
     fontWeight: '400',
   },
   listItemSingleText: {
-    // fontSize: 13,
-    // paddingTop: 2,
     flexGrow: 0,
     flexShrink: 1,
-    fontWeight: '300',
+    fontWeight: '400',
   },
   sourceLogo: {
-    marginRight: 6,
+    marginRight: 5,
   },
   listItemBadge: {
     // fontSize: 10,

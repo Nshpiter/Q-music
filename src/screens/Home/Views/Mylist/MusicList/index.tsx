@@ -94,7 +94,7 @@ export default ({ onBack }: { onBack?: () => void }) => {
     } else activeListRef.current?.setVisibleBar(true)
   }, [])
   useBackHandler(useCallback(() => {
-    if (commonState.navActiveId != 'nav_love' || Object.keys(commonState.componentIds).length != 1) return false
+    if (commonState.navActiveId != 'nav_songlist' || Object.keys(commonState.componentIds).length != 1) return false
     if (isShowSearchBarModeBar.current) {
       handleExitSearch()
       return true

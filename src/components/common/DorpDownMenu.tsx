@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { StyleSheet, type PressableProps, type PressableStateCallbackType } from 'react-native'
+import { Keyboard, StyleSheet, TextInput, type PressableProps, type PressableStateCallbackType } from 'react-native'
 
 import Menu, { type MenuType, type MenuProps, type Menus } from './Menu'
 import Button, { type BtnType, type BtnProps } from './Button'
@@ -46,6 +46,13 @@ export default <T extends Menus>({
 
   const showMenu = () => {
     if (disabled) return
+    // 打开原生 Modal 下拉菜单前主动执行 blurTextInput 清除原生 EditText 焦点并收起软键盘，
+    // 彻底避免 Android Dialog 关闭归还窗口焦点时触发输入法自动重弹与界面闪烁
+    const focused = TextInput.State.currentlyFocusedInput?.()
+    if (focused) {
+      TextInput.State.blurTextInput?.(focused)
+      Keyboard.dismiss()
+    }
     buttonRef.current?.measure((fx, fy, width, measuredHeight, px, py) => {
       const triggerWidth = Math.max(Q_UI.touchSize, Math.ceil(width))
       const triggerHeight = Math.max(Q_UI.touchSize, Math.ceil(measuredHeight))

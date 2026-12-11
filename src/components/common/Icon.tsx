@@ -58,6 +58,7 @@ const stateIcons: Record<string, string> = {
   discover: 'compass',
   album: 'albums',
   leaderboard: 'podium',
+  'nav-search': 'search',
   user: 'person',
   setting: 'settings',
   'download-2': 'download',

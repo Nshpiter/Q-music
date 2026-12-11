@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Keyboard, Platform, ScrollView, StyleSheet, useWindowDimensions } from 'react-native'
 import { SettingContent, type SettingScreenIds } from '../Main'
-import { backToSettingOverview, setSettingTransitioning, useSettingSection, useSettingTarget } from '@/store/setting/navigation'
+import { backToSettingOverview, setSettingTransitioning, useSettingSection, useSettingTarget, useStandaloneSettingReturn } from '@/store/setting/navigation'
 import { useDockInset } from '@/components/common/DockInset'
 import { useTheme } from '@/store/theme/hook'
 import { useComponentIds, useNavActiveId } from '@/store/common/hook'
@@ -48,6 +48,7 @@ const overview: Scene = { id: 'overview', target: '' }
 export default ({ compact = true }: { compact?: boolean }) => {
   const section = useSettingSection()
   const target = useSettingTarget()
+  const standaloneReturn = useStandaloneSettingReturn()
   const theme = useTheme()
   const motion = useInteractionMotion()
   const predictiveBack = useSettingValue('common.predictiveBack')
@@ -104,14 +105,24 @@ export default ({ compact = true }: { compact?: boolean }) => {
     if (front) Keyboard.dismiss()
     if (detail) {
       setRetained(selectedScene)
-      if (previous.current == 'overview') progress.setValue(0)
+      if (standaloneReturn) {
+        progress.setValue(1)
+      } else if (previous.current == 'overview') {
+        progress.setValue(0)
+      }
     }
     previous.current = section
+    if (standaloneReturn && detail) {
+      setSettingTransitioning(false)
+      setBusy(false)
+      setPreviewing(false)
+      return
+    }
     settle(detail)
-  }, [section, target, detail, selectedScene, settle, progress, predictiveBack, compact, front])
+  }, [section, target, detail, selectedScene, settle, progress, predictiveBack, compact, front, standaloneReturn])
 
   useEffect(() => {
-    if (!compact || !detail || !front || !motion || !predictiveBack) return
+    if (!compact || !detail || standaloneReturn != null || !front || !motion || !predictiveBack) return
     let tracking = false
     const gesture = createSettingsBackGesture({
       preview: value => {
@@ -139,7 +150,7 @@ export default ({ compact = true }: { compact?: boolean }) => {
       unsubscribe()
       gesture.reset(false)
     }
-  }, [compact, detail, front, motion, predictiveBack, section, target, progress, settle])
+  }, [compact, detail, standaloneReturn, front, motion, predictiveBack, section, target, progress, settle])
 
   useEffect(() => () => {
     ++transitionId.current
@@ -149,7 +160,7 @@ export default ({ compact = true }: { compact?: boolean }) => {
   }, [progress])
 
   return (
-    <SettingsBackView onLayout={event => { setPageWidth(event.nativeEvent.layout.width) }} backEnabled={compact && detail && front && motion && predictiveBack} onBackProgress={onBackProgress} style={[styles.container, { backgroundColor: theme['c-content-background'] }]}>
+    <SettingsBackView onLayout={event => { setPageWidth(event.nativeEvent.layout.width) }} backEnabled={compact && detail && !standaloneReturn && front && motion && predictiveBack} onBackProgress={onBackProgress} style={[styles.container, { backgroundColor: theme['c-content-background'] }]}>
       <Animated.View testID="settings-overview-layer" pointerEvents={!detail && !busy ? 'auto' : 'none'} accessibilityElementsHidden={detail || busy} importantForAccessibility={!detail && !busy ? 'auto' : 'no-hide-descendants'} style={[StyleSheet.absoluteFill, {
         backgroundColor: theme['c-content-background'],
         // 底页保留原位置，原生进度到达的第一帧就能露出，不等待 JS 开始事件。

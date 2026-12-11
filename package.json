@@ -1,7 +1,7 @@
 {
   "name": "q-music-mobile",
-  "version": "0.4.47",
-  "versionCode": 75,
+  "version": "0.4.48",
+  "versionCode": 76,
   "private": true,
   "scripts": {
     "test:cloud-config": "node --test scripts/verify-cloud-snapshot.cjs scripts/verify-cloud-config-restore.cjs",

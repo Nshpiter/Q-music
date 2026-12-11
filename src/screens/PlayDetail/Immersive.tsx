@@ -9,6 +9,7 @@ import PlayQueue, { type PlayQueueType } from '@/components/player/PlayQueue'
 import { useCoverPlayScale } from '@/components/player/useCoverPlayScale'
 import { useTrackChangeAnimation } from '@/components/player/useTrackChangeAnimation'
 import { usePlayerMusicInfo, usePlayControlState } from '@/store/player/hook'
+import { useNavigationBarHeight } from '@/store/common/hook'
 import { useTheme } from '@/store/theme/hook'
 import { Q_UI } from '@/theme/ui'
 import { useLayout } from '@/utils/hooks'
@@ -108,7 +109,7 @@ const Controls = ({ compact, tall }: { compact: boolean, tall: boolean }) => {
   const toolIconColor = 'rgba(255,255,255,0.78)'
   return <>
     <View onLayout={event => { setAvailableWidth(event.nativeEvent.layout.width) }} style={[styles.transport, compact ? { paddingVertical: 2 } : tall && { paddingVertical: 14 }]} >
-      <PlayModeBtn iconSize={22} color={sideIconColor} />
+      <PlayModeBtn iconSize={22} color={sideIconColor} surfaceTone="immersive" />
       <TransportButton opticalAlign icon="prevMusic" label={global.i18n.t('play_prev')} size={size} iconSize={isCar ? 34 : compact ? 28 : 32} color={theme['q-text-primary']} onPress={() => { void playPrev() }} />
       <TransportButton opticalAlign icon={playing ? 'pause' : 'play'} label={global.i18n.t(playing ? 'pause' : 'play')} size={size} iconSize={compact ? 38 : 44} color={theme['q-text-primary']} onPress={togglePlay} />
       <TransportButton opticalAlign icon="nextMusic" label={global.i18n.t('play_next')} size={size} iconSize={isCar ? 34 : compact ? 28 : 32} color={theme['q-text-primary']} onPress={() => { void playNext() }} />
@@ -125,6 +126,8 @@ const Controls = ({ compact, tall }: { compact: boolean, tall: boolean }) => {
 
 export default ({ componentId, page, onPageChange }: PagedPlayerProps) => {
   const { wide, height, isCar } = useAdaptiveLayout()
+  const navBarHeight = useNavigationBarHeight()
+  const gestureSafeBottom = Math.max(0, navBarHeight - 4)
   const compact = height < (wide ? 640 : 700)
   const tall = !wide && height >= 800
   const sidePadding = compact ? 24 : 28
@@ -135,7 +138,7 @@ export default ({ componentId, page, onPageChange }: PagedPlayerProps) => {
   return <>
     <ImmersivePlayBg lyricActive={lyricActive} />
     <Header immersive />
-    {wide ? <View style={[styles.wide, { paddingHorizontal: compact ? 24 : 48, gap: compact ? 28 : 64 }]}>
+    {wide ? <View style={[styles.wide, { paddingHorizontal: compact ? 24 : 48, gap: compact ? 28 : 64, paddingBottom: 12 + gestureSafeBottom }]}>
       <View style={[styles.left, isCar && { width: '42%' }]}>
         <WideArtwork componentId={componentId} />
         <View style={{ height: compact ? 12 : 18 }} />
@@ -153,7 +156,7 @@ export default ({ componentId, page, onPageChange }: PagedPlayerProps) => {
           <Lyric active={lyricVisible} immersive />
         </View>
       </PagerView>
-      <View style={[styles.phoneFooter, { paddingHorizontal: sidePadding, paddingBottom: tall ? 18 : compact ? 6 : 12 }]} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_player}>
+      <View style={[styles.phoneFooter, { paddingHorizontal: sidePadding, paddingBottom: (tall ? 18 : compact ? 6 : 12) + gestureSafeBottom }]} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_player}>
         <View style={[styles.pageDots, compact && { height: 14 }]}>
           {(['play_detail_page_cover', 'play_detail_page_lyric'] as const).map((key, index) => {
             const active = page == index

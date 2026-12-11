@@ -251,5 +251,26 @@ export const createKugouApi = (fetcher: Fetch, md5: (value: string) => string, e
     await assertSession()
   }
 
-  return { createQr, checkQr, getPlaylists, getPlaylistHashes, getDailyHashes, addFavoriteSong, verifySession, verifyAccess }
+  const getAccountProfile = async(session: KugouSession, signal?: AbortSignal): Promise<{ nickname: string, avatar: string, vipType: number, isVip: boolean }> => {
+    try {
+      const data = await call('/v1/get_union_vip', { userid: session.userId, token: session.token }, undefined, session.mid, signal, false, '')
+      const vipType = Number(data.vip_type ?? data.busi_vip?.[0]?.vip_type ?? 0)
+      const isVip = Number(data.is_vip ?? data.svip_level ?? 0) > 0 || vipType > 0 || Boolean(data.busi_vip?.some?.((item: Row) => Number(item?.is_vip ?? 0) > 0))
+      return {
+        nickname: String(data.nickname ?? session.nickname ?? '').trim(),
+        avatar: imageUrl(data.pic ?? data.picurl ?? session.avatar),
+        vipType: Number.isFinite(vipType) ? vipType : 0,
+        isVip,
+      }
+    } catch {
+      return {
+        nickname: session.nickname,
+        avatar: session.avatar,
+        vipType: 0,
+        isVip: false,
+      }
+    }
+  }
+
+  return { createQr, checkQr, getPlaylists, getPlaylistHashes, getDailyHashes, addFavoriteSong, verifySession, verifyAccess, getAccountProfile }
 }

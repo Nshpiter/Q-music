@@ -109,6 +109,15 @@ export const initSetting = async() => {
     }
   }
 
+  // 升级到独立「搜索」底栏版本 (2.1) 时一次性开启历史搜索与热门搜索展示，后续可在设置中自由关闭
+  if (setting && setting.version != defaultSetting.version) {
+    setting = {
+      ...setting,
+      'search.isShowHotSearch': true,
+      'search.isShowHistorySearch': true,
+    }
+  }
+
   // console.log(setting)
   const updatedSetting = updateSetting(setting, true)
   void saveData(storageDataPrefix.setting, updatedSetting.setting)

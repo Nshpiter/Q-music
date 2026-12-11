@@ -23,25 +23,18 @@ export default forwardRef<MusicListType, {}>((props, ref) => {
     async loadList(text, source) {
       const requestId = ++requestIdRef.current
       searchInfoRef.current = { text, source }
-      // const listDetailInfo = searchSonglistState.listDetailInfo
-      listRef.current?.setList([], source == 'all')
+      const isAll = source == 'all'
       if (searchSonglistState.searchText == text && searchSonglistState.source == source && searchSonglistState.listInfos[searchSonglistState.source]!.list.length) {
-        requestAnimationFrame(() => {
-          if (isUnmountedRef.current || requestId != requestIdRef.current) return
-          listRef.current?.setList(searchSonglistState.listInfos[searchSonglistState.source]!.list, source == 'all')
-          listRef.current?.setStatus((searchSonglistState.maxPages[source] ?? 0) <= searchSonglistState.listInfos[source]!.page ? 'end' : 'idle')
-        })
+        listRef.current?.setList(searchSonglistState.listInfos[searchSonglistState.source]!.list, isAll)
+        listRef.current?.setStatus((searchSonglistState.maxPages[source] ?? 0) <= searchSonglistState.listInfos[source]!.page ? 'end' : 'idle')
       } else {
         listRef.current?.setStatus('loading')
+        listRef.current?.setList([], isAll)
         const page = 1
         return search(text, page, source).then((list) => {
-          // const result = setListInfo(listDetail, id, page)
           if (isUnmountedRef.current || requestId != requestIdRef.current) return
-          requestAnimationFrame(() => {
-            if (isUnmountedRef.current || requestId != requestIdRef.current) return
-            listRef.current?.setList(list, source == 'all')
-            listRef.current?.setStatus((searchSonglistState.maxPages[source] ?? 0) <= page ? 'end' : 'idle')
-          })
+          listRef.current?.setList(list, isAll)
+          listRef.current?.setStatus((searchSonglistState.maxPages[source] ?? 0) <= page ? 'end' : 'idle')
         }).catch(() => {
           if (isUnmountedRef.current || requestId != requestIdRef.current) return
           listRef.current?.setStatus('error')

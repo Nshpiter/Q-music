@@ -1,11 +1,10 @@
-import { View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 
 import Button from '@/components/common/Button'
 import { type TagInfoItem } from '@/store/songlist/state'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle } from '@/utils/tools'
 import Text from '@/components/common/Text'
-import { Q_UI } from '@/theme/ui'
 
 export interface TagGroupProps {
   name: string
@@ -17,10 +16,10 @@ export interface TagGroupProps {
 export default ({ name, list, onTagChange, activeId }: TagGroupProps) => {
   const theme = useTheme()
   return (
-    <View>
+    <View style={styles.group}>
       {
         name
-          ? <Text style={styles.tagTypeTitle} color={theme['c-font-label']}>{name}</Text>
+          ? <Text size={12.5} style={styles.tagTypeTitle} color={theme['q-text-secondary']}>{name}</Text>
           : null
       }
       <View style={styles.tagTypeList}>
@@ -33,13 +32,25 @@ export default ({ name, list, onTagChange, activeId }: TagGroupProps) => {
               accessibilityState={{ selected: active }}
               style={{
                 ...styles.tagButton,
-                backgroundColor: active ? theme['c-button-background-selected'] : theme['c-button-background'],
-                borderColor: active ? theme['c-primary-alpha-700'] : theme['c-border-background'],
+                backgroundColor: active ? theme['q-surface-tint'] : theme['q-surface-base'],
+                borderColor: active ? theme['q-accent'] : theme['q-outline'],
               }}
               key={item.id}
-              onPress={() => { if (!active) onTagChange(item.name, item.id) }}
+              onPress={() => {
+                if (active) {
+                  global.app_event.hideSonglistTagList()
+                } else {
+                  onTagChange(item.name, item.id)
+                }
+              }}
             >
-              <Text size={13} style={styles.tagButtonText} color={active ? theme['c-primary-font-active'] : theme['c-font']}>{item.name}</Text>
+              <Text
+                size={13}
+                style={[styles.tagButtonText, active && styles.tagButtonTextActive]}
+                color={active ? theme['q-accent-text'] : theme['q-text-primary']}
+              >
+                {item.name}
+              </Text>
             </Button>
           )
         })}
@@ -49,27 +60,32 @@ export default ({ name, list, onTagChange, activeId }: TagGroupProps) => {
 }
 
 const styles = createStyle({
+  group: {
+    marginBottom: 8,
+  },
   tagTypeTitle: {
-    marginTop: 15,
-    marginBottom: 10,
+    marginTop: 8,
+    marginBottom: 9,
+    fontWeight: '600',
   },
   tagTypeList: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    gap: 8,
   },
   tagButton: {
-    minHeight: Q_UI.touchSize,
-    borderWidth: 1,
-    borderRadius: 12,
-    marginRight: 10,
-    marginBottom: 10,
+    minHeight: 36,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 18,
     justifyContent: 'center',
     alignItems: 'center',
   },
   tagButtonText: {
-    paddingLeft: 12,
-    paddingRight: 12,
-    paddingTop: 9,
-    paddingBottom: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    fontWeight: '500',
+  },
+  tagButtonTextActive: {
+    fontWeight: '700',
   },
 })

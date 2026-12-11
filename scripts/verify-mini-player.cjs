@@ -15,6 +15,7 @@ function renderPlayer() {
     '@/utils/hooks': { useKeyboard: () => ({ keyboardShown: false }) },
     './components/Pic': 'Pic', './components/Title': 'Title', './components/PlayInfo': 'PlayInfo', './components/ControlBtn': 'ControlBtn',
     '@/store/setting/hook': { useSettingValue: () => false },
+    '@/store/theme/hook': { useTheme: () => ({ isDark: false }) },
     '@/theme/ui': { Q_UI: { radius: { miniPlayer: 22 } } },
     '@/store/player/hook': { usePlayerMusicInfo: () => ({ id: 'test', pic: 'cover.jpg' }) },
     '@/components/common/GlassSurface': 'GlassSurface',

@@ -15,7 +15,7 @@ const summarize = (tasks: ReturnType<typeof getDownloadTasks>) => ({
   error: tasks.filter(task => task.status == 'error').length,
 })
 
-export default ({ compact = false }: { compact?: boolean }) => {
+export default ({ compact = false, gridCard = false }: { compact?: boolean, gridCard?: boolean }) => {
   const t = useI18n()
   const theme = useTheme()
   const [counts, setCounts] = useState(() => summarize(getDownloadTasks()))
@@ -28,6 +28,27 @@ export default ({ compact = false }: { compact?: boolean }) => {
       : counts.completed ? t('download_entry_completed', { count: counts.completed }) : t('download_entry_hint')
 
   if (compact) return <LibraryShortcut icon="download-2" label={t('download_entry')} accessibilityLabel={`${t('download_entry')}，${status}`} badge={counts.active ? counts.active > 99 ? '99+' : String(counts.active) : counts.error ? '!' : undefined} onPress={() => { setNavActiveId('download') }} />
+
+  if (gridCard) {
+    return (
+      <Button
+        pressScale={0.97}
+        accessibilityLabel={`${t('download_entry')}，${status}`}
+        onPress={() => { setNavActiveId('download') }}
+        style={[styles.gridCard, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}
+      >
+        <View style={[styles.gridIcon, { backgroundColor: theme['q-surface-tint'] }]}>
+          <Icon accessible={false} name="download-2" rawSize={20} color={theme['q-accent-text']} />
+        </View>
+        <Text size={15} color={theme['q-text-primary']} style={styles.gridTitle} numberOfLines={1}>
+          {t('download_entry')}
+        </Text>
+        <Text size={11} color={counts.active ? theme['q-accent-text'] : theme['q-text-secondary']} numberOfLines={1}>
+          {status}
+        </Text>
+      </Button>
+    )
+  }
 
   return <Button accessibilityLabel={`${t('download_entry')}，${status}`} onPress={() => { setNavActiveId('download') }} style={[styles.entry, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
     <View style={[styles.icon, { backgroundColor: theme['q-surface-tint'] }]}><Icon accessible={false} name="download-2" rawSize={21} color={theme['q-accent-text']} /></View>
@@ -43,4 +64,7 @@ const styles = StyleSheet.create({
   entry: { minHeight: 66, paddingHorizontal: 14, paddingVertical: 10, gap: 12, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center' },
   icon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   text: { flex: 1, minWidth: 0, gap: 3 },
+  gridCard: { flex: 1, minWidth: 0, minHeight: 102, paddingHorizontal: 14, paddingVertical: 14, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, justifyContent: 'space-between', gap: 6 },
+  gridIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 2 },
+  gridTitle: { fontWeight: '700' },
 })

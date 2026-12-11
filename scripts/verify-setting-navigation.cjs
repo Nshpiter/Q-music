@@ -80,3 +80,22 @@ test('失去前台或切换布局时撤销预览；无手势的返回键也只�
   send('progress', 0.3)
   assert.equal(calls.at(-1)[0], 'preview', '卸载时不启动新的回弹动画')
 })
+
+test('外置独立设置子页直接返回来源页面，不再回跳设置总览', () => {
+  const state = { lx: { settingActiveId: 'overview' } }
+  const context = { exports: {}, global: state, require: () => ({ useSyncExternalStore: (_listener, snapshot) => snapshot() }) }
+  const source = fs.readFileSync(path.join(__dirname, '../src/store/setting/navigation.ts'), 'utf8')
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, context)
+  const nav = context.exports
+
+  nav.selectSettingSection('backup', '', 'nav_love')
+  assert.equal(nav.useSettingSection(), 'backup')
+  assert.equal(nav.useStandaloneSettingReturn(), 'nav_love')
+  assert.equal(nav.consumeStandaloneSettingReturn(), 'nav_love')
+  assert.equal(nav.consumeStandaloneSettingReturn(), null)
+
+  nav.selectSettingSection('cloud', '', 'nav_songlist')
+  assert.equal(nav.useStandaloneSettingReturn(), 'nav_songlist')
+  nav.selectSettingSection('overview')
+  assert.equal(nav.useStandaloneSettingReturn(), null, '回到总览时自动清除外置来源标记')
+})

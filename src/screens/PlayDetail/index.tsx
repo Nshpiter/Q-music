@@ -14,6 +14,7 @@ import { ThemeContext } from '@/store/theme/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { getPlayerTheme } from '@/theme/playerAppearance'
 import { getStatusBarStyle } from '@/navigation/utils'
+import { configureSystemNavigationBar } from '@/utils/nativeModules/utils'
 import { SongActionsProvider } from './components/SongActions'
 
 export interface PagedPlayerProps {
@@ -27,15 +28,17 @@ export default ({ componentId }: { componentId: string }) => {
   const { wide } = useAdaptiveLayout()
   const baseTheme = useTheme()
   const layout = useSettingValue('playDetail.style.layout')
+  const hideNavigationBar = useSettingValue('theme.hideNavigationBar')
   const theme = useMemo(() => getPlayerTheme(baseTheme, layout), [baseTheme, layout])
   useEffect(() => {
     const background = layout == 'immersive' ? theme['q-playdetail-bg'] : theme['c-content-background']
     Navigation.mergeOptions(componentId, {
       statusBar: { style: getStatusBarStyle(theme.isDark) },
-      navigationBar: { backgroundColor: background },
+      navigationBar: { backgroundColor: 'transparent' },
       layout: { componentBackgroundColor: background },
     })
-  }, [componentId, theme, layout])
+    configureSystemNavigationBar(!theme.isDark, Boolean(hideNavigationBar))
+  }, [componentId, theme, layout, hideNavigationBar])
   useEffect(() => {
     setComponentId(COMPONENT_IDS.playDetail, componentId)
   // eslint-disable-next-line react-hooks/exhaustive-deps

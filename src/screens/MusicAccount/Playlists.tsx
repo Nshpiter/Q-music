@@ -8,8 +8,7 @@ import { Icon } from '@/components/common/Icon'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { confirmDialog } from '@/utils/tools'
-import { setActiveList } from '@/core/list'
-import { setNavActiveId } from '@/core/common'
+import { openPlaylistInTab } from '@/screens/Home/Views/Mylist/openPlaylist'
 import { getAccountPlaylists, openPlaylistSession, type AccountPlaylist, type PlaylistSession } from '@/core/musicAccount/playlists'
 import { findAccountList, syncAccountPlaylist } from '@/core/musicAccount/playlistSync'
 import type { MusicAccountProvider } from '@/core/musicAccount'
@@ -179,7 +178,7 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
       {message ? <Text accessibilityLiveRegion="polite" size={12} style={styles.feedback}>{message}</Text> : null}
       {error ? <View><Text accessibilityLiveRegion="polite" size={12} color={theme['q-text-secondary']} style={styles.feedback}>{error}</Text><View style={styles.actions}><Button disabled={busy} onPress={() => { void load() }} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button>{needsLogin ? <Button disabled={busy} onPress={onLogin} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('account_lists_relogin')}</Text></Button> : null}</View></View> : null}
       <View style={styles.actions}>
-        {lastListId ? <Button disabled={busy} style={styles.library} onPress={() => { setActiveList(lastListId); setNavActiveId('nav_love'); onOpenLibrary() }}><Text size={13} color={theme['q-accent-text']}>{t('account_lists_view')}</Text></Button> : null}
+        {lastListId ? <Button disabled={busy} style={styles.library} onPress={() => { openPlaylistInTab(lastListId); onOpenLibrary() }}><Text size={13} color={theme['q-accent-text']}>{t('account_lists_view')}</Text></Button> : null}
         <Button disabled={busy || loading || !selected.size} onPress={() => { void sync() }} style={[styles.submit, { backgroundColor: theme['q-accent'] }]}>
           {busy ? <ActivityIndicator size="small" color={theme['q-on-accent']} /> : null}<Text size={14} color={theme['q-on-accent']} style={styles.rowTitle}>{t(busy ? 'account_lists_syncing' : 'account_lists_submit', { count: selected.size })}</Text>
         </Button>

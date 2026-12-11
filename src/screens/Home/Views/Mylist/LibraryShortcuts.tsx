@@ -26,7 +26,7 @@ export default ({ onOpenList }: { onOpenList?: (id: string) => void }) => {
   const openHistory = () => { if (commonState.componentIds.home) pushPlayHistoryScreen(commonState.componentIds.home) }
   const openPlatforms = () => { if (commonState.componentIds.home) pushMusicAccountScreen(commonState.componentIds.home) }
   const openCloudLibrary = () => {
-    selectSettingSection('cloud')
+    selectSettingSection('cloud', '', commonState.navActiveId)
     setNavActiveId('nav_setting')
   }
   if (compactPhone) {

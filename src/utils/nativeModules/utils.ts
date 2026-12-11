@@ -28,8 +28,11 @@ export const readAudioHeader = async(url: string, signal?: AbortSignal): Promise
 let gestureBarTimer: ReturnType<typeof setTimeout> | undefined
 export const refreshGestureBarColor = () => {
   clearTimeout(gestureBarTimer)
-  // 等待导航和封面淡入结束，合并同一帧内的多次更新。
-  gestureBarTimer = setTimeout(() => { UtilsModule.refreshGestureBarColor() }, 450)
+  gestureBarTimer = setTimeout(() => { UtilsModule.refreshGestureBarColor?.() }, 120)
+}
+
+export const configureSystemNavigationBar = (lightBars: boolean, hideNavigationBar: boolean) => {
+  UtilsModule.configureSystemNavigationBar?.(lightBars, hideNavigationBar)
 }
 
 export const getSupportedAbis = UtilsModule.getSupportedAbis
@@ -89,7 +92,7 @@ export const onScreenStateChange = (handler: (state: 'ON' | 'OFF') => void): () 
   }
 }
 
-export const getWindowSize = async(): Promise<{ width: number, height: number }> => {
+export const getWindowSize = async(): Promise<{ width: number, height: number, navigationBarHeight?: number }> => {
   return UtilsModule.getWindowSize()
 }
 

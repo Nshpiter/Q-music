@@ -40,8 +40,8 @@ export default forwardRef<TagType, TagProps>(({ onTagChange }, ref) => {
     },
   }))
 
-  const handleShowList = () => {
-    global.app_event.showSonglistTagList(tagInfoRef.current.source, tagInfoRef.current.activeId)
+  const handleShowList = (anchor: { x: number, y: number, w: number, h: number }) => {
+    global.app_event.showSonglistTagList(tagInfoRef.current.source, tagInfoRef.current.activeId, anchor)
   }
 
   // const handleChangeTag: TagProps['onTagChange'] = (name, id) => {

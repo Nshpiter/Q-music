@@ -8,8 +8,26 @@ const { UtilsModule } = NativeModules
 
 const COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
   kg: [],
-  tx: ['https://y.qq.com', 'https://u.y.qq.com'],
+  tx: ['https://y.qq.com', 'https://u.y.qq.com', 'https://c6.y.qq.com'],
   wy: ['https://music.163.com'],
+}
+
+const CLEAR_COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
+  kg: [],
+  tx: [
+    'https://y.qq.com',
+    'https://u.y.qq.com',
+    'https://c.y.qq.com',
+    'https://c6.y.qq.com',
+    'https://ptlogin2.qq.com',
+    'https://xui.ptlogin2.qq.com',
+    'https://qq.com',
+  ],
+  wy: [
+    'https://music.163.com',
+    'https://interface.music.163.com',
+    'https://163.com',
+  ],
 }
 
 /** 从 "k1=v1; k2=v2" 形式的 cookie 字符串解析出键值对 */
@@ -57,7 +75,7 @@ export const isNeteaseLoginCookieValid = (cookies: Record<string, string>): bool
 
 export const clearProviderCookies = async(provider: MusicAccountProvider) => {
   if (provider == 'tx') await clearQQImportedCookies()
-  for (const url of COOKIE_URLS[provider]) {
+  for (const url of CLEAR_COOKIE_URLS[provider]) {
     await UtilsModule.clearWebCookie(url)
   }
 }

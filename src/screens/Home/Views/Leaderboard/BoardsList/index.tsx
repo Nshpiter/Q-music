@@ -6,6 +6,9 @@ import { type BoardItem } from '@/store/leaderboard/state'
 
 
 export interface BoardsListProps {
+  inSheet?: boolean
+  initialList?: BoardItem[]
+  initialActiveId?: string
   onBoundChange: (listId: string) => void
   onPlay: (listId: string) => void
   onCollect: (listId: string, name: string) => void
@@ -14,7 +17,7 @@ export interface BoardsListType {
   setList: (list: BoardItem[], activeId: string) => void
 }
 
-export default forwardRef<BoardsListType, BoardsListProps>(({ onBoundChange, onPlay, onCollect }, ref) => {
+export default forwardRef<BoardsListType, BoardsListProps>(({ inSheet = false, initialList, initialActiveId, onBoundChange, onPlay, onCollect }, ref) => {
   const listRef = useRef<ListType>(null)
   const listMenuRef = useRef<ListMenuType>(null)
 
@@ -33,9 +36,12 @@ export default forwardRef<BoardsListType, BoardsListProps>(({ onBoundChange, onP
   }
 
   return (
-    <View style={styles.container}>
+    <View style={inSheet ? styles.sheetContainer : styles.container}>
       <List
         ref={listRef}
+        inSheet={inSheet}
+        initialList={initialList}
+        initialActiveId={initialActiveId}
         onBoundChange={onBoundChange}
         onShowMenu={handleShowMenu} />
       <ListMenu
@@ -51,7 +57,14 @@ export default forwardRef<BoardsListType, BoardsListProps>(({ onBoundChange, onP
 
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
+    minHeight: 0,
     flexGrow: 1,
     flexShrink: 1,
+  },
+  sheetContainer: {
+    flexGrow: 0,
+    flexShrink: 1,
+    minHeight: 0,
   },
 })

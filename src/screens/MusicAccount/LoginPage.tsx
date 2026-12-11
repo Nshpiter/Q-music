@@ -15,7 +15,14 @@ import { isWechatLoginPage, getWechatAppUrl, getWechatQrScript } from '@/core/mu
 
 
 // 独立挂载每个平台，避免切换账号页时遗留网页历史、加载状态或回跳计时器。
-const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[provider], onDailyKey }: { provider: MusicAccountProvider, connected: boolean, onConnected: () => void, initialUrl?: string, onDailyKey?: (key: string) => void }) => {
+const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[provider], onDailyKey, onVerifyNow }: {
+  provider: MusicAccountProvider
+  connected: boolean
+  onConnected: () => void
+  initialUrl?: string
+  onDailyKey?: (key: string) => void
+  onVerifyNow?: () => Promise<void> | void
+}) => {
   const theme = useTheme()
   const t = useI18n()
   const [url, setUrl] = useState<string>(initialUrl)
@@ -24,6 +31,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
   const [appError, setAppError] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [authorization, setAuthorization] = useState<'idle' | 'pending' | 'expired' | 'unavailable'>('idle')
+  const [verifying, setVerifying] = useState(false)
   const webview = useRef<WebView<WebViewProps>>(null)
   const active = useRef(true)
   const awaitingQQ = useRef(false)
@@ -206,6 +214,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
         source={{ uri: url }}
         style={styles.webview}
         originWhitelist={['*']}
+        injectedJavaScriptBeforeContentLoaded={onDailyKey ? QQ_DAILY_BRIDGE : undefined}
         userAgent={onDailyKey ? QQ_DAILY_USER_AGENT : 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'}
         onShouldStartLoadWithRequest={request => {
           if (isQQCallback(request.url)) {
@@ -283,8 +292,39 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
       </View> : null}
     </View>
     <View style={styles.footer}>
-      <Text size={11} color={theme['q-text-secondary']} style={styles.tip}>{t(onDailyKey ? 'daily_authorization_tip' : 'setting_music_account_tip')}</Text>
-      <Button onPress={retry} accessibilityLabel={t('list_retry')} style={styles.refresh}><Icon accessible={false} name="available_updates" size={18} color={theme['q-text-secondary']} /></Button>
+      {!onDailyKey && !connected && Boolean(onVerifyNow) ? (
+        <View style={styles.verifyRow}>
+          <Button
+            disabled={verifying}
+            onPress={() => {
+              if (verifying || !onVerifyNow) return
+              setVerifying(true)
+              void Promise.resolve(onVerifyNow()).finally(() => {
+                if (active.current) setVerifying(false)
+              })
+            }}
+            style={[styles.verifyBtn, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-accent'] }]}
+          >
+            {verifying ? <ActivityIndicator size="small" color={theme['q-accent']} /> : null}
+            <Text size={12.5} color={theme['q-accent-text']} style={{ fontWeight: '700' }}>
+              {verifying ? '正在验证登录状态…' : '我已登录，立即验证'}
+            </Text>
+          </Button>
+          <Button
+            onPress={retry}
+            accessibilityLabel={t('list_retry')}
+            style={[styles.refreshPill, { borderColor: theme['q-outline'], backgroundColor: theme['q-surface-raised'] }]}
+          >
+            <Icon accessible={false} name="available_updates" size={18} color={theme['q-text-secondary']} />
+          </Button>
+        </View>
+      ) : null}
+      <View style={styles.footerTipRow}>
+        <Text size={11} color={theme['q-text-secondary']} style={styles.tip}>{t(onDailyKey ? 'daily_authorization_tip' : 'setting_music_account_tip')}</Text>
+        {Boolean(onDailyKey) || connected || !onVerifyNow ? (
+          <Button onPress={retry} accessibilityLabel={t('list_retry')} style={styles.refresh}><Icon accessible={false} name="available_updates" size={18} color={theme['q-text-secondary']} /></Button>
+        ) : null}
+      </View>
     </View>
   </View>
 }
@@ -305,7 +345,11 @@ const styles = StyleSheet.create({
   notice: { paddingHorizontal: 16, paddingBottom: 10, lineHeight: 18 },
   authNotice: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 8, gap: 10 },
   authText: { flex: 1, lineHeight: 18 },
-  footer: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, paddingVertical: 8 },
+  footer: { paddingHorizontal: 14, paddingTop: 8, paddingBottom: 10, gap: 6 },
+  verifyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  verifyBtn: { flex: 1, minHeight: 38, borderRadius: 19, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 14 },
+  refreshPill: { width: 38, height: 38, borderRadius: 19, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
+  footerTipRow: { flexDirection: 'row', alignItems: 'center' },
   tip: { flex: 1, lineHeight: 16 },
-  refresh: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  refresh: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 })

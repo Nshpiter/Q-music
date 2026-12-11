@@ -8,12 +8,11 @@ import Image from '@/components/common/Image'
 import { useCallback } from 'react'
 import { setLoadErrorPicUrl, setMusicInfo } from '@/core/player/playInfo'
 import { useTheme } from '@/store/theme/hook'
-import { Q_UI } from '@/theme/ui'
 import Button from '@/components/common/Button'
 import { useTrackChangeAnimation } from '@/components/player/useTrackChangeAnimation'
 import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 
-const PIC_HEIGHT = 34
+const PIC_HEIGHT = 41
 
 const styles = StyleSheet.create({
   button: {
@@ -22,13 +21,13 @@ const styles = StyleSheet.create({
     height: PIC_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: Q_UI.radius.item,
+    borderRadius: 11,
     overflow: 'hidden',
   },
   image: {
     width: PIC_HEIGHT,
     height: PIC_HEIGHT,
-    borderRadius: Q_UI.radius.item,
+    borderRadius: 11,
     borderWidth: 1,
   },
 })
@@ -77,7 +76,12 @@ export default ({ isHome, onOpenDetail }: { isHome: boolean, onOpenDetail?: () =
         <Image
           url={musicInfo.pic}
           nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_pic}
-          style={{ ...styles.image, width: size, height: size, borderColor: theme['q-outline'] }}
+          style={{
+            ...styles.image,
+            width: size,
+            height: size,
+            borderColor: theme.isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.72)',
+          }}
           onError={handleError}
         />
       </Animated.View>

@@ -75,8 +75,7 @@ export async function pushHomeScreen() {
                 backgroundColor: 'transparent',
               },
               navigationBar: {
-                // visible: false,
-                backgroundColor: theme['c-content-background'],
+                backgroundColor: 'transparent',
               },
               layout: {
                 componentBackgroundColor: theme['c-content-background'],
@@ -140,8 +139,7 @@ export function pushPlayDetailScreen(componentId: string, skipAnimation = false)
             backgroundColor: 'transparent',
           },
           navigationBar: {
-            // visible: false,
-            backgroundColor: theme['c-content-background'],
+            backgroundColor: 'transparent',
           },
           layout: {
             componentBackgroundColor: theme['c-content-background'],
@@ -197,8 +195,7 @@ export function pushSonglistDetailScreen(componentId: string, info: ListInfoItem
             backgroundColor: 'transparent',
           },
           navigationBar: {
-            // visible: false,
-            backgroundColor: theme['c-content-background'],
+            backgroundColor: 'transparent',
           },
           layout: {
             componentBackgroundColor: theme['c-content-background'],
@@ -330,28 +327,35 @@ export function pushCommentScreen(componentId: string) {
             backgroundColor: 'transparent',
           },
           navigationBar: {
-            // visible: false,
-            backgroundColor: theme['c-content-background'],
+            backgroundColor: 'transparent',
           },
           layout: {
             componentBackgroundColor: theme['c-content-background'],
           },
           animations: {
             push: {
+              waitForRender: true,
               content: {
-                translationX: {
-                  from: windowSizeTools.getSize().width,
+                translationY: {
+                  from: windowSizeTools.getSize().height,
                   to: 0,
-                  duration: 300,
+                  duration: 360,
+                  interpolation: { type: 'fastOutSlowIn' },
+                },
+                alpha: {
+                  from: 0.72,
+                  to: 1,
+                  duration: 240,
                 },
               },
             },
             pop: {
               content: {
-                translationX: {
+                translationY: {
                   from: 0,
-                  to: windowSizeTools.getSize().width,
+                  to: windowSizeTools.getSize().height,
                   duration: 300,
+                  interpolation: { type: 'fastOutSlowIn' },
                 },
               },
             },
@@ -383,7 +387,7 @@ export function pushMusicAccountScreen(componentId: string, initialProvider: 'tx
             backgroundColor: 'transparent',
           },
           navigationBar: {
-            backgroundColor: theme['c-content-background'],
+            backgroundColor: 'transparent',
           },
           layout: {
             componentBackgroundColor: theme['c-content-background'],
@@ -402,7 +406,7 @@ export function pushPlayHistoryScreen(componentId: string) {
       options: {
         topBar: { visible: false, height: 0 },
         statusBar: { drawBehind: true, visible: true, style: getStatusBarStyle(theme.isDark), backgroundColor: 'transparent' },
-        navigationBar: { backgroundColor: theme['c-content-background'] },
+        navigationBar: { backgroundColor: 'transparent' },
         layout: { componentBackgroundColor: theme['c-content-background'] },
       },
     },

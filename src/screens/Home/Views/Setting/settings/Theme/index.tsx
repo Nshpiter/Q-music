@@ -9,6 +9,7 @@ import BlurLevel from './BlurLevel'
 import IsFontShadow from './IsFontShadow'
 import PerformanceMode from './PerformanceMode'
 import LiquidGlass from './LiquidGlass'
+import HideNavigationBar from './HideNavigationBar'
 // import { useI18n } from '@/lang/i18n'
 
 export default memo(() => {
@@ -19,6 +20,7 @@ export default memo(() => {
       <IsHideBgDark />
       <IsDynamicBg />
       <LiquidGlass />
+      <HideNavigationBar />
       <BlurLevel />
       <PerformanceMode />
       <IsFontShadow />

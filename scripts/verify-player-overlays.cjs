@@ -28,7 +28,7 @@ function harness(file, more = {}, globals = {}) {
       Animated: { View: 'AnimatedView', Value: class { stopAnimation() {} setValue() {} interpolate() {} }, spring: () => ({ start() {} }) },
     },
     'react-native-navigation': { Navigation: { events: () => ({ registerComponentDidDisappearListener: fn => { listeners.set('page', fn); return { remove: () => listeners.delete('page') } } }) } },
-    '@/store/common/hook': { useStatusbarHeight: () => 24 },
+    '@/store/common/hook': { useStatusbarHeight: () => 24, useNavigationBarHeight: () => 0 },
     '@/utils/useMotion': { useMotion: () => true },
     '@/theme/ui': { Q_UI: { motion: { settle: {}, press: {} } } },
     './DockInset': { DockInsetContext: { Provider: 'Provider' } },

@@ -13,6 +13,7 @@ import { useKeyboard } from '@/utils/hooks'
 import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 import { useInteractionMotion } from '@/utils/useMotion'
 import { clamp, floatingBounds, floatingPosition, snapFloatingPosition } from '@/utils/floatingNavigation'
+import { useStandaloneSettingReturn } from '@/store/setting/navigation'
 import { MOBILE_NAV } from './BottomNav'
 
 export default ({ bottomInset }: { bottomInset: number }) => {
@@ -107,7 +108,9 @@ export default ({ bottomInset }: { bottomInset: number }) => {
   // 事件仅在布局或动效偏好变化时重建，拖动期间不触发 React 更新。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [size, panelHeight, panelWidth, motion, side, offset])
-  const active = MOBILE_NAV.find(item => item.id == activeId || (item.id == 'nav_love' && (activeId == 'download' || activeId == 'nav_setting'))) ?? MOBILE_NAV[0]
+  const standaloneReturn = useStandaloneSettingReturn()
+  const resolvedActiveId = activeId == 'nav_setting' && standaloneReturn ? standaloneReturn : activeId
+  const active = MOBILE_NAV.find(item => item.id == resolvedActiveId || (item.id == 'nav_love' && (resolvedActiveId == 'download' || resolvedActiveId == 'nav_setting'))) ?? MOBILE_NAV[0]
   return <View pointerEvents="box-none" style={[styles.area, { top: statusBarHeight + 60, bottom: bottomInset + 12 }]} onLayout={event => {
     const { width, height } = event.nativeEvent.layout
     setSize(previous => previous.width == width && previous.height == height ? previous : { width, height })

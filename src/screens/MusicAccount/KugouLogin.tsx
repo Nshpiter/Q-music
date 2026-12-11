@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, Image, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
+import Clipboard from '@react-native-clipboard/clipboard'
 import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
+import { invalidateMusicAccountProfile, invalidateMusicAccountVerification, notifyMusicAccountChange } from '@/core/musicAccount'
 import { kugouApi, saveKugouSession } from '@/core/musicAccount/kugou'
 import type { KugouQr } from '@/core/musicAccount/kugouApi'
 import Input from '@/components/common/Input'
@@ -57,7 +59,12 @@ export default ({ onConnected }: { onConnected: () => void }) => {
           if (!active) return
           if (result.status == 'expired') { setMessage('二维码已过期，请刷新'); return }
           if (result.session) {
-            try { await saveKugouSession(result.session) } catch {
+            try {
+              await saveKugouSession(result.session)
+              invalidateMusicAccountVerification('kg')
+              invalidateMusicAccountProfile('kg')
+              notifyMusicAccountChange('kg')
+            } catch {
               if (active) setMessage('凭证保存失败，请确认已安装最新版后重试')
               return
             }
@@ -77,16 +84,19 @@ export default ({ onConnected }: { onConnected: () => void }) => {
     return () => { active = false; controller.abort(); clearTimeout(timer) }
   }, [revision, onConnected, method])
 
-  const connectCookie = async() => {
+  const connectCookie = async(overrideText?: string) => {
     if (savingRef.current) return
     savingRef.current = true
     setSaving(true)
-    const selected = credential
+    const selected = (overrideText ?? credential).trim()
     try {
       const session = parseKugouLoginInput(selected, toMD5(`qmusic:${Date.now()}:${Math.random()}`))
       await kugouApi.getPlaylists(session)
       if (!mounted.current) return
       await saveKugouSession(session)
+      invalidateMusicAccountVerification('kg')
+      invalidateMusicAccountProfile('kg')
+      notifyMusicAccountChange('kg')
       if (!mounted.current) return
       setCredential('')
       setMessage('登录成功')
@@ -105,9 +115,18 @@ export default ({ onConnected }: { onConnected: () => void }) => {
       {(['qr', 'cookie'] as const).map(value => <Button key={value} disabled={saving} accessibilityState={{ selected: value == method }} onPress={() => { setMethod(value); setMessage('') }} style={[styles.refresh, { backgroundColor: method == value ? theme['q-surface-tint'] : 'transparent' }]}><Text color={theme['q-accent-text']}>{value == 'qr' ? '扫码登录' : 'Cookie 登录'}</Text></Button>)}
     </View>
     {method == 'cookie' ? <View style={{ alignSelf: 'stretch', gap: 12, marginTop: 16 }}>
-      <Input secureTextEntry value={credential} onChangeText={setCredential} autoCapitalize="none" autoCorrect={false} editable={!saving} placeholder="userid=…; token=…; mid=…" accessibilityLabel="酷狗登录凭证" />
+      <Button disabled={saving} onPress={() => {
+        void Clipboard.getString().then(clip => {
+          const text = clip.trim()
+          if (!mounted.current) return
+          if (!text) { setMessage('剪贴板为空，请先复制酷狗凭证'); return }
+          setCredential(text)
+          void connectCookie(text)
+        }).catch(() => { if (mounted.current) setMessage('无法读取剪贴板，请手动粘贴') })
+      }} style={[styles.refresh, { backgroundColor: theme['q-accent'] }]}><Text style={{ fontWeight: '600' }} color={theme['q-on-accent']}>{saving ? '正在验证…' : '从剪贴板一键粘贴并登录'}</Text></Button>
+      <Input secureTextEntry value={credential} onChangeText={setCredential} autoCapitalize="none" autoCorrect={false} editable={!saving} placeholder="userid=…; token=…; mid=…" accessibilityLabel="酷狗登录凭证" clearBtn />
       <Text size={12} color={theme['q-text-secondary']}>支持 Cookie 或包含 userId、token 的 JSON。仅向酷狗官方验证，不会上传到其他服务。</Text>
-      <Button disabled={saving || !credential.trim()} onPress={() => { void connectCookie() }} style={[styles.refresh, { backgroundColor: theme['q-surface-tint'] }]}><Text color={theme['q-accent-text']}>{saving ? '正在验证…' : '验证并登录'}</Text></Button>
+      <Button disabled={saving || !credential.trim()} onPress={() => { void connectCookie() }} style={[styles.refresh, { backgroundColor: theme['q-surface-tint'] }]}><Text style={{ fontWeight: '600' }} color={theme['q-accent-text']}>{saving ? '正在验证…' : '验证并登录'}</Text></Button>
     </View> : <>
     <View style={[styles.code, { width: size, height: size }]}>
       {qr ? <Image source={{ uri: qr.image }} style={{ width: size, height: size }} resizeMode="contain" accessibilityLabel="酷狗音乐登录二维码" /> : <ActivityIndicator color={theme['q-accent']} />}

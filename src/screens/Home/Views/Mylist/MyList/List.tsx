@@ -60,7 +60,20 @@ const ListItem = memo(({ catalog, item, index, activeId, onPress, onShowMenu, so
   }
 
   return (
-    <View style={{ ...styles.listItem, minHeight: catalog ? 80 : ITEM_HEIGHT, backgroundColor: active ? theme['q-surface-tint'] : 'transparent', borderRadius: 14, marginHorizontal: 8 }}>
+    <View
+      style={[
+        styles.listItem,
+        {
+          minHeight: catalog ? 76 : ITEM_HEIGHT,
+          backgroundColor: catalog ? theme['q-surface-raised'] : (active ? theme['q-surface-tint'] : 'transparent'),
+          borderRadius: catalog ? 16 : 14,
+          marginHorizontal: catalog ? 14 : 8,
+          marginBottom: catalog ? 8 : 0,
+          borderWidth: catalog ? StyleSheet.hairlineWidth : 0,
+          borderColor: theme['q-outline'],
+        },
+      ]}
+    >
       {active ? <View style={{ position: 'absolute', left: 0, top: 16, bottom: 16, width: 3, borderRadius: 2, backgroundColor: theme['q-accent'] }} /> : null}
       <Button
         accessibilityLabel={getPlaylistLabel(item)}
@@ -116,7 +129,8 @@ export default ({ onShowMenu, sorting = false, catalog = false, header, onSelect
   const dockInset = useDockInset()
   const allList = useMyList()
   const [category, setCategory] = useState('all')
-  const categories = ['all', 'local', 'tx', 'wy', 'kg']
+  const hasBili = allList.some(item => getPlaylistSource(item) == 'bi')
+  const categories = hasBili ? ['all', 'local', 'tx', 'wy', 'kg', 'bi'] : ['all', 'local', 'tx', 'wy', 'kg']
   const visibleList = sorting || category == 'all' ? allList : allList.filter(item => (getPlaylistSource(item) ?? 'local') == category)
   const data = catalog ? visibleList : allList
   const activeListId = useActiveListId()
@@ -191,9 +205,9 @@ export default ({ onShowMenu, sorting = false, catalog = false, header, onSelect
       onScroll={handleScroll}
       style={styles.container}
       data={data}
-      ListHeaderComponent={<>{header}{catalog && !sorting ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingBottom: 12 }}>
-        {categories.map(id => <Button key={id} pressScale={0.96} accessibilityRole="tab" accessibilityState={{ selected: category == id }} onPress={() => { setCategory(id) }} style={{ minHeight: 44, paddingHorizontal: 14, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: category == id ? theme['q-accent'] : theme['q-outline'], overflow: 'hidden', justifyContent: 'center', backgroundColor: theme[category == id ? 'q-surface-tint' : 'q-surface-raised'] }}>
-          <Text size={12} color={theme[category == id ? 'q-accent-text' : 'q-text-secondary']} style={{ fontWeight: category == id ? '600' : '400' }}>{id == 'all' ? t('library_all') : id == 'local' ? t('playlist_local') : SOURCE_LOGOS[id].label}</Text>
+      ListHeaderComponent={<>{header}{catalog && !sorting ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, gap: 8, paddingTop: 12, paddingBottom: 12 }}>
+        {categories.map(id => <Button key={id} pressScale={0.96} accessibilityRole="tab" accessibilityState={{ selected: category == id }} onPress={() => { setCategory(id) }} style={{ minHeight: 34, paddingHorizontal: 14, borderRadius: 17, borderWidth: StyleSheet.hairlineWidth, borderColor: category == id ? theme['q-accent'] : theme['q-outline'], overflow: 'hidden', justifyContent: 'center', backgroundColor: theme[category == id ? 'q-surface-tint' : 'q-surface-raised'] }}>
+          <Text size={12} color={theme[category == id ? 'q-accent-text' : 'q-text-secondary']} style={{ fontWeight: category == id ? '700' : '500' }}>{id == 'all' ? t('library_all') : id == 'local' ? t('playlist_local') : (SOURCE_LOGOS[id]?.label ?? t('source_real_bi'))}</Text>
         </Button>)}
       </ScrollView> : null}</>}
       ListEmptyComponent={<Text size={13} color={theme['q-text-secondary']} style={{ padding: 28, textAlign: 'center' }}>{t('library_category_empty')}</Text>}

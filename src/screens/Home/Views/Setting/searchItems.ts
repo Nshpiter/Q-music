@@ -60,6 +60,8 @@ import Control52 from './AccountEntry'
 import PredictiveBack from './settings/Basic/PredictiveBack'
 import LargeScreenNavigation from './settings/Basic/LargeScreenNavigation'
 import LiquidGlass from './settings/Theme/LiquidGlass'
+import HideNavigationBar from './settings/Theme/HideNavigationBar'
+import StartupPage from './settings/Basic/StartupPage'
 import LyricDesktop from './settings/LyricDesktop'
 
 interface SettingSearchItem {
@@ -77,6 +79,8 @@ export const SETTINGS_SEARCH_ITEMS: SettingSearchItem[] = [
   { id: 'Player/PlaybackFallback', title: 'playback_fallback_title', section: 'player', keywords: '智能 换源 降级 降音质 跨平台 平台优先级 策略 順序 換源 降級 音質 fallback quality priority', component: PlaybackFallback },
   { id: 'LyricDesktop', title: 'setting_lyric_desktop', section: 'lyrics', keywords: '悬浮歌词 桌面歌词 懸浮歌詞 桌面歌詞 overlay floating lyric', component: LyricDesktop, standalone: true },
   { id: 'Theme/LiquidGlass', title: 'setting_liquid_glass', section: 'appearance', keywords: '液态玻璃 液態玻璃 底栏 底欄 迷你 播放条 卡顿 卡頓 性能 glass blur performance', component: LiquidGlass },
+  { id: 'Theme/HideNavigationBar', title: 'setting_hide_navigation_bar', section: 'appearance', keywords: '小白条 底部 导航条 手势条 隐藏 透明 沉浸 小白條 導航列 手勢 隱藏 gesture navigation bar pill hide', component: HideNavigationBar },
+  { id: 'Basic/StartupPage', title: 'setting_basic_startup_page', section: 'basic', keywords: '启动 首页 默认页面 打开 发现 歌单 搜索 我的 上次 啟動 首頁 預設 startup default home page', component: StartupPage },
   { id: 'Basic/PredictiveBack', title: 'setting_predictive_back', section: 'appearance', keywords: '预测性返回 預測性返回 手势 返回 跟手 回弹 动画 手勢 動畫 gesture predictive back', component: PredictiveBack },
   { id: 'Accounts', title: 'setting_accounts_entry', section: 'basic', keywords: 'QQ 微信 网易云 酷狗 登录 歌单 平台 賬號 登入 網易雲 賬戶 微信 account login kugou netease', component: Control52, standalone: true },
   { id: 'Download', title: 'download_directory', section: 'download', keywords: '目录 路径 保存位置 下载位置 下载路径 下载目录 下载文件夹 存储 下载 資料夾 下載 儲存 目錄 storage folder path location', component: Control0, standalone: true },

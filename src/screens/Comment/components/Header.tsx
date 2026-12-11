@@ -31,9 +31,9 @@ export default memo(({ musicInfo }: {
       <StatusBar />
       <View style={{ ...styles.container }}>
         <IconButton
-          name="chevron-left"
+          name="chevron-down"
           accessibilityLabel={t('back')}
-          iconSize={20}
+          iconSize={22}
           size={Math.max(HEADER_HEIGHT, Q_UI.touchSize)}
           variant="plain"
           expandHitSlop={false}

@@ -1,9 +1,7 @@
 import { memo, useMemo } from 'react'
 
-import { StyleSheet, View } from 'react-native'
-
 import SubTitle from '../../components/SubTitle'
-import CheckBox from '@/components/common/CheckBox'
+import OptionGroup from '../../components/OptionGroup'
 import { useSettingValue } from '@/store/setting/hook'
 import { useI18n } from '@/lang'
 import { updateSetting } from '@/core/common'
@@ -14,51 +12,17 @@ const setSourceNameType = (type: SourceNameType) => {
   updateSetting({ 'common.sourceNameType': type })
 }
 
-
-const useActive = (type: SourceNameType) => {
-  const sourceNameType = useSettingValue('common.sourceNameType')
-  const isActive = useMemo(() => sourceNameType == type, [sourceNameType, type])
-  return isActive
-}
-
-const Item = ({ id, name }: {
-  id: SourceNameType
-  name: string
-}) => {
-  const isActive = useActive(id)
-  // const [toggleCheckBox, setToggleCheckBox] = useState(false)
-  return <CheckBox marginBottom={3} check={isActive} label={name} onChange={() => { setSourceNameType(id) }} need />
-}
-
 export default memo(() => {
   const t = useI18n()
-  const list = useMemo(() => {
-    return [
-      {
-        id: 'real',
-        name: t('setting_basic_sourcename_real'),
-      },
-      {
-        id: 'alias',
-        name: t('setting_basic_sourcename_alias'),
-      },
-    ] as const
-  }, [t])
+  const sourceNameType = useSettingValue('common.sourceNameType')
+  const items = useMemo(() => [
+    { value: 'real' as const, label: t('setting_basic_sourcename_real') },
+    { value: 'alias' as const, label: t('setting_basic_sourcename_alias') },
+  ], [t])
 
   return (
     <SubTitle title={t('setting_basic_sourcename')}>
-      <View style={styles.list}>
-        {
-          list.map(({ id, name }) => <Item name={name} id={id} key={id} />)
-        }
-      </View>
+      <OptionGroup columns={2} value={sourceNameType} onChange={setSourceNameType} items={items} />
     </SubTitle>
   )
-})
-
-const styles = StyleSheet.create({
-  list: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
 })

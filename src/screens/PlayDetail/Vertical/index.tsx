@@ -14,6 +14,7 @@ import useLyricPager from '../useLyricPager'
 import type { PagedPlayerProps } from '../index'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
+import { useNavigationBarHeight } from '@/store/common/hook'
 import { useI18n } from '@/lang'
 import Button from '@/components/common/Button'
 import { useMotion } from '@/utils/useMotion'
@@ -39,6 +40,7 @@ const PageDot = ({ active }: { active: boolean }) => {
 
 export default memo(({ componentId, page: pageIndex, onPageChange }: PagedPlayerProps) => {
   const t = useI18n()
+  const navBarHeight = useNavigationBarHeight()
   const pagerViewRef = useRef<PagerView>(null)
   const { lyricVisible, onPageScrollStateChanged } = useLyricPager(pageIndex)
   useKeepLyricsAwake(pageIndex == 1)
@@ -47,7 +49,7 @@ export default memo(({ componentId, page: pageIndex, onPageChange }: PagedPlayer
     <>
       <PlayBg lyricActive={pageIndex == 1} />
       <Header />
-      <View style={styles.container}>
+      <View style={[styles.container, navBarHeight > 0 && { paddingBottom: Math.max(0, navBarHeight - 4) }]}>
         <PagerView
           ref={pagerViewRef}
           initialPage={pageIndex}

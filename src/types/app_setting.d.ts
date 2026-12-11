@@ -89,6 +89,7 @@ declare global {
       'common.floatingNavigationAutoCollapse': boolean
       'common.carShowExitBtn': boolean
       'common.predictiveBack': boolean
+      'common.startupPage': 'nav_discover' | 'nav_songlist' | 'nav_search' | 'nav_love' | 'last'
 
       /**
        * 主题id
@@ -130,6 +131,8 @@ declare global {
       'theme.performanceMode': boolean
       /** 液态玻璃独立开关；默认使用轻量材质。 */
       'theme.liquidGlass': boolean
+      /** 是否隐藏系统底部手势小白条 */
+      'theme.hideNavigationBar': boolean
 
       /**
        * 毛玻璃强度：清晰/平衡/沉浸

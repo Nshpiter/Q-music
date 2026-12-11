@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, useRef, forwardRef, useImperativeHandle } from 'react'
 import { ScrollView } from 'react-native'
-import { useDockInset } from '@/components/common/DockInset'
 
 import { createStyle } from '@/utils/tools'
 import TagGroup, { type TagGroupProps } from './TagGroup'
@@ -8,9 +7,11 @@ import { useI18n } from '@/lang'
 import { type TagInfo, type Source } from '@/store/songlist/state'
 import { getTags } from '@/core/songlist'
 import ContentState, { type ContentStatus } from '@/components/common/ContentState'
-// import { BorderWidths } from '@/theme'
 
 export interface ListProps {
+  source?: Source
+  activeId?: string
+  visible?: boolean
   onTagChange: TagGroupProps['onTagChange']
 }
 
@@ -18,14 +19,12 @@ export interface ListType {
   loadTag: (source: Source, activeId: string) => void
 }
 
-export default forwardRef<ListType, ListProps>(({ onTagChange }, ref) => {
-  const dockInset = useDockInset()
-  // const theme = useTheme()
-  const [activeId, setActiveId] = useState('')
+export default forwardRef<ListType, ListProps>(({ source: propSource, activeId: propActiveId, visible = true, onTagChange }, ref) => {
+  const [activeId, setActiveId] = useState(propActiveId ?? '')
   const [list, setList] = useState<TagInfo['tags']>([])
   const t = useI18n()
   const prevSource = useRef('')
-  const sourceRef = useRef<Source>('kw')
+  const sourceRef = useRef<Source>(propSource ?? 'kw')
   const requestIdRef = useRef(0)
   const [status, setStatus] = useState<ContentStatus | 'idle'>('idle')
 
@@ -60,6 +59,12 @@ export default forwardRef<ListType, ListProps>(({ onTagChange }, ref) => {
     })
   }, [t])
 
+  useEffect(() => {
+    if (visible && propSource) {
+      loadTag(propSource, propActiveId ?? '')
+    }
+  }, [visible, propSource, propActiveId, loadTag])
+
   useImperativeHandle(ref, () => ({
     loadTag(source, id) {
       loadTag(source, id)
@@ -68,7 +73,7 @@ export default forwardRef<ListType, ListProps>(({ onTagChange }, ref) => {
 
 
   return (
-    <ScrollView style={{ flex: 1, marginBottom: dockInset }} contentContainerStyle={styles.tagContainer} keyboardShouldPersistTaps="always">
+    <ScrollView style={styles.scrollView} contentContainerStyle={styles.tagContainer} keyboardShouldPersistTaps="always">
         {status == 'loading' ? <ContentState status="loading" /> : null}
         {status == 'error' ? <ContentState status="error" onRetry={() => { loadTag(sourceRef.current, activeId, true) }} /> : null}
         {
@@ -88,9 +93,14 @@ export default forwardRef<ListType, ListProps>(({ onTagChange }, ref) => {
 
 
 const styles = createStyle({
+  scrollView: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
   tagContainer: {
-    paddingTop: 15,
-    paddingLeft: 15,
-    paddingBottom: 15,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 14,
+    minHeight: 140,
   },
 })

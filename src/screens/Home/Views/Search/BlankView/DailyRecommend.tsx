@@ -1,5 +1,7 @@
 import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
+import SourceLogo from '@/components/SourceLogo'
+import { verifyMusicAccountConnection } from '@/core/musicAccount'
 import { getAccountDaily, getDailyProvider, setDailyProvider, type DailyRecommendation, type DailyProvider } from '@/core/musicAccount/daily'
 
 import { useNavigationComponentDidAppear } from '@/navigation'
@@ -15,7 +17,7 @@ import { useTheme } from '@/store/theme/hook'
 import { Q_TOUCH_HIT_SLOP, Q_UI } from '@/theme/ui'
 import { createStyle, toast } from '@/utils/tools'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AppState, FlatList, InteractionManager, Modal, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native'
+import { AppState, FlatList, InteractionManager, Modal, SafeAreaView, StyleSheet, View } from 'react-native'
 import { Icon } from '@/components/common/Icon'
 import DailyArtwork from './DailyArtwork'
 import ModalBackHandler from '@/components/common/ModalBackHandler'
@@ -45,7 +47,16 @@ export default () => {
   const [detailVisible, setDetailVisible] = useState(false)
   const [settingsVisible, setSettingsVisible] = useState(false)
   const [startingPlayback, setStartingPlayback] = useState(false)
+  const [connectedMap, setConnectedMap] = useState<Record<DailyProvider, boolean>>({ tx: false, wy: false, kg: false })
   const playbackPending = useRef(false)
+
+  const refreshConnections = useCallback(() => {
+    void Promise.all((['tx', 'wy', 'kg'] as const).map(async p => [p, await verifyMusicAccountConnection(p)] as const)).then(rows => {
+      if (!isUnmountedRef.current) {
+        setConnectedMap(Object.fromEntries(rows) as Record<DailyProvider, boolean>)
+      }
+    }).catch(() => {})
+  }, [])
 
   const load = useCallback(async(source: DailyProvider, force = false) => {
     if (!force && pendingSource.current == source && request.current && !request.current.signal.aborted) return
@@ -83,6 +94,7 @@ export default () => {
   }, [])
   useEffect(() => {
     isUnmountedRef.current = false
+    refreshConnections()
     void getDailyProvider().then(source => {
       if (isUnmountedRef.current) return
       sourceRef.current = source
@@ -91,19 +103,23 @@ export default () => {
       void load(source)
     })
     const listener = AppState.addEventListener('change', state => {
-      if (state == 'active' && ready.current && commonState.navActiveId == 'nav_search') void load(sourceRef.current)
+      if (state == 'active' && ready.current && commonState.navActiveId == 'nav_discover') {
+        refreshConnections()
+        void load(sourceRef.current)
+      }
     })
     return () => { isUnmountedRef.current = true; ready.current = false; request.current?.abort(); listener.remove() }
-  }, [load])
+  }, [load, refreshConnections])
   const resume = useCallback(() => {
-    if (!ready.current || commonState.navActiveId != 'nav_search') return
+    if (!ready.current || commonState.navActiveId != 'nav_discover') return
+    refreshConnections()
     void getDailyProvider().then(source => {
       if (isUnmountedRef.current) return
       sourceRef.current = source
       setProvider(source)
       void load(source)
     })
-  }, [load])
+  }, [load, refreshConnections])
   useNavigationComponentDidAppear(commonState.componentIds.home ?? '', resume)
 
   const changeProvider = (source: DailyProvider) => {
@@ -155,43 +171,94 @@ export default () => {
         borderColor: theme['q-outline'],
       }}
     >
-      <View style={styles.providerBar}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.providers} contentContainerStyle={styles.providerTabs}>
-        {(['tx', 'wy', 'kg'] as const).map(source => <Button key={source} ripple={null} disabled={startingPlayback} accessibilityRole="tab" accessibilityState={{ selected: provider == source }} onPress={() => { changeProvider(source) }} style={[styles.providerChip, { backgroundColor: provider == source ? theme['q-surface-tint'] : 'transparent' }]}><Text size={12} color={provider == source ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(source == 'tx' ? 'setting_music_account_qq' : source == 'kg' ? 'setting_music_account_kugou' : 'setting_music_account_netease')}</Text></Button>)}
-        </ScrollView>
-        <Button accessibilityLabel={t('daily_settings')} style={styles.settingsButton} onPress={() => { setSettingsVisible(true) }}><Icon name="slider" rawSize={19} color={theme['q-text-secondary']} /></Button>
+      <View style={[styles.providerTrack, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}>
+        {(['tx', 'wy', 'kg'] as const).map(source => {
+          const active = provider == source
+          return (
+            <Button
+              key={source}
+              ripple={null}
+              disabled={startingPlayback}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              onPress={() => { changeProvider(source) }}
+              style={[
+                styles.providerChip,
+                active && {
+                  backgroundColor: theme['q-surface-raised'],
+                  borderColor: theme['q-outline'],
+                  borderWidth: StyleSheet.hairlineWidth,
+                },
+              ]}
+            >
+              <SourceLogo source={source} size={15} />
+              <Text
+                size={12}
+                numberOfLines={1}
+                style={{ fontWeight: active ? '700' : '500' }}
+                color={active ? theme['q-accent-text'] : theme['q-text-secondary']}
+              >
+                {t(source == 'tx' ? 'setting_music_account_qq' : source == 'kg' ? 'setting_music_account_kugou' : 'setting_music_account_netease')}
+              </Text>
+            </Button>
+          )
+        })}
       </View>
       <View style={wide && styles.wideFeature}>
       <Button accessibilityLabel={t('search_daily_open')} style={[styles.feature, wide && styles.wideSummary]} onPress={() => { setDetailVisible(true) }}>
-        <View style={styles.mosaic}>
+        <View style={[styles.mosaic, { borderColor: theme['q-outline'] }]}>
           {[0, 1, 2, 3].map(index => <View key={index} style={styles.tile}>{renderCover(list[index])}</View>)}
           <View style={{ ...styles.dateBadge, backgroundColor: theme['c-content-background'], borderColor: theme['q-outline'] }}>
-            <Text size={24} style={styles.title} color={theme['q-accent-text']}>{new Date().getDate().toString().padStart(2, '0')}</Text>
+            <Text size={21} style={styles.title} color={theme['q-accent-text']}>{new Date().getDate().toString().padStart(2, '0')}</Text>
           </View>
         </View>
         <View style={styles.titleContent}>
-          <Text size={10} style={styles.eyebrow} color={theme['q-accent-text']}>DAILY MIX</Text>
-          <Text size={23} style={styles.title} color={theme['q-text-primary']}>{t('search_daily_recommend')}</Text>
-          <Text size={12} style={styles.subtitle} color={theme['q-text-secondary']}>{sourceLabel}</Text>
+          <View style={styles.eyebrowRow}>
+            <View style={[styles.eyebrowPill, { backgroundColor: theme['q-surface-tint'] }]}>
+              <Text size={10} style={styles.eyebrow} color={theme['q-accent-text']}>
+                {list.length ? `DAILY MIX · ${list.length}` : 'DAILY MIX'}
+              </Text>
+            </View>
+          </View>
+          <Text size={22} style={styles.title} color={theme['q-text-primary']}>{t('search_daily_recommend')}</Text>
+          <Text size={12} style={styles.subtitle} color={theme['q-text-secondary']} numberOfLines={2}>{sourceLabel}</Text>
           <Text size={12} style={styles.openHint} color={theme['q-accent-text']}>{t('search_daily_open')} ›</Text>
         </View>
       </Button>
       <View style={wide && styles.wideActions}>
-      {result?.reason ? <Button onPress={result.reason == 'login_required' ? openAccount : () => { setSettingsVisible(true) }} style={styles.sourceNotice}><Text size={11} color={theme['q-text-secondary']}>{t(result.reason == 'login_required' ? 'daily_fallback_login' : result.reason == 'official_unavailable' && result.kind == 'radar' ? 'daily_radar_fallback' : 'daily_fallback_unavailable')} ›</Text></Button> : null}
-      <View style={[styles.actions, wide && { width: '100%', maxWidth: 400 }]}>
-        {refreshAction ? <Button accessibilityLabel={t(refreshAction == 'shuffle' ? 'daily_shuffle' : 'daily_retry_platform')} disabled={loading || startingPlayback} style={{ ...styles.action, backgroundColor: theme['q-surface-tint'] }} onPress={refresh}>
-          <Text size={12} color={theme['q-accent-text']}>{t(refreshAction == 'shuffle' ? 'daily_shuffle' : 'daily_retry_platform')}</Text>
-        </Button> : null}
-        <Button accessibilityLabel={t('search_daily_recommend_play')} disabled={!list.length || startingPlayback} style={{ ...styles.action, backgroundColor: theme['q-accent'] }} onPress={() => { void handlePlay() }}>
-          <Icon accessible={false} name="play" rawSize={14} color={theme['q-on-accent']} />
-          <Text size={12} color={theme['q-on-accent']}>{t('search_daily_recommend_play')}</Text>
+      {(!connectedMap[provider] || result?.reason) ? (
+        <Button
+          onPress={(!connectedMap[provider] || result?.reason == 'login_required') ? openAccount : () => { setSettingsVisible(true) }}
+          style={[styles.accountBanner, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}
+        >
+          <Icon accessible={false} name="user" rawSize={13} color={theme['q-accent-text']} />
+          <Text size={11.5} color={theme['q-text-secondary']} style={styles.accountBannerText} numberOfLines={1}>
+            {t((!connectedMap[provider] || result?.reason == 'login_required')
+              ? 'daily_fallback_login'
+              : result?.reason == 'official_unavailable' && result.kind == 'radar'
+                ? 'daily_radar_fallback'
+                : 'daily_fallback_unavailable')}
+          </Text>
+          <Text size={11.5} color={theme['q-accent-text']} style={{ fontWeight: '600' }}>
+            {(!connectedMap[provider] || result?.reason == 'login_required') ? '去登录 ›' : '设置 ›'}
+          </Text>
         </Button>
+      ) : null}
+      <View style={[styles.actions, wide && { width: '100%', maxWidth: 400 }]}>
+        <Button accessibilityLabel={t('search_daily_recommend_play')} disabled={!list.length || startingPlayback} style={{ ...styles.actionPrimary, backgroundColor: theme['q-accent'] }} onPress={() => { void handlePlay() }}>
+          <Icon accessible={false} name="play" rawSize={14} color={theme['q-on-accent']} />
+          <Text size={13} style={styles.actionLabel} color={theme['q-on-accent']}>{t('search_daily_recommend_play')}</Text>
+        </Button>
+        {refreshAction ? <Button accessibilityLabel={t(refreshAction == 'shuffle' ? 'daily_shuffle' : 'daily_retry_platform')} disabled={loading || startingPlayback} style={{ ...styles.actionSecondary, backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }} onPress={refresh}>
+          <Icon accessible={false} name="exchange" rawSize={13} color={theme['q-accent-text']} />
+          <Text size={12} style={styles.actionLabel} color={theme['q-accent-text']}>{t(refreshAction == 'shuffle' ? 'daily_shuffle' : 'daily_retry_platform')}</Text>
+        </Button> : null}
       </View>
       </View>
       </View>
-      {loading && !list.length ? <View style={styles.state}><Skeleton width="70%" height={13} /><Skeleton width="45%" height={11} /></View>
-        : loadError ? <View style={styles.state}><Text size={12} color={theme['q-text-secondary']}>{t('load_failed')}</Text><Button style={styles.errorAction} onPress={() => { void load(sourceRef.current, true) }}><Text color={theme['q-accent-text']}>{t('list_retry')}</Text></Button></View>
-          : <Text size={12} style={styles.collectionHint} color={theme['q-text-secondary']}>{list.length ? t('discovery_daily_hint', { count: list.length }) : t('search_daily_recommend_empty')}</Text>}
+      {loading && !list.length ? <View style={styles.state}><Skeleton width="68%" height={12} /><Skeleton width="42%" height={10} /></View>
+        : loadError ? <View style={styles.state}><Text size={12} color={theme['q-text-secondary']}>{t('load_failed')}</Text><Button style={[styles.errorAction, { backgroundColor: theme['q-surface-tint'] }]} onPress={() => { void load(sourceRef.current, true) }}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button></View>
+          : !list.length ? <Text size={12} style={styles.collectionHint} color={theme['q-text-secondary']}>{t('search_daily_recommend_empty')}</Text> : null}
       <DailySettings visible={settingsVisible} provider={provider} onClose={() => { setSettingsVisible(false) }} onChanged={refresh} onLogin={openAccount} />
       <Modal visible={detailVisible} animationType="slide" onRequestClose={() => { setDetailVisible(false) }}>
         <ModalBackHandler onBack={() => { setDetailVisible(false) }} />
@@ -261,30 +328,85 @@ export default () => {
 }
 
 const styles = createStyle({
-  providerBar: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 14 },
-  providers: { flex: 1, minWidth: 0 },
-  providerTabs: { alignItems: 'center', gap: 4 },
-  providerChip: { minHeight: 40, paddingHorizontal: 12, borderRadius: 20, justifyContent: 'center' },
-  settingsButton: { marginLeft: 'auto', width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 14 },
-  sourceNotice: { paddingTop: 12, paddingBottom: 4, minHeight: 36, justifyContent: 'center' },
-  container: {
-    paddingTop: 16,
-    paddingBottom: 16,
-    paddingLeft: 16,
-    paddingRight: 16,
+  providerTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 3,
+    marginBottom: 14,
+    borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 22,
+    gap: 3,
   },
-  feature: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  providerChip: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 34,
+    paddingHorizontal: 6,
+    borderRadius: 17,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  eyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 5,
+  },
+  accountBanner: {
+    marginTop: 12,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  accountBannerText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  container: {
+    paddingTop: 14,
+    paddingBottom: 16,
+    paddingLeft: 15,
+    paddingRight: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 24,
+  },
+  feature: { flexDirection: 'row', alignItems: 'center', gap: 15 },
   wideFeature: { flexDirection: 'row', alignItems: 'center', gap: 24 },
   wideSummary: { flex: 1, minWidth: 0 },
   wideActions: { width: '40%', maxWidth: 400 },
-  mosaic: { width: 112, height: 112, flexDirection: 'row', flexWrap: 'wrap', borderRadius: Q_UI.radius.cover + 4, overflow: 'hidden' },
+  mosaic: {
+    width: 114,
+    height: 114,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    borderRadius: Q_UI.radius.cover + 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
   tile: { width: '50%', height: '50%', padding: 1 },
-  dateBadge: { position: 'absolute', bottom: 6, right: 6, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 9, paddingVertical: 2 },
-  eyebrow: { letterSpacing: 1.6, fontWeight: '800', marginBottom: 6 },
-  openHint: { marginTop: 10, fontWeight: '600' },
-  collectionHint: { marginTop: 12, lineHeight: 19 },
+  dateBadge: {
+    position: 'absolute',
+    bottom: 6,
+    right: 6,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 9,
+    paddingVertical: 2,
+  },
+  eyebrowPill: {
+    alignSelf: 'flex-start',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+  },
+  eyebrow: { letterSpacing: 1.1, fontWeight: '800' },
+  openHint: { marginTop: 8, fontWeight: '600' },
+  collectionHint: { marginTop: 10, lineHeight: 18 },
   skeletonLine: { marginTop: 8 },
   trackNumberSkeleton: { marginRight: 12 },
   detailState: { minHeight: 240, gap: 12, alignItems: 'center', justifyContent: 'center' },
@@ -295,30 +417,45 @@ const styles = createStyle({
   rowCover: { width: 48, height: 48 },
   titleContent: {
     flex: 1,
+    minWidth: 0,
   },
   title: {
     fontWeight: '700',
   },
   subtitle: {
-    marginTop: 4,
+    marginTop: 3,
     lineHeight: 17,
   },
   actions: {
-    marginTop: 12,
+    marginTop: 14,
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
   },
-  action: {
-    flex: 1,
+  actionPrimary: {
+    flex: 1.35,
     flexDirection: 'row',
-    gap: 8,
-    minHeight: Q_UI.touchSize,
-    paddingLeft: 14,
-    paddingRight: 14,
-    borderRadius: 11,
+    gap: 7,
+    minHeight: 42,
+    paddingHorizontal: 16,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+  },
+  actionSecondary: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 6,
+    minHeight: 42,
+    paddingHorizontal: 14,
+    borderRadius: 21,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  actionLabel: {
+    fontWeight: '600',
   },
   item: {
     minHeight: 72,
@@ -333,15 +470,15 @@ const styles = createStyle({
     gap: 2,
   },
   state: {
-    minHeight: 82,
+    paddingTop: 12,
     gap: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   errorAction: {
-    minHeight: 40,
+    minHeight: 38,
     paddingHorizontal: 14,
-    borderRadius: 12,
+    borderRadius: 19,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

@@ -1,8 +1,6 @@
 import { useRef, forwardRef, useImperativeHandle } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { Image, StyleSheet, View } from 'react-native'
 
-// import music from '@/utils/musicSdk'
-// import InsetShadow from 'react-native-inset-shadow'
 import SourceSelector, {
   type SourceSelectorType as _SourceSelectorType,
   type SourceSelectorProps as _SourceSelectorProps,
@@ -15,6 +13,7 @@ import Button from '@/components/common/Button'
 import { Icon } from '@/components/common/Icon'
 import { useI18n } from '@/lang'
 import MusicRecognition from '@/components/MusicRecognition'
+import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 
 type Sources = Readonly<Array<MusicSource | SonglistSource>>
 type SourceSelectorProps = _SourceSelectorProps<Sources>
@@ -44,6 +43,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ showBack, backLabel,
   const searchInputRef = useRef<SearchInputType>(null)
   const theme = useTheme()
   const t = useI18n()
+  const { wide } = useAdaptiveLayout()
 
   useImperativeHandle(ref, () => ({
     setSourceList(list, source) {
@@ -62,10 +62,16 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ showBack, backLabel,
 
 
   return (
-    <View style={{ ...styles.searchBar, borderBottomColor: theme['q-outline'] }}>
-      {showBack ? <Button accessibilityLabel={backLabel ?? t('search_back_home')} style={styles.back} onPress={onBack}>
-        <Icon name="chevron-left" rawSize={22} color={theme['q-text-primary']} />
-      </Button> : null}
+    <View style={[styles.searchBar, { backgroundColor: theme['q-surface-raised'], borderBottomColor: theme['q-outline'] }]}>
+      {showBack ? (
+        <Button accessibilityLabel={backLabel ?? t('search_back_home')} style={styles.leadingSlot} onPress={onBack}>
+          <Icon name="chevron-left" rawSize={22} color={theme['q-text-primary']} />
+        </Button>
+      ) : !wide ? (
+        <View style={styles.leadingSlot}>
+          <Image source={require('../../../../../resources/images/q-music.png')} style={styles.logo} />
+        </View>
+      ) : null}
       <View
         style={{
           ...styles.searchControl,
@@ -74,7 +80,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ showBack, backLabel,
         }}
       >
         <View style={styles.selector}>
-          <SourceSelector ref={sourceSelectorRef} onSourceChange={onSourceChange} fontSize={12} center plain iconOnly />
+          <SourceSelector ref={sourceSelectorRef} onSourceChange={onSourceChange} fontSize={13} center plain iconOnly />
         </View>
         <View style={{ ...styles.divider, backgroundColor: theme['q-outline'] }} />
         <SearchInput
@@ -84,6 +90,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ showBack, backLabel,
           onBlur={onHideTipList}
           onFocusText={onShowTipList}
         />
+        <View style={{ ...styles.divider, backgroundColor: theme['q-outline'] }} />
         <MusicRecognition />
       </View>
     </View>
@@ -91,15 +98,27 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ showBack, backLabel,
 })
 
 const styles = StyleSheet.create({
-  back: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  leadingSlot: {
+    width: 34,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  logo: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+  },
   searchBar: {
     flexDirection: 'row',
     flexShrink: 0,
-    height: 64,
+    minHeight: 62,
     alignItems: 'center',
+    gap: 10,
     zIndex: 2,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
   },
   searchControl: {
     flex: 1,
@@ -113,9 +132,10 @@ const styles = StyleSheet.create({
   selector: {
     flexShrink: 0,
     height: 48,
+    justifyContent: 'center',
   },
   divider: {
     width: StyleSheet.hairlineWidth,
-    height: 22,
+    height: 20,
   },
 })

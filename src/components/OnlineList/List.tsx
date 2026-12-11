@@ -68,7 +68,8 @@ const List = forwardRef<ListType, ListProps>(({
   const dockInset = useDockInset()
   const { songRowHeight: baseRowHeight } = useAdaptiveLayout()
   const [currentList, setList] = useState<LX.Music.MusicInfoOnline[]>([])
-  const songRowHeight = baseRowHeight + (currentList.some(item => item.source == 'bi') ? Math.max(10, scaleSizeH(10)) : 0)
+  const [hasBiliRows, setHasBiliRows] = useState(false)
+  const songRowHeight = baseRowHeight + (hasBiliRows ? Math.max(10, scaleSizeH(10)) : 0)
   // 列表行做了 memo，旧行持有的点击回调必须通过 ref 读到加载更多后的完整列表。
   const currentListRef = useRef(currentList)
   currentListRef.current = currentList
@@ -88,6 +89,13 @@ const List = forwardRef<ListType, ListProps>(({
 
   useImperativeHandle(ref, () => ({
     setList(list, isAppend, showSource) {
+      if (!isAppend && currentListRef.current.length) {
+        flatListRef.current?.scrollToOffset({ offset: 0, animated: false })
+      }
+      if (list.length) {
+        const containsBili = list.some(item => item.source == 'bi')
+        setHasBiliRows(prev => (isAppend ? (prev || containsBili) : containsBili))
+      }
       setList(list)
       setShowSource(showSource)
       if (!isAppend && selectedListRef.current.length) setSelectedList(selectedListRef.current = [])

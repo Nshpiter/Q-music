@@ -22,12 +22,12 @@ export default ({ title, children }: Props) => {
           borderColor: theme['q-outline'],
         }}
       >
-        <View style={styles.header}>
+        <View style={[styles.header, { borderBottomColor: theme['q-outline'] }]}>
           <View style={{ ...styles.titleAccent, backgroundColor: theme['q-accent'] }} />
           <Text
             style={styles.title}
             color={theme['q-text-primary']}
-            size={16}
+            size={15.5}
           >
             {title}
           </Text>
@@ -48,29 +48,27 @@ const styles = createStyle({
   card: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 18,
-    paddingTop: 14,
-    paddingBottom: 6,
+    paddingBottom: 8,
     overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 34,
-    paddingLeft: 16,
-    paddingRight: 16,
-    paddingBottom: 8,
+    minHeight: 46,
+    paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   titleAccent: {
-    width: 4,
-    height: 16,
+    width: 3.5,
+    height: 15,
     borderRadius: 2,
-    marginRight: 8,
+    marginRight: 9,
   },
   title: {
     fontWeight: '700',
     letterSpacing: 0.2,
   },
   content: {
-    paddingTop: 2,
+    paddingTop: 4,
   },
 })

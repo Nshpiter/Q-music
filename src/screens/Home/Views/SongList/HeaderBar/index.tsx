@@ -47,11 +47,11 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ onSortChange, onTagC
 
   return (
     <View style={styles.searchBar}>
-      <View style={styles.row}>
-        <SortTab ref={sortTabRef} onSortChange={onSortChange} />
+      <View style={styles.primaryRow}>
         <SourceSelector ref={sourceSelectorRef} onSourceChange={onSourceChange} />
+        <SortTab ref={sortTabRef} onSortChange={onSortChange} />
       </View>
-      <View style={styles.row}>
+      <View style={styles.secondaryRow}>
         <Tag ref={tagRef} onTagChange={onTagChange} />
         <OpenList ref={openListRef} />
       </View>
@@ -61,14 +61,21 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ onSortChange, onTagC
 
 const styles = createStyle({
   searchBar: {
-    paddingHorizontal: 12,
-    paddingBottom: 4,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 6,
+    gap: 8,
     zIndex: 2,
-    // paddingRight: 10,
-    // borderBottomWidth: BorderWidths.normal,
   },
-  selector: {
-    width: 86,
+  primaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
-  row: { flexDirection: 'row', minHeight: 44, alignItems: 'center', justifyContent: 'space-between' },
+  secondaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
 })

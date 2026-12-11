@@ -101,9 +101,9 @@ export const APP_PROVIDER_NAME = 'io.github.nshpiter.qmusic.mobile.provider'
 
 
 export const NAV_MENUS = [
-  { id: 'nav_search', icon: 'discover' },
+  { id: 'nav_discover', icon: 'discover' },
+  { id: 'nav_search', icon: 'nav-search' },
   { id: 'nav_songlist', icon: 'album' },
-  { id: 'nav_top', icon: 'leaderboard' },
   { id: 'nav_love', icon: 'user' },
   { id: 'download', icon: 'download-2' },
   { id: 'nav_setting', icon: 'setting' },
@@ -161,7 +161,7 @@ export const DEFAULT_SETTING = {
   },
 
   viewPrevState: {
-    id: 'nav_search' as NAV_ID_Type,
+    id: 'nav_discover' as NAV_ID_Type,
     // query: {},
   },
 }

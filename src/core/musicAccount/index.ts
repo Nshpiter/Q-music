@@ -6,6 +6,20 @@ import { clearKugouSession, readKugouSession } from './kugou'
 
 export type { MusicAccountProvider, MusicAccountConnectionState, MusicAccountUrlResult } from './types'
 export { clearProviderCookies } from './cookies'
+export {
+  invalidateMusicAccountVerification,
+  verifyMusicAccountConnection,
+  verifyProviderCookies,
+} from './verify'
+export {
+  clearLastKnownMusicAccountProfile,
+  getMusicAccountProfile,
+  invalidateMusicAccountProfile,
+  notifyMusicAccountChange,
+  peekMusicAccountProfile,
+  subscribeMusicAccountChange,
+  type MusicAccountProfile,
+} from './profile'
 
 export const isMusicAccountConnected = async(provider: MusicAccountProvider): Promise<boolean> => {
   // 原生桥或 CookieManager 异常时一律按未登录处理，绝不向上抛
@@ -19,10 +33,15 @@ export const isMusicAccountConnected = async(provider: MusicAccountProvider): Pr
 }
 
 export const logoutMusicAccount = async(provider: MusicAccountProvider) => {
+  const { invalidateMusicAccountVerification } = await import('./verify')
+  const { clearLastKnownMusicAccountProfile, notifyMusicAccountChange } = await import('./profile')
+  invalidateMusicAccountVerification(provider)
+  clearLastKnownMusicAccountProfile(provider)
   if (provider == 'kg') {
     await clearKugouSession()
     const { clearDailyCache } = await import('./daily')
     clearDailyCache()
+    notifyMusicAccountChange(provider)
     return
   }
   const { clearProviderCookies } = await import('./cookies')
@@ -31,6 +50,7 @@ export const logoutMusicAccount = async(provider: MusicAccountProvider) => {
   const { clearDailyCache, clearQQDailyKey } = await import('./daily')
   clearDailyCache()
   if (provider == 'tx') await clearQQDailyKey()
+  notifyMusicAccountChange(provider)
 }
 
 const getOfficialQualityFallbacks = (quality: LX.Quality): LX.Quality[] => {

@@ -98,9 +98,9 @@ const Component = <S extends Sources>({ fontSize = 15, center, plain = false, ic
       }}
     >
       <View style={iconOnly ? styles.iconSourceMenu : plain ? styles.plainSourceMenu : styles.sourceMenu}>
-        <SourceLogo source={currentSource} size={24} disabled={!source} />
+        <SourceLogo source={currentSource} size={plain ? 20 : 24} disabled={!source} />
         {!iconOnly
-          ? <Text style={{ ...styles.sourceText, textAlign: center ? 'center' : 'left' }} numberOfLines={1} ellipsizeMode="tail" size={fontSize}>{sourceLabel}</Text>
+          ? <Text style={{ ...(plain ? styles.plainSourceText : styles.sourceText), textAlign: center ? 'center' : 'left' }} numberOfLines={1} ellipsizeMode="tail" size={fontSize}>{sourceLabel}</Text>
           : null}
         {!iconOnly ? <Icon style={styles.chevron} name="chevron-right" color={theme['q-text-secondary']} rawSize={12} /> : null}
       </View>
@@ -132,20 +132,19 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   plainSourceButton: {
-    height: Q_UI.touchSize,
-    minHeight: Q_UI.touchSize,
-    minWidth: 72,
-    maxWidth: 156,
+    height: 38,
+    minHeight: 38,
+    minWidth: 88,
+    maxWidth: 176,
+    flexShrink: 0,
     overflow: 'hidden',
   },
   plainSourceMenu: {
-    flex: 1,
-    minWidth: 0,
-    height: Q_UI.touchSize,
+    height: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
     gap: 6,
   },
   iconSourceButton: {
@@ -167,6 +166,10 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     flexShrink: 1,
+  },
+  plainSourceText: {
+    flexShrink: 1,
+    fontWeight: '600',
   },
   chevron: {
     flexShrink: 0,

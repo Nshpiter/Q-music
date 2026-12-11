@@ -2,6 +2,7 @@ import { memo } from 'react'
 
 import Section from '../../components/Section'
 import Language from './Language'
+import StartupPage from './StartupPage'
 import ShareType from './ShareType'
 import IsAutoHidePlayBar from './IsAutoHidePlayBar'
 import IsHomePageScroll from './IsHomePageScroll'
@@ -17,6 +18,7 @@ export default memo(() => {
   return (
     <Section title={t('setting_basic')}>
       <Language />
+      <StartupPage />
       <IsAutoHidePlayBar />
       <IsHomePageScroll />
       <IsAllowProgressBarSeek />

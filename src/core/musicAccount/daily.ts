@@ -19,6 +19,14 @@ export interface DailyRecommendation {
   reason: DailyReason
   list: LX.Music.MusicInfoOnline[]
 }
+export interface QQDailyKeyVerification {
+  configured: boolean
+  available: boolean
+  verified: boolean
+  songCount: number
+  checkedAt: number
+  reason: '' | 'login_required' | 'invalid_key' | 'unavailable'
+}
 const credentialStore = NativeModules.MusicCredentialModule as {
   getQQDailyKey: (owner: string) => Promise<string | null>
   setQQDailyKey: (owner: string, value: string) => Promise<void>
@@ -26,6 +34,7 @@ const credentialStore = NativeModules.MusicCredentialModule as {
 } | undefined
 const PROVIDER_KEY = '@qmusic_daily_provider'
 const cache = new Map<DailyProvider, { identity: string, day: string, expires: number, value: DailyRecommendation }>()
+const verificationCache = new Map<string, QQDailyKeyVerification & { key: string, expiresAt: number }>()
 const dayKey = () => new Date().toLocaleDateString('en-CA')
 const aborted = (signal?: AbortSignal) => { if (signal?.aborted) fail('cancelled') }
 
@@ -41,6 +50,7 @@ export const setDailyProvider = async(provider: DailyProvider) => { await AsyncS
 export const clearDailyCache = () => { cache.clear() }
 export const clearQQDailyKey = async() => {
   await credentialStore?.clearQQDailyKey()
+  verificationCache.clear()
   clearDailyCache()
 }
 export const getQQDailyKeyStatus = async() => {
@@ -48,6 +58,79 @@ export const getQQDailyKeyStatus = async() => {
   if (!credentialStore) return { configured: false, available: false }
   const owner = getQQCredentials(cookies).uin
   try { return { configured: !!owner && !!await credentialStore.getQQDailyKey(owner), available: true } } catch { return { configured: false, available: false } }
+}
+
+export const verifyQQDailyKeyStatus = async(force = false, signal?: AbortSignal): Promise<QQDailyKeyVerification> => {
+  const now = Date.now()
+  if (!credentialStore) {
+    return { configured: false, available: false, verified: false, songCount: 0, checkedAt: now, reason: '' }
+  }
+  const emptyCookies: Record<string, string> = {}
+  const cookies = await getProviderCookies('tx').catch(() => emptyCookies)
+  const owner = getQQCredentials(cookies).uin
+  let storedKey: string | null = null
+  try {
+    storedKey = owner ? await credentialStore.getQQDailyKey(owner) : null
+  } catch {
+    return { configured: false, available: false, verified: false, songCount: 0, checkedAt: Date.now(), reason: '' }
+  }
+  if (!owner || !storedKey) {
+    return { configured: false, available: true, verified: false, songCount: 0, checkedAt: Date.now(), reason: '' }
+  }
+  const cached = verificationCache.get(owner)
+  if (!force && cached && cached.key == storedKey && cached.expiresAt > Date.now()) {
+    return {
+      configured: cached.configured,
+      available: cached.available,
+      verified: cached.verified,
+      songCount: cached.songCount,
+      checkedAt: cached.checkedAt,
+      reason: cached.reason,
+    }
+  }
+  try {
+    const session = await openAccountSession('tx')
+    const ids = await requestQQOfficialDailyIds(session, storedKey, signal)
+    await assertAccountSession(session)
+    aborted(signal)
+    const result: QQDailyKeyVerification = {
+      configured: true,
+      available: true,
+      verified: ids.length > 0,
+      songCount: ids.length,
+      checkedAt: Date.now(),
+      reason: ids.length > 0 ? '' : 'invalid_key',
+    }
+    verificationCache.set(owner, {
+      ...result,
+      key: storedKey,
+      expiresAt: Date.now() + (result.verified ? 5 * 60_000 : 30_000),
+    })
+    return result
+  } catch (error) {
+    aborted(signal)
+    const msg = error instanceof Error
+      ? error.message
+      : typeof (error as { message?: unknown })?.message == 'string'
+        ? (error as { message: string }).message
+        : ''
+    const reason: QQDailyKeyVerification['reason'] =
+      msg == 'login_required' || msg == 'account_changed'
+        ? 'login_required'
+        : msg == 'invalid_key'
+          ? 'invalid_key'
+          : 'unavailable'
+    const result: QQDailyKeyVerification = {
+      configured: true,
+      available: true,
+      verified: false,
+      songCount: 0,
+      checkedAt: Date.now(),
+      reason,
+    }
+    verificationCache.set(owner, { ...result, key: storedKey, expiresAt: Date.now() + 15_000 })
+    return result
+  }
 }
 
 export const requestQQOfficialDailyIds = async(session: AccountSession, key: string, signal?: AbortSignal): Promise<string[]> => {
@@ -76,7 +159,18 @@ export const saveQQDailyKey = async(value: string, signal?: AbortSignal) => {
   if (!ids.length) fail('invalid_key')
   await assertAccountSession(session)
   aborted(signal)
-  await credentialStore!.setQQDailyKey(getQQCredentials(session.cookies).uin, key)
+  const owner = getQQCredentials(session.cookies).uin
+  await credentialStore!.setQQDailyKey(owner, key)
+  verificationCache.set(owner, {
+    configured: true,
+    available: true,
+    verified: true,
+    songCount: ids.length,
+    checkedAt: Date.now(),
+    reason: '',
+    key,
+    expiresAt: Date.now() + 5 * 60_000,
+  })
   clearDailyCache()
 }
 

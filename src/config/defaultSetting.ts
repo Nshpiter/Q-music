@@ -1,5 +1,5 @@
 const defaultSetting: LX.AppSetting = {
-  version: '2.0',
+  version: '2.1',
   'common.isAutoTheme': false,
   'common.langId': null,
   'common.apiSource': '',
@@ -28,6 +28,7 @@ const defaultSetting: LX.AppSetting = {
   'common.floatingNavigationAutoCollapse': false,
   'common.carShowExitBtn': false,
   'common.predictiveBack': true,
+  'common.startupPage': 'nav_discover',
 
   'player.startupAutoPlay': false,
   'player.startupPushPlayDetailScreen': false,
@@ -78,8 +79,8 @@ const defaultSetting: LX.AppSetting = {
   'desktopLyric.style.lyricPlayedColor': 'rgba(7, 197, 86, 1)',
   'desktopLyric.style.lyricShadowColor': 'rgba(0, 0, 0, 0.6)',
 
-  'search.isShowHotSearch': false,
-  'search.isShowHistorySearch': false,
+  'search.isShowHotSearch': true,
+  'search.isShowHistorySearch': true,
 
   'list.isClickPlayList': false,
   'list.singlePlayMode': 'replace',
@@ -111,6 +112,7 @@ const defaultSetting: LX.AppSetting = {
   'theme.fontShadow': false,
   'theme.performanceMode': false,
   'theme.liquidGlass': false,
+  'theme.hideNavigationBar': false,
   'theme.blurLevel': 'balance',
 }
 
