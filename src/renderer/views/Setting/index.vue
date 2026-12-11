@@ -99,7 +99,7 @@ import SettingBackup from './components/SettingBackup.vue'
 import SettingOther from './components/SettingOther.vue'
 import SettingUpdate from './components/SettingUpdate.vue'
 import SettingAbout from './components/SettingAbout.vue'
-import { SETTING_TABS, matchSettingEntries, focusSettingSection } from './settingCatalog'
+import { SETTING_TABS, matchSettingEntries, focusSettingSection, cancelPendingSettingFocus } from './settingCatalog'
 import { logRendererState } from '@renderer/utils/debugLog'
 
 export default {
@@ -178,17 +178,36 @@ export default {
     onBeforeUnmount(() => {
       resizeObserver?.disconnect()
       cancelAnimationFrame(readyFrame)
+      cancelPendingSettingFocus()
     })
 
+    let focusToken = 0
     const focusSection = async(section) => {
+      const token = ++focusToken
       await nextTick()
-      focusSettingSection(section, dom_content_ref.value)
+      if (token !== focusToken) return
+      // 等待一帧让新挂载的面板完成布局，避免首帧旧 scrollTop 干扰计算
+      requestAnimationFrame(() => {
+        if (token !== focusToken) return
+        if (!focusSettingSection(section, dom_content_ref.value)) {
+          setTimeout(() => {
+            if (token === focusToken) focusSettingSection(section, dom_content_ref.value)
+          }, 80)
+        }
+      })
     }
 
+    let handledDirectJump = ''
     const toggleTab = id => {
+      focusToken++
+      cancelPendingSettingFocus()
       searchQuery.value = ''
       avtiveComponentName.value = id
       logRendererState('setting:toggleTab', { id })
+      if (route.query.name !== id || route.query.section) {
+        handledDirectJump = `${id}::`
+        void router.replace({ path: '/setting', query: { name: id } })
+      }
       // 内容整页替换并淡入，直接回到顶部，不再从旧位置平滑滚动
       void nextTick(() => {
         if (dom_content_ref.value) dom_content_ref.value.scrollTop = 0
@@ -198,12 +217,24 @@ export default {
     const jumpToSetting = (id, section) => {
       if (!tocList.value.some(tab => tab.id === id)) return
       searchQuery.value = ''
+      const switchingTab = avtiveComponentName.value !== id
       avtiveComponentName.value = id
       logRendererState('setting:jumpToSetting', { id, section })
+      const jumpKey = `${id}::${section || ''}`
+      handledDirectJump = jumpKey
+      if (switchingTab && dom_content_ref.value) {
+        dom_content_ref.value.scrollTop = 0
+      }
       void router.replace({ path: '/setting', query: section ? { name: id, section } : { name: id } })
+      void nextTick(() => {
+        const activeTabEl = tocRef.value?.querySelector('[role="tab"][aria-selected="true"]')
+        activeTabEl?.scrollIntoView({ block: 'nearest' })
+      })
       if (typeof section === 'string' && section) {
         void focusSection(section)
       } else {
+        focusToken++
+        cancelPendingSettingFocus()
         void nextTick(() => {
           if (dom_content_ref.value) dom_content_ref.value.scrollTop = 0
         })
@@ -211,10 +242,15 @@ export default {
     }
 
     watch(() => [route.query.name, route.query.section], async([name, section], _, cleanup) => {
-      if (route.path !== '/setting' || !tocList.value.some(tab => tab.id === name)) return
+      if (route.path !== '/setting' || typeof name !== 'string' || !tocList.value.some(tab => tab.id === name)) return
+      const jumpKey = `${name}::${typeof section === 'string' ? section : ''}`
+      if (handledDirectJump && handledDirectJump === jumpKey) {
+        handledDirectJump = ''
+        return
+      }
       searchQuery.value = ''
       avtiveComponentName.value = name
-      if (typeof section !== 'string') return
+      if (typeof section !== 'string' || !section) return
       let active = true
       cleanup(() => { active = false })
       await nextTick()
@@ -521,9 +557,9 @@ export default {
   to { opacity: 1; transform: translateY(0); }
 }
 @keyframes q-setting-target-pulse {
-  0% { box-shadow: 0 0 0 0 var(--color-primary-alpha-400); background: var(--color-primary-alpha-900); }
-  55% { box-shadow: 0 0 0 6px transparent; background: var(--color-primary-alpha-900); }
-  100% { box-shadow: 0 0 0 0 transparent; background: transparent; }
+  0% { box-shadow: inset 0 0 0 2px var(--color-primary), 0 0 0 0 var(--color-primary-alpha-400); background: var(--color-primary-alpha-900); }
+  45% { box-shadow: inset 0 0 0 2px var(--color-primary-alpha-400), 0 0 0 7px transparent; background: var(--color-primary-alpha-900); }
+  100% { box-shadow: inset 0 0 0 1px var(--q-border), 0 0 0 0 transparent; background: var(--q-surface); }
 }
 .tocH2 {
   position: relative;
@@ -627,9 +663,13 @@ export default {
     }
 
     dt {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
       border-left: none;
-      padding: 13px 16px;
-      margin: 0 0 12px;
+      padding: 14px 20px;
+      margin: 0 0 14px;
       border-radius: 20px;
       color: var(--color-font);
       font-size: 17px;
@@ -638,14 +678,23 @@ export default {
       background: var(--q-surface);
       box-shadow: inset 0 0 0 1px var(--q-border), 0 18px 42px rgba(75, 92, 109, .08);
 
+      &::before {
+        content: '';
+        width: 4px;
+        height: 18px;
+        border-radius: 999px;
+        flex: none;
+        background: linear-gradient(180deg, var(--color-primary-light-100), var(--color-primary));
+      }
+
       + dd h3 {
         margin-top: 0;
       }
     }
 
     dd {
-      margin: 0 0 10px;
-      padding: 13px 16px;
+      margin: 0 0 12px;
+      padding: 16px 20px;
       border-radius: 18px;
       color: var(--color-font);
       background: var(--q-surface);
@@ -656,18 +705,81 @@ export default {
         padding: 0;
       }
 
+      // 统一对齐所有横排单选/复选选项组，消除首个选项 .gap-left 错位缩进（与手机端对齐）
+      > div:has(> .gap-left) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 14px;
+
+        > .gap-left {
+          margin-left: 0 !important;
+        }
+      }
+
+      // 卡片内单选选项统一成圆角胶囊卡片，提升可读性与整齐度
+      > div:has(> .gap-left input[type="radio"]),
+      > div:has(> input[type="radio"]) {
+        gap: 8px 10px;
+
+        > div:has(> input[type="radio"]) {
+          margin-left: 0 !important;
+          border-radius: 12px;
+          padding: 4px 12px 4px 10px;
+          background: var(--q-surface-soft);
+          box-shadow: inset 0 0 0 1px var(--q-outline);
+          transition: background-color @transition-fast, box-shadow @transition-fast;
+
+          &:hover {
+            background: var(--q-surface-strong);
+            box-shadow: inset 0 0 0 1px var(--color-primary-alpha-600);
+          }
+
+          &:has(> input[type="radio"]:checked) {
+            background: var(--color-primary-alpha-900);
+            box-shadow: inset 0 0 0 1px var(--color-primary-alpha-400);
+          }
+        }
+      }
+
+      > p {
+        margin: 8px 0 0;
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--color-font-label);
+      }
+
+      .gap-top {
+        margin-top: 10px;
+        &:first-child {
+          margin-top: 0;
+        }
+      }
     }
     h3 {
-      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
       line-height: 1.4;
       margin: 0 0 12px;
-      color: var(--color-font-label);
+      color: var(--color-font);
       font-weight: 700;
       letter-spacing: 0;
+
+      &::before {
+        content: '';
+        width: 3px;
+        height: 12px;
+        border-radius: 999px;
+        flex: none;
+        background: var(--color-primary);
+        opacity: .85;
+      }
     }
     .p {
-      padding: 4px 0;
-      line-height: 1.55;
+      padding: 5px 0;
+      line-height: 1.6;
       .btn {
         + .btn {
           margin-left: 10px;
@@ -806,8 +918,9 @@ export default {
     }
 
     [data-setting-highlight="true"] {
-      border-radius: 10px;
-      animation: q-setting-target-pulse 1.4s cubic-bezier(.22, 1, .36, 1);
+      border-radius: 14px;
+      scroll-margin-top: 20px;
+      animation: q-setting-target-pulse 1.6s cubic-bezier(.22, 1, .36, 1);
     }
 
     :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"])),

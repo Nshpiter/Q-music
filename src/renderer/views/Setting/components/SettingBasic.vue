@@ -419,6 +419,7 @@ export default {
       focusSettingSection,
       quickSections: [
         { id: 'basic_theme', label: 'theme_appearance' },
+        { id: 'desktop_layout', label: 'desktop_layout' },
         { id: 'basic_glass', label: 'setting__basic_glass' },
         { id: 'style-snippets', label: 'style_snippets' },
         { id: 'better_plugins', label: 'better_plugins' },

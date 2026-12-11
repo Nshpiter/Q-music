@@ -35,7 +35,7 @@
       </transition>
       <div v-if="error" :class="$style.error" role="alert"><span>{{ error }}</span><base-btn v-if="!entries.length" min :disabled="loading" @click="load">{{ $t('search__retry') }}</base-btn></div>
       <base-virtualized-list v-if="rows.length" :key="Number(ranked)" ref="listRef" :list="rows" :item-height="listItemHeight" key-name="key" container-class="scroll" :content-class="$style.historyRows" :class="$style.list">
-        <template #default="{ item }: { item: HistoryRow }">
+        <template #default="{ item }: { item: { track: LX.Music.MusicInfo, key: string, rank: number, playCount: number, playedAt: number } }">
           <div
             :class="[$style.row, { [$style.playing]: isCurrentTrack(item.track), [$style.selected]: menuTrackKey == item.key }]"
             @contextmenu.prevent="openMenu($event, item.track)"

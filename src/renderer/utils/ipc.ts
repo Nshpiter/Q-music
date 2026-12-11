@@ -86,9 +86,14 @@ export interface MusicAccountDailyResult {
   status: 'personalized' | 'login_required' | 'unavailable'
   kind?: 'official_daily' | 'radar' | 'netease_daily' | 'kugou_daily'
 }
+export type QQDailyKeyVerificationState = 'idle' | 'valid' | 'invalid' | 'network'
 export interface QQDailyKeyStatus {
   configured: boolean
   encryptionAvailable: boolean
+  maskedKey?: string
+  verificationState?: QQDailyKeyVerificationState
+  songCount?: number
+  checkedAt?: number
 }
 export interface QQDailyKeySaveResult extends QQDailyKeyStatus {
   status: 'saved' | 'invalid' | 'unavailable' | 'cancelled'
@@ -183,7 +188,7 @@ export const getMusicAccountMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline
 export const reportMusicAccountPlayback = async(request: MusicAccountPlaybackReportRequest) => {
   return rendererInvoke<MusicAccountPlaybackReportRequest, MusicAccountPlaybackReportResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_playback_report, request)
 }
-export const getQQDailyKeyStatus = async() => rendererInvoke<QQDailyKeyStatus>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_status)
+export const getQQDailyKeyStatus = async(verify = false) => rendererInvoke<{ verify?: boolean }, QQDailyKeyStatus>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_status, { verify })
 export const saveQQDailyApiKey = async(apiKey: string) => rendererInvoke<string, QQDailyKeySaveResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_save, apiKey)
 export const openQQDailyKeyPage = async() => rendererInvoke<QQDailyKeySaveResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_page)
 

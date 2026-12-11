@@ -6,7 +6,7 @@
         <transition name="q-route">
           <!-- 筛选和翻页复用页面，避免新旧实例同时请求、取消请求和修改路由。 -->
           <keep-alive include="Search">
-            <component :is="Component" :key="['Search', 'Leaderboard', 'SongList', 'SongListDetail', 'List'].includes(route.name) ? route.path : route.fullPath" class="view-container" />
+            <component :is="Component" :key="['Search', 'Leaderboard', 'SongList', 'SongListDetail', 'List', 'Setting'].includes(route.name) ? route.path : route.fullPath" class="view-container" />
           </keep-alive>
         </transition>
       </router-view>

@@ -165,21 +165,28 @@
   </transition>
   <material-modal :show="isShowAccountModal" :bg-close="!isAccountLoginPending" @close="closeAccountModal">
     <main class="scroll" :class="$style.accountModal" tabindex="0" :aria-label="$t('search__account_title')">
-      <div :class="$style.qrHeading">
-        <div :class="$style.qrIcon" aria-hidden="true">
-          <source-icon source="tx" :size="30" />
-          <source-icon source="wy" :size="30" />
-          <source-icon source="kg" :size="30" />
+      <header :class="$style.accountModalHeader">
+        <div :class="$style.qrHeading">
+          <div :class="$style.qrIcon" aria-hidden="true">
+            <source-icon source="tx" :size="28" />
+            <source-icon source="wy" :size="28" />
+            <source-icon source="kg" :size="28" />
+          </div>
+          <div :class="$style.qrHeadingCopy">
+            <div :class="$style.qrTitleRow">
+              <h2>{{ $t('search__account_title') }}</h2>
+              <span :class="[$style.connectedSummaryPill, { [$style.connectedSummaryActive]: connectedAccountCount > 0 }]">
+                已连接 {{ connectedAccountCount }} / 3
+              </span>
+            </div>
+            <p>{{ $t('search__account_desc') }}</p>
+          </div>
         </div>
-        <div>
-          <h2>{{ $t('search__account_title') }}</h2>
-          <p>{{ $t('search__account_desc') }}</p>
-        </div>
-      </div>
+      </header>
       <div :class="$style.providerList">
         <div
           v-for="provider in accountProviderOptions" :key="provider.id"
-          :class="[$style.providerCard, { [$style.activeProvider]: selectedDailyProvider == provider.id }]"
+          :class="[$style.providerCard, { [$style.activeProvider]: selectedDailyProvider == provider.id, [$style.expandedProvider]: expandedAccountProvider == provider.id }]"
         >
           <div :class="$style.providerHeader">
             <button
@@ -188,25 +195,37 @@
               :aria-controls="`account-details-${provider.id}`"
               @click="handleProviderAction(provider.id)"
             >
-              <img
-                v-if="accountStatus.accounts[provider.id].avatar" :class="$style.accountAvatar"
-                :src="accountStatus.accounts[provider.id].avatar" alt="" @error="handleAccountAvatarError(provider.id)"
-              >
-              <source-icon v-else :source="provider.id" :size="38" :label="$t(provider.nameKey)" />
-              <div>
-                <strong>{{ $t(provider.nameKey) }}</strong>
-                <span v-if="accountStatus.accounts[provider.id].displayName">{{ accountStatus.accounts[provider.id].displayName }}</span>
-                <span v-if="accountStatus.accounts[provider.id].accountHint" :class="$style.accountIdentity">
-                  {{ accountStatus.accounts[provider.id].accountHint }}
+              <span :class="$style.avatarShell">
+                <img
+                  v-if="accountStatus.accounts[provider.id].avatar" :class="$style.accountAvatar"
+                  :src="accountStatus.accounts[provider.id].avatar" alt="" @error="handleAccountAvatarError(provider.id)"
+                >
+                <span v-else :class="$style.avatarFallback">
+                  <source-icon :source="provider.id" :size="28" :label="$t(provider.nameKey)" />
                 </span>
-                <span>{{ isAccountLoginPending && accountLoginProvider == provider.id ? $t('search__account_waiting') : accountProviderStatusText(provider.id) }}</span>
+                <span v-if="accountStatus.accounts[provider.id].avatar" :class="$style.avatarCornerBadge" aria-hidden="true">
+                  <source-icon :source="provider.id" :size="16" />
+                </span>
+              </span>
+              <div :class="$style.providerMeta">
+                <div :class="$style.providerNameRow">
+                  <strong>{{ accountStatus.accounts[provider.id].displayName || $t(provider.nameKey) }}</strong>
+                  <span :class="[$style.statusBadge, $style[accountStatusTone(provider.id)]]">
+                    <i :class="$style.statusDot" aria-hidden="true" />
+                    {{ accountStatusShortLabel(provider.id) }}
+                  </span>
+                </div>
+                <span :class="$style.providerSubtitle">
+                  {{ accountProviderSubtitle(provider.id) }}
+                </span>
               </div>
-              <span :class="$style.providerToggle">
-                {{ $t(expandedAccountProvider == provider.id ? 'search__account_collapse' : 'search__account_manage') }}
-                <i :class="{ [$style.chevronExpanded]: expandedAccountProvider == provider.id }" aria-hidden="true" />
+              <span :class="[$style.providerToggle, { [$style.providerToggleOpen]: expandedAccountProvider == provider.id }]">
+                <span>{{ $t(expandedAccountProvider == provider.id ? 'search__account_collapse' : 'search__account_manage') }}</span>
+                <svg viewBox="0 0 24 24" :class="{ [$style.chevronExpanded]: expandedAccountProvider == provider.id }" aria-hidden="true">
+                  <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+                </svg>
               </span>
             </button>
-
           </div>
           <div
             :id="`account-details-${provider.id}`" :class="[$style.providerReveal, { [$style.providerRevealed]: expandedAccountProvider == provider.id }]"
@@ -214,25 +233,77 @@
           >
             <div :class="$style.providerRevealInner">
               <div :class="$style.providerDetails">
-                <p>{{ $t(provider.id == 'tx' ? 'search__recommend_qq_desc' : provider.id == 'wy' ? 'search__recommend_wy_desc' : 'search__recommend_kg_desc') }}</p>
+                <p :class="$style.providerDesc">{{ $t(provider.id == 'tx' ? 'search__recommend_qq_desc' : provider.id == 'wy' ? 'search__recommend_wy_desc' : 'search__recommend_kg_desc') }}</p>
                 <div :class="$style.providerTools">
-                  <button v-if="!accountStatus[provider.id]" type="button" :disabled="isAccountLoginPending || isAccountStatusLoading || !!isAccountLogoutPending" @click="connectMusicAccount(provider.id)">{{ $t('search__account_login') }}</button>
-                  <button type="button" :disabled="!accountStatus[provider.id] || isAccountLoginPending || !!isAccountLogoutPending" @click="openAccountImport(provider.id)">{{ $t('search__account_import') }}</button>
-                  <button type="button" :aria-pressed="selectedDailyProvider == provider.id" @click="useAccountRecommendation(provider.id)">{{ $t(selectedDailyProvider == provider.id ? 'search__recommend_current' : 'search__recommend_use') }}</button>
+                  <button
+                    v-if="!accountStatus[provider.id]" type="button" :class="$style.primaryActionBtn"
+                    :disabled="isAccountLoginPending || isAccountStatusLoading || !!isAccountLogoutPending"
+                    @click="connectMusicAccount(provider.id)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M15 3.5h3.5a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H15" />
+                      <path d="M10 16.5 14.5 12 10 7.5" />
+                      <path d="M14.5 12H3.5" />
+                    </svg>
+                    <span>{{ accountStatus.accounts[provider.id].state == 'expired' ? '重新登录' : $t('search__account_login') }}</span>
+                  </button>
+                  <button
+                    type="button" :class="$style.secondaryActionBtn"
+                    :disabled="!accountStatus[provider.id] || isAccountLoginPending || !!isAccountLogoutPending"
+                    @click="openAccountImport(provider.id)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 6.5h12M4 11.5h12M4 16.5h7" />
+                      <path d="M17.5 13v7M14 16.5h7" />
+                    </svg>
+                    <span>{{ $t('search__account_import') }}</span>
+                  </button>
+                  <button
+                    type="button" :class="[$style.secondaryActionBtn, { [$style.activeActionBtn]: selectedDailyProvider == provider.id }]"
+                    :aria-pressed="selectedDailyProvider == provider.id"
+                    @click="useAccountRecommendation(provider.id)"
+                  >
+                    <svg v-if="selectedDailyProvider == provider.id" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m5.5 12.5 4.2 4.2 8.8-9.2" />
+                    </svg>
+                    <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 3.8 14.4 9l5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9 12 3.8Z" />
+                    </svg>
+                    <span>{{ $t(selectedDailyProvider == provider.id ? 'search__recommend_current' : 'search__recommend_use') }}</span>
+                  </button>
                 </div>
                 <KugouVerifyButton v-if="provider.id == 'kg'" :disabled="isAccountLoginPending || !!isAccountLogoutPending" @verified="refreshAccountStatus()" />
-                <details v-if="provider.id == 'tx'" :class="$style.officialDailySetup">
+                <details v-if="provider.id == 'tx'" :class="$style.officialDailySetup" :open="qqDailyKeyStatus.verificationState == 'invalid' || qqDailyKeySaveState == 'saved'">
                   <summary>
-                    <strong>{{ $t('search__qq_daily_title') }}</strong>
-                    <span :class="{ [$style.keyConnected]: qqDailyKeyStatus.configured }">{{ qqDailyKeyStatusText }}</span>
+                    <span :class="$style.dailySummaryTitle">
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 3.5 14 8.5l5 .5-3.8 3.3 1.2 5-4.4-2.6-4.4 2.6 1.2-5L5 9l5-.5 2-5Z" />
+                      </svg>
+                      <strong>{{ $t('search__qq_daily_title') }}</strong>
+                    </span>
+                    <span :class="$style.dailySummaryRight">
+                      <code v-if="qqDailyKeyStatus.maskedKey" :class="$style.maskedKeyChip">{{ qqDailyKeyStatus.maskedKey }}</code>
+                      <span :class="[$style.dailyStatusPill, $style[qqDailyKeyBadgeTone]]">{{ qqDailyKeyStatusText }}</span>
+                    </span>
                   </summary>
-                  <p>{{ $t('search__qq_daily_desc') }}</p>
-                  <button
-                    type="button" :class="$style.autoKeyButton"
-                    :disabled="isQQDailyKeySaving || !qqDailyKeyStatus.encryptionAvailable" @click="openOfficialDailyKeyPage"
-                  >
-                    {{ isQQDailyKeySaving ? $t('search__qq_daily_authorizing') : $t('search__qq_daily_authorize') }}
-                  </button>
+                  <p :class="$style.dailyHelpText">{{ $t('search__qq_daily_desc') }}（若页面已有旧 Key，点击一次页面内的“复制”也会自动捕获。）</p>
+                  <div :class="$style.dailyActionRow">
+                    <button
+                      type="button" :class="$style.autoKeyButton"
+                      :disabled="isQQDailyKeySaving || !qqDailyKeyStatus.encryptionAvailable" @click="openOfficialDailyKeyPage"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 3.5v4M12 16.5v4M4.9 7.5l3.2 2M15.9 14.5l3.2 2M19.1 7.5l-3.2 2M8.1 14.5l-3.2 2" />
+                      </svg>
+                      <span>{{ isQQDailyKeySaving ? $t('search__qq_daily_authorizing') : (qqDailyKeyStatus.configured ? '重新自动获取授权' : $t('search__qq_daily_authorize')) }}</span>
+                    </button>
+                    <button
+                      v-if="qqDailyKeyStatus.configured" type="button" :class="$style.verifyKeyButton"
+                      :disabled="isQQDailyKeyVerifying || isQQDailyKeySaving" @click="verifyOfficialDailyKey"
+                    >
+                      {{ isQQDailyKeyVerifying ? '校验中…' : '在线校验' }}
+                    </button>
+                  </div>
                   <details :class="$style.manualKeySetup">
                     <summary>{{ $t('search__qq_daily_manual') }}</summary>
                     <div :class="$style.keyInputRow">
@@ -247,14 +318,29 @@
                     </div>
                   </details>
                 </details>
-                <div :class="$style.providerFooter">
-                  <button v-if="provider.id == 'tx' && accountStatus.tx" type="button" :disabled="isAccountLoginPending || !!isAccountLogoutPending" @click="isShowAccountTransfer = true">连接手机</button>
+                <div v-if="(provider.id == 'tx' && accountStatus.tx) || accountStatus.accounts[provider.id].hasSession" :class="$style.providerFooter">
+                  <button
+                    v-if="provider.id == 'tx' && accountStatus.tx" type="button" :class="$style.footerGhostBtn"
+                    :disabled="isAccountLoginPending || !!isAccountLogoutPending"
+                    @click="isShowAccountTransfer = true"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="7" y="3.5" width="10" height="17" rx="2.2" />
+                      <path d="M11 17.2h2" />
+                    </svg>
+                    <span>同步到手机</span>
+                  </button>
                   <button
                     v-if="accountStatus.accounts[provider.id].hasSession" type="button" :class="$style.logoutButton"
                     :disabled="isAccountLoginPending || isAccountStatusLoading || !!isAccountLogoutPending"
                     @click.stop="disconnectMusicAccount(provider.id)"
                   >
-                    {{ isAccountLogoutPending == provider.id ? $t('search__account_logging_out') : $t('search__account_logout') }}
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M9 4.5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h3" />
+                      <path d="M16 16.5 20.5 12 16 7.5" />
+                      <path d="M20.5 12H9.5" />
+                    </svg>
+                    <span>{{ isAccountLogoutPending == provider.id ? $t('search__account_logging_out') : $t('search__account_logout') }}</span>
                   </button>
                 </div>
               </div>
@@ -262,10 +348,10 @@
           </div>
         </div>
       </div>
-      <p :class="$style.accountTip" role="status">{{ accountLoginError || (isAccountLoginPending ? $t('search__account_waiting') : $t('search__account_tip')) }}</p>
-      <div :class="$style.loginFooter">
-        <base-btn min :disabled="isAccountLoginPending" @click="closeAccountModal">{{ $t('btn_close') }}</base-btn>
-      </div>
+      <footer :class="$style.loginFooter">
+        <p :class="$style.accountTip" role="status">{{ accountLoginError || (isAccountLoginPending ? $t('search__account_waiting') : $t('search__account_tip')) }}</p>
+        <button type="button" :class="$style.closeModalBtn" :disabled="isAccountLoginPending" @click="closeAccountModal">{{ $t('btn_close') }}</button>
+      </footer>
     </main>
   </material-modal>
   <external-import-modal v-model:visible="isShowAccountImport" :list-id="LIST_IDS.DEFAULT" :initial-provider="importProvider" />
@@ -325,9 +411,10 @@ const accountLoginError = ref('')
 const isAccountLogoutPending = ref('')
 const isAccountStatusLoading = ref(false)
 const qqDailyApiKeyInput = ref('')
-const qqDailyKeyStatus = ref({ configured: false, encryptionAvailable: true })
+const qqDailyKeyStatus = ref({ configured: false, encryptionAvailable: true, maskedKey: '', verificationState: 'idle', songCount: 0 })
 const qqDailyKeySaveState = ref('idle')
 const isQQDailyKeySaving = ref(false)
+const isQQDailyKeyVerifying = ref(false)
 const createEmptyAccountProfile = () => ({ state: 'disconnected', displayName: '', avatar: '', accountHint: '', hasSession: false })
 const createEmptyAccountStatus = () => ({ tx: false, wy: false, kg: false, accounts: { tx: createEmptyAccountProfile(), wy: createEmptyAccountProfile(), kg: createEmptyAccountProfile() } })
 const accountStatus = ref(createEmptyAccountStatus())
@@ -359,6 +446,7 @@ const todayDay = String(now.getDate()).padStart(2, '0')
 const todayMonth = new Intl.DateTimeFormat(window.i18n.locale || 'zh-CN', { month: 'short' }).format(now)
 const todayLabel = new Intl.DateTimeFormat(window.i18n.locale || 'zh-CN', { month: 'long', day: 'numeric' }).format(now)
 const hasMusicAccount = computed(() => accountStatus.value.tx || accountStatus.value.wy || accountStatus.value.kg)
+const connectedAccountCount = computed(() => Number(!!accountStatus.value.tx) + Number(!!accountStatus.value.wy) + Number(!!accountStatus.value.kg))
 const hasMusicAccountSession = computed(() => Object.values(accountStatus.value.accounts).some(account => account.hasSession))
 const dailyTitle = computed(() => {
   const title = dailyRecommendMode.value == 'fallback' ? window.i18n.t('search__daily_local') : selectedDailyProvider.value == 'tx'
@@ -369,11 +457,25 @@ const dailyTitle = computed(() => {
 })
 const qqDailyKeyStatusText = computed(() => {
   if (!qqDailyKeyStatus.value.encryptionAvailable) return window.i18n.t('search__qq_daily_storage_unavailable')
+  if (isQQDailyKeyVerifying.value) return '正在校验…'
   if (qqDailyKeySaveState.value == 'invalid') return window.i18n.t('search__qq_daily_invalid')
-  if (qqDailyKeySaveState.value == 'saved') return window.i18n.t('search__qq_daily_saved')
-  return qqDailyKeyStatus.value.configured
-    ? window.i18n.t('search__qq_daily_configured')
-    : window.i18n.t('search__qq_daily_not_configured')
+  if (qqDailyKeySaveState.value == 'saved') {
+    return qqDailyKeyStatus.value.songCount > 0 ? `已验证有效 · ${qqDailyKeyStatus.value.songCount} 首` : window.i18n.t('search__qq_daily_saved')
+  }
+  if (!qqDailyKeyStatus.value.configured) return window.i18n.t('search__qq_daily_not_configured')
+  if (qqDailyKeyStatus.value.verificationState == 'valid') {
+    return qqDailyKeyStatus.value.songCount > 0 ? `已验证有效 · ${qqDailyKeyStatus.value.songCount} 首` : '已验证有效'
+  }
+  if (qqDailyKeyStatus.value.verificationState == 'invalid') return 'Key 已失效，请重新获取'
+  if (qqDailyKeyStatus.value.verificationState == 'network') return '网络异常，暂未校验'
+  return window.i18n.t('search__qq_daily_configured')
+})
+const qqDailyKeyBadgeTone = computed(() => {
+  if (!qqDailyKeyStatus.value.encryptionAvailable || qqDailyKeySaveState.value == 'invalid' || qqDailyKeyStatus.value.verificationState == 'invalid') return 'dailyStatusDanger'
+  if (isQQDailyKeyVerifying.value) return 'dailyStatusBusy'
+  if (qqDailyKeyStatus.value.verificationState == 'network') return 'dailyStatusWarn'
+  if (qqDailyKeyStatus.value.configured) return 'dailyStatusOk'
+  return 'dailyStatusMuted'
 })
 const dailySourceText = computed(() => {
   const mode = dailyRecommendMode.value == 'personalized'
@@ -399,6 +501,34 @@ const accountProviderStatusText = provider => {
   if (account.state == 'unavailable') return window.i18n.t('search__account_unavailable')
   if (provider == 'kg') return window.i18n.t('search__account_kugou_tip')
   return window.i18n.t(provider == 'tx' ? 'search__account_qq_tip' : 'search__account_netease_tip')
+}
+const accountStatusTone = provider => {
+  if (isAccountLoginPending.value && accountLoginProvider.value == provider) return 'statusBusy'
+  if (isAccountStatusLoading.value) return 'statusBusy'
+  const state = accountStatus.value.accounts[provider].state
+  if (state == 'connected') return 'statusConnected'
+  if (state == 'expired') return 'statusExpired'
+  if (state == 'unavailable') return 'statusWarn'
+  return 'statusDisconnected'
+}
+const accountStatusShortLabel = provider => {
+  if (isAccountLoginPending.value && accountLoginProvider.value == provider) return '登录中'
+  if (isAccountStatusLoading.value) return '检查中'
+  const state = accountStatus.value.accounts[provider].state
+  if (state == 'connected') return '已连接'
+  if (state == 'expired') return '已失效'
+  if (state == 'unavailable') return '待重试'
+  return '未登录'
+}
+const accountProviderSubtitle = provider => {
+  if (isAccountLoginPending.value && accountLoginProvider.value == provider) return window.i18n.t('search__account_waiting')
+  const account = accountStatus.value.accounts[provider]
+  const platformName = window.i18n.t(accountProviderOptions.find(item => item.id == provider)?.nameKey ?? 'search__account_qq')
+  if (account.state == 'connected') {
+    const parts = [account.displayName ? platformName : '', account.accountHint].filter(Boolean)
+    return parts.length ? parts.join(' · ') : window.i18n.t('search__account_valid')
+  }
+  return accountProviderStatusText(provider)
 }
 const dailyDetailEmptyText = computed(() => isDailyLoading.value
   ? window.i18n.t('search__daily_recommend_loading')
@@ -643,11 +773,26 @@ const selectDailyProvider = (provider, force = false) => {
 const openAccountModal = () => {
   isShowAccountModal.value = true
   void refreshAccountStatus()
-  void refreshQQDailyKeyStatus()
+  void refreshQQDailyKeyStatus(true)
 }
 
-const refreshQQDailyKeyStatus = async() => {
-  qqDailyKeyStatus.value = await getQQDailyKeyStatus().catch(() => ({ configured: false, encryptionAvailable: false }))
+const refreshQQDailyKeyStatus = async(autoVerify = false) => {
+  const base = await getQQDailyKeyStatus(false).catch(() => ({ configured: false, encryptionAvailable: false, maskedKey: '', verificationState: 'idle', songCount: 0 }))
+  qqDailyKeyStatus.value = base
+  if (autoVerify && base.configured && base.verificationState != 'valid') {
+    await verifyOfficialDailyKey()
+  }
+}
+
+const verifyOfficialDailyKey = async() => {
+  if (isQQDailyKeyVerifying.value || isQQDailyKeySaving.value) return
+  isQQDailyKeyVerifying.value = true
+  qqDailyKeySaveState.value = 'idle'
+  try {
+    qqDailyKeyStatus.value = await getQQDailyKeyStatus(true).catch(() => ({ ...qqDailyKeyStatus.value, verificationState: 'network' }))
+  } finally {
+    isQQDailyKeyVerifying.value = false
+  }
 }
 
 const openOfficialDailyKeyPage = async() => {
@@ -656,7 +801,13 @@ const openOfficialDailyKeyPage = async() => {
   qqDailyKeySaveState.value = 'idle'
   try {
     const result = await openQQDailyKeyPage()
-    qqDailyKeyStatus.value = { configured: result.configured, encryptionAvailable: result.encryptionAvailable }
+    qqDailyKeyStatus.value = {
+      configured: result.configured,
+      encryptionAvailable: result.encryptionAvailable,
+      maskedKey: result.maskedKey ?? qqDailyKeyStatus.value.maskedKey ?? '',
+      verificationState: result.verificationState ?? (result.status == 'saved' ? 'valid' : qqDailyKeyStatus.value.verificationState ?? 'idle'),
+      songCount: result.songCount ?? 0,
+    }
     if (result.status == 'saved') {
       qqDailyKeySaveState.value = 'saved'
       selectDailyProvider('tx', true)
@@ -672,7 +823,13 @@ const saveOfficialDailyKey = async() => {
   qqDailyKeySaveState.value = 'idle'
   try {
     const result = await saveQQDailyApiKey(qqDailyApiKeyInput.value)
-    qqDailyKeyStatus.value = { configured: result.configured, encryptionAvailable: result.encryptionAvailable }
+    qqDailyKeyStatus.value = {
+      configured: result.configured,
+      encryptionAvailable: result.encryptionAvailable,
+      maskedKey: result.maskedKey ?? qqDailyKeyStatus.value.maskedKey ?? '',
+      verificationState: result.verificationState ?? (result.status == 'saved' ? 'valid' : qqDailyKeyStatus.value.verificationState ?? 'idle'),
+      songCount: result.songCount ?? 0,
+    }
     qqDailyKeySaveState.value = result.status == 'saved' ? 'saved' : 'invalid'
     if (result.status == 'saved') {
       qqDailyApiKeyInput.value = ''
@@ -1304,112 +1461,405 @@ void refreshAccountStatus().then(() => {
   font-size: 12px;
 }
 .accountModal {
-  width: min(520px, 82vw);
+  width: min(560px, 86vw);
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-gutter: stable;
-  padding: 25px;
+  padding: 24px 26px 22px;
   box-sizing: border-box;
   color: var(--color-font);
+}
+.accountModalHeader {
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgb(from var(--color-font) r g b / .07);
 }
 .qrHeading {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 14px;
 
-  > div:last-child { min-width: 0; }
+  .qrHeadingCopy {
+    flex: 1;
+    min-width: 0;
+  }
 
-  h2 { margin: 0 0 5px; font-size: 18px; }
-  p { margin: 0; color: var(--color-font-label); font-size: 11px; line-height: 1.5; }
+  .qrTitleRow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 5px;
+  }
+
+  h2 { margin: 0; font-size: 18.5px; font-weight: 750; letter-spacing: -.01em; }
+  p { margin: 0; color: var(--color-font-label); font-size: 12px; line-height: 1.55; }
+}
+.connectedSummaryPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--color-font-label);
+  background: var(--q-surface-soft);
+  box-shadow: inset 0 0 0 1px var(--q-outline);
+}
+.connectedSummaryActive {
+  color: #0f766e;
+  background: rgba(16, 185, 129, .12);
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, .24);
 }
 .qrIcon {
-  width: 90px;
-  height: 42px;
+  width: 82px;
+  height: 40px;
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 7px;
+  padding: 0 4px;
   box-sizing: border-box;
 
   > * {
     overflow: hidden;
-    border: 3px solid var(--q-border);
+    border: 2.5px solid var(--color-content-background);
     border-radius: 50%;
     background: #fff;
-    box-shadow: 0 6px 16px rgba(35, 54, 46, .13);
+    box-shadow: 0 5px 14px rgba(35, 54, 46, .14);
   }
-  > * + * { margin-left: -9px; }
+  > * + * { margin-left: -10px; }
 }
 .providerList {
   display: grid;
-  gap: 11px;
-  margin-top: 22px;
+  gap: 12px;
+  margin-top: 16px;
 }
 .providerCard {
-  border: 1px solid var(--color-primary-alpha-900);
-  border-radius: 17px;
+  border-radius: 18px;
   overflow: hidden;
-  background: var(--color-content-background);
+  background: var(--q-surface);
+  box-shadow: inset 0 0 0 1px var(--q-outline), 0 6px 20px rgba(31, 45, 39, .04);
+  transition: box-shadow .2s ease, background-color .2s ease;
+}
+.activeProvider {
+  box-shadow: inset 0 0 0 1.25px var(--color-primary-alpha-500), 0 10px 26px rgba(31, 45, 39, .07);
+}
+.expandedProvider {
+  background: var(--q-surface-strong);
 }
 .providerHeader { position: relative; }
+.providerAction {
+  width: 100%;
+  min-height: 76px;
+  padding: 15px 18px;
+  border: 0;
+  border-radius: 0;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px;
+  color: var(--color-font);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition: background-color @transition-fast;
+
+  &:hover:not(:disabled) {
+    background: var(--q-surface-soft);
+  }
+  &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -3px; }
+}
+.avatarShell {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.accountAvatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--q-surface-soft);
+  box-shadow: 0 4px 12px rgba(35, 54, 46, .14), inset 0 0 0 1px var(--q-outline);
+}
+.avatarFallback {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--q-surface-soft);
+  box-shadow: inset 0 0 0 1px var(--q-outline);
+}
+.avatarCornerBadge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--color-content-background);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .16);
+}
+.providerMeta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.providerNameRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+
+  strong {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--color-font);
+    .mixin-ellipsis-1();
+  }
+}
+.providerSubtitle {
+  display: block;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-font-label);
+  .mixin-ellipsis-1();
+}
+.statusBadge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.statusConnected {
+  color: #0f766e;
+  background: rgba(16, 185, 129, .13);
+}
+.statusExpired {
+  color: #dc2626;
+  background: rgba(239, 68, 68, .12);
+}
+.statusWarn {
+  color: #b45309;
+  background: rgba(245, 158, 11, .14);
+}
+.statusBusy {
+  color: var(--color-primary);
+  background: var(--color-primary-alpha-900);
+}
+.statusDisconnected {
+  color: var(--color-font-label);
+  background: rgb(from var(--color-font) r g b / .07);
+}
 .providerToggle {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 9px;
-  border-radius: 8px;
-  background: var(--color-primary-alpha-900);
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--q-surface-soft);
+  box-shadow: inset 0 0 0 1px var(--q-outline);
   color: var(--color-font);
-  font-size: 11px;
+  font-size: 11.5px;
+  font-weight: 600;
   white-space: nowrap;
-  i {
-    width: 6px;
-    height: 6px;
-    border-right: 1.5px solid currentColor;
-    border-bottom: 1.5px solid currentColor;
-    transform: rotate(45deg) translateY(-2px);
-    transition: transform .24s ease;
-    &.chevronExpanded { transform: rotate(225deg) translate(-2px, -1px); }
+  transition: background-color .16s ease, color .16s ease, box-shadow .16s ease;
+
+  svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: transform .24s cubic-bezier(.22, 1, .36, 1);
+    &.chevronExpanded { transform: rotate(180deg); }
   }
+}
+.providerToggleOpen {
+  color: var(--color-primary);
+  background: var(--color-primary-alpha-900);
+  box-shadow: inset 0 0 0 1px var(--color-primary-alpha-600);
 }
 .providerReveal {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  transition: grid-template-rows .28s cubic-bezier(.2,.8,.2,1), opacity .2s ease;
+  transition: grid-template-rows .28s cubic-bezier(.22, 1, .36, 1), opacity .2s ease;
 }
 .providerRevealed { grid-template-rows: 1fr; opacity: 1; }
 .providerRevealInner { min-height: 0; overflow: hidden; }
-.providerFooter { display: flex; justify-content: flex-end; margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) {
-  .providerReveal, .providerToggle i { transition: none; }
+  .providerReveal, .providerToggle svg { transition: none; }
 }
 .providerDetails {
-  padding: 8px 16px 12px;
-  > p { margin: 0 0 12px; font-size: 11px; color: var(--color-font-label); line-height: 1.65; }
+  margin: 0 14px 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--q-surface-soft);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-font) r g b / .06);
+}
+.providerDesc {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--color-font-label);
+  line-height: 1.6;
 }
 .providerTools {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+
   button {
-    flex: 1;
-    min-height: 34px;
-    padding: 7px 12px;
-    border: 1px solid var(--color-primary-alpha-800);
-    border-radius: 10px;
-    color: var(--color-font);
-    background: transparent;
+    flex: 1 1 138px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 13px;
+    border: none;
+    border-radius: 11px;
     font: inherit;
-    font-size: 11px;
+    font-size: 12px;
+    font-weight: 600;
     cursor: pointer;
-    &:hover { background: var(--color-primary-background-hover); }
-    &:disabled { opacity: .5; cursor: default; }
-    &[aria-pressed="true"] { color: var(--color-primary); font-weight: 650; }
+    transition: transform .14s ease, background-color .16s ease, box-shadow .16s ease, color .16s ease;
+
+    svg {
+      width: 15px;
+      height: 15px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    &:active:not(:disabled) { transform: scale(.985); }
+    &:disabled { opacity: .45; cursor: default; }
   }
+}
+.primaryActionBtn {
+  color: #fff;
+  background: linear-gradient(135deg, var(--color-primary-light-100), var(--color-primary));
+  box-shadow: 0 6px 16px var(--color-primary-alpha-700);
+
+  &:hover:not(:disabled) {
+    filter: brightness(1.04);
+    box-shadow: 0 8px 20px var(--color-primary-alpha-600);
+  }
+}
+.secondaryActionBtn {
+  color: var(--color-font);
+  background: var(--q-surface-strong);
+  box-shadow: inset 0 0 0 1px var(--q-outline);
+
+  &:hover:not(:disabled) {
+    color: var(--color-primary);
+    box-shadow: inset 0 0 0 1px var(--color-primary-alpha-500);
+    background: var(--color-primary-alpha-900);
+  }
+}
+.activeActionBtn {
+  color: var(--color-primary);
+  background: var(--color-primary-alpha-900);
+  box-shadow: inset 0 0 0 1.2px var(--color-primary-alpha-500);
+}
+.providerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(from var(--color-font) r g b / .06);
+}
+.footerGhostBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  color: var(--color-font);
+  background: var(--q-surface-strong);
+  box-shadow: inset 0 0 0 1px var(--q-outline);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color .16s ease, color .16s ease, box-shadow .16s ease;
+
+  svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.85;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  &:hover:not(:disabled) {
+    color: var(--color-primary);
+    box-shadow: inset 0 0 0 1px var(--color-primary-alpha-600);
+  }
+  &:disabled { opacity: .5; cursor: default; }
+}
+.logoutButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  color: #dc2626;
+  background: rgba(239, 68, 68, .08);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color .16s ease, color .16s ease;
+
+  svg {
+    width: 13.5px;
+    height: 13.5px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  &:hover:not(:disabled) { background: rgba(239, 68, 68, .15); }
+  &:disabled { cursor: wait; opacity: .55; }
 }
 .recommendProviders {
   display: flex;
@@ -1445,90 +1895,147 @@ void refreshAccountStatus().then(() => {
   padding: 0 0 12px;
   cursor: pointer;
 }
-.providerAction {
-  width: 100%;
-  min-height: 82px;
-  padding: 15px 16px;
-  border: 0;
-  border-radius: 0;
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  color: var(--color-font);
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-  transition: background-color @transition-fast;
-
-  &:hover:not(:disabled) {
-    background: var(--color-primary-background-hover);
-  }
-  &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -3px; }
-  > div { min-width: 0; }
-  strong { font-size: 14px; }
-  strong, > div span { display: block; .mixin-ellipsis-1(); }
-  > div span { margin-top: 4px; color: var(--color-font-label); font-size: 11px; }
-  > div .accountIdentity { color: var(--color-font); font-size: 10px; opacity: .76; }
-  em {
-    color: var(--color-font-label);
-    font-style: normal;
-    font-size: 22px;
-  }
-}
-.activeProvider { border-color: var(--color-primary-alpha-600); }
-.accountAvatar {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--color-primary-background);
-  box-shadow: 0 5px 14px rgba(35, 54, 46, .12);
-}
-.logoutButton {
-  min-height: 30px;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 8px;
-  color: var(--color-font-label);
-  background: transparent;
-  font: inherit;
-  font-size: 10px;
-  cursor: pointer;
-  &:hover:not(:disabled) { color: var(--color-font); background: var(--color-primary-background-hover); }
-  &:disabled { cursor: wait; opacity: .55; }
-}
 .officialDailySetup {
-  margin-top: 14px;
-  padding: 15px;
-  border: 1px solid rgba(54, 83, 70, .12);
-  border-radius: 15px;
-  background: transparent;
+  margin-top: 12px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: var(--q-surface-strong);
+  box-shadow: inset 0 0 0 1px var(--q-outline);
 
   > summary {
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     list-style: none;
+    user-select: none;
     &::-webkit-details-marker { display: none; }
     &::after {
       content: '';
       flex: none;
       width: 6px;
       height: 6px;
-      border-right: 1.5px solid currentColor;
-      border-bottom: 1.5px solid currentColor;
-      transform: rotate(45deg);
+      border-right: 1.8px solid var(--color-font-label);
+      border-bottom: 1.8px solid var(--color-font-label);
+      transform: rotate(45deg) translateY(-1px);
+      transition: transform .2s ease;
     }
-    strong { color: var(--color-font); font-size: 12px; flex: 1; }
-    span { color: var(--color-font-label); font-size: 10px; }
-    .keyConnected { color: var(--color-primary); font-weight: 650; }
   }
-  &[open] > summary::after { transform: rotate(225deg); }
-  > p { margin: 12px 0 11px; color: var(--color-font-label); font-size: 10px; line-height: 1.55; }
+  &[open] > summary::after { transform: rotate(225deg) translateY(0); }
+}
+.dailySummaryTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+
+  svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    fill: none;
+    stroke: var(--color-primary);
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  strong { color: var(--color-font); font-size: 12.5px; font-weight: 650; }
+}
+.dailySummaryRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.maskedKeyChip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--q-surface-soft);
+  color: var(--color-font-label);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+}
+.dailyStatusPill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dailyStatusOk { color: #0f766e; background: rgba(16, 185, 129, .13); }
+.dailyStatusDanger { color: #dc2626; background: rgba(239, 68, 68, .12); }
+.dailyStatusWarn { color: #b45309; background: rgba(245, 158, 11, .14); }
+.dailyStatusBusy { color: var(--color-primary); background: var(--color-primary-alpha-900); }
+.dailyStatusMuted { color: var(--color-font-label); background: rgb(from var(--color-font) r g b / .07); }
+.dailyHelpText {
+  margin: 11px 0 11px;
+  color: var(--color-font-label);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.dailyActionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.autoKeyButton {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 11px;
+  color: #fff;
+  background: linear-gradient(135deg, var(--color-primary-light-100), var(--color-primary));
+  box-shadow: 0 6px 16px var(--color-primary-alpha-700);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  transition: filter .16s ease, transform .14s ease;
+
+  svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  &:hover:not(:disabled) { filter: brightness(1.04); }
+  &:active:not(:disabled) { transform: scale(.985); }
+  &:disabled { cursor: default; opacity: .45; }
+}
+.verifyKeyButton {
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 11px;
+  color: var(--color-font);
+  background: var(--q-surface-soft);
+  box-shadow: inset 0 0 0 1px var(--q-outline);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color .16s ease, color .16s ease, box-shadow .16s ease;
+
+  &:hover:not(:disabled) {
+    color: var(--color-primary);
+    background: var(--color-primary-alpha-900);
+    box-shadow: inset 0 0 0 1px var(--color-primary-alpha-600);
+  }
+  &:disabled { cursor: default; opacity: .5; }
 }
 .keyInputRow {
   display: flex;
@@ -1536,68 +2043,89 @@ void refreshAccountStatus().then(() => {
 
   input {
     min-width: 0;
-    height: 34px;
+    height: 36px;
     flex: 1;
-    padding: 0 11px;
-    border: 1px solid rgba(54, 83, 70, .14);
+    padding: 0 12px;
+    border: 0;
     border-radius: 10px;
     color: var(--color-font);
-    background: var(--q-surface-strong);
+    background: var(--q-surface-soft);
+    box-shadow: inset 0 0 0 1px var(--q-outline);
     outline: none;
     font: inherit;
-    font-size: 11px;
-    &:focus { border-color: var(--color-primary-alpha-500); }
+    font-size: 12px;
+    transition: box-shadow .16s ease, background-color .16s ease;
+    &:focus {
+      background: var(--q-surface-strong);
+      box-shadow: inset 0 0 0 1.25px var(--color-primary-alpha-400), 0 0 0 3px var(--color-primary-alpha-900);
+    }
   }
   button {
-    height: 34px;
-    padding: 0 13px;
+    height: 36px;
+    padding: 0 14px;
     border: 0;
     border-radius: 10px;
     color: #fff;
     background: var(--color-primary);
     cursor: pointer;
     font: inherit;
-    font-size: 11px;
+    font-size: 12px;
+    font-weight: 600;
     &:disabled { cursor: default; opacity: .45; }
   }
 }
-.autoKeyButton {
-  width: 100%;
-  height: 36px;
-  border: 0;
-  border-radius: 11px;
-  color: #fff;
-  background: var(--color-primary);
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 650;
-  &:disabled { cursor: default; opacity: .45; }
-}
 .manualKeySetup {
-  margin-top: 9px;
+  margin-top: 10px;
   color: var(--color-font-label);
-  font-size: 10px;
+  font-size: 11.5px;
 
   summary {
     width: fit-content;
     cursor: pointer;
     color: var(--color-primary-dark-100);
+    font-weight: 550;
     user-select: none;
   }
   .keyInputRow { margin-top: 8px; }
 }
-.accountTip {
-  margin: 14px 2px 0;
-  color: var(--color-font-label);
-  font-size: 11px;
-  line-height: 1.6;
-}
 .loginFooter {
-  margin-top: 22px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgb(from var(--color-font) r g b / .07);
   display: flex;
-  justify-content: flex-end;
-  gap: 9px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.accountTip {
+  margin: 0;
+  color: var(--color-font-label);
+  font-size: 11.5px;
+  line-height: 1.55;
+  flex: 1;
+}
+.closeModalBtn {
+  flex: none;
+  min-width: 82px;
+  height: 36px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 11px;
+  color: var(--color-font);
+  background: var(--q-surface-soft);
+  box-shadow: inset 0 0 0 1px var(--q-outline);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color .16s ease, box-shadow .16s ease, color .16s ease;
+
+  &:hover:not(:disabled) {
+    background: var(--q-surface-strong);
+    box-shadow: inset 0 0 0 1px var(--color-primary-alpha-500);
+    color: var(--color-primary);
+  }
+  &:disabled { opacity: .45; cursor: default; }
 }
 @keyframes q-search-skeleton {
   from { background-position: 100% 0; }

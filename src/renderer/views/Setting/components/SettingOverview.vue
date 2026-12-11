@@ -6,7 +6,7 @@
         <p>{{ $t('setting_quick_jump') }}</p>
       </div>
       <div :class="$style.statusGrid">
-        <button type="button" :class="$style.statusCard" @click="jump('SettingBasic', 'basic_theme')">
+        <button type="button" :class="$style.statusCard" @click="jump('SettingBasic', 'desktop_layout')">
           <span :class="$style.statusLabel">{{ $t('setting_status_layout') }}</span>
           <strong>{{ layoutLabel }}</strong>
         </button>
@@ -18,7 +18,7 @@
           <span :class="$style.statusLabel">{{ $t('setting_status_quality') }}</span>
           <strong>{{ qualityLabel }}</strong>
         </button>
-        <button type="button" :class="$style.statusCard" @click="jump('SettingOpenAPI')">
+        <button type="button" :class="$style.statusCard" @click="jump('SettingOpenAPI', 'setting_open_api_enable')">
           <span :class="$style.statusLabel">{{ $t('setting_status_plugins') }}</span>
           <strong>{{ integrationSummary }}</strong>
         </button>
@@ -56,7 +56,6 @@
 
 <script setup lang="ts">
 import { computed } from '@common/utils/vueTools'
-import { useRouter } from '@common/utils/vueRouter'
 import { appSetting } from '@renderer/store/setting'
 import { useI18n } from '@renderer/plugins/i18n'
 import { useApiSources } from './apiSources'
@@ -67,7 +66,6 @@ const emit = defineEmits<{
 }>()
 
 const t = useI18n()
-const router = useRouter()
 
 const groupedTabs = computed(() => {
   return SETTING_GROUPS.map(key => ({
@@ -102,7 +100,6 @@ const integrationSummary = computed(() => {
 
 const jump = (name: string, section?: string) => {
   emit('jump', name, section)
-  void router.replace({ path: '/setting', query: section ? { name, section } : { name } })
 }
 </script>
 

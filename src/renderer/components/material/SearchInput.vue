@@ -23,9 +23,9 @@
             </svg>
           </button>
         </transition>
-        <button type="button" :aria-label="$t('search')" @click="handleSearch">
+        <button type="button" :class="$style.searchBtn" :aria-label="$t('search')" @click="handleSearch">
           <slot>
-            <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" height="100%" viewBox="0 0 30.239 30.239" space="preserve">
+            <svg :class="$style.searchGlyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">
               <use xlink:href="#icon-search" />
             </svg>
           </slot>
@@ -279,16 +279,19 @@ export default {
     }
     button {
       flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       border: none;
       // background-color: @color-search-form-background;
       background-color: transparent;
       outline: none;
       cursor: pointer;
       height: 100%;
-      min-width: 42px;
-      padding: 8px 10px;
+      min-width: 40px;
+      padding: 0 11px;
       color: var(--color-font-label);
-      transition: background-color .2s ease, color .2s ease;
+      transition: background-color .2s ease, color .2s ease, transform .18s ease;
 
       &:last-child {
         border-top-right-radius: @form-radius;
@@ -298,10 +301,19 @@ export default {
       &:hover {
         color: var(--color-primary-dark-300);
         background-color: var(--q-surface);
+        .searchGlyph {
+          transform: scale(1.06);
+        }
       }
       &:active {
         background-color: var(--color-button-background-active);
       }
+    }
+    .searchGlyph {
+      width: 18px;
+      height: 18px;
+      display: block;
+      transition: transform .18s cubic-bezier(.22, 1, .36, 1);
     }
   }
   .list {

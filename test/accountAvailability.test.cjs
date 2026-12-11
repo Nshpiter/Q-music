@@ -11,6 +11,7 @@ function load(file, dependencies, extra = {}) {
     dependencies['@common/utils/accountFailure'] = load('common/utils/accountFailure.ts', {})
     dependencies['@common/utils/qqPlaylistTarget'] = load('common/utils/qqPlaylistTarget.ts', {})
     dependencies['@common/utils/qqAccountCatalog'] = load('common/utils/qqAccountCatalog.ts', {})
+    dependencies['@common/utils/qqDailyKey'] = load('common/utils/qqDailyKey.ts', {})
     dependencies['@common/utils/cloudSnapshot'] = load('common/utils/cloudSnapshot.ts', {})
   }
   if (file === 'main/modules/winMain/musicAccount.ts') dependencies['@common/utils/neteaseFavorite'] = load('common/utils/neteaseFavorite.ts', {})

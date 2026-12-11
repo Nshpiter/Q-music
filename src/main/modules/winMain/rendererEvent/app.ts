@@ -225,7 +225,7 @@ export default () => {
   mainHandle<MusicAccountPlaybackReportRequest, MusicAccountPlaybackReportResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_playback_report, async({ params }) => {
     return reportMusicAccountPlayback(params)
   })
-  mainHandle(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_status, async() => getQQDailyKeyStatus())
+  mainHandle<{ verify?: boolean } | undefined, Awaited<ReturnType<typeof getQQDailyKeyStatus>>>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_status, async({ params }) => getQQDailyKeyStatus(params?.verify === true))
   mainHandle<string, QQDailyKeySaveResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_save, async({ params }) => saveQQDailyApiKey(params))
   mainHandle<QQDailyKeySaveResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_page, async() => openQQDailyKeyPage())
 }

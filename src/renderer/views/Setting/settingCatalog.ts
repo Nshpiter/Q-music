@@ -231,18 +231,155 @@ export const matchSettingEntries = (
     .filter(entry => tokens.every(token => entry.haystack.includes(token)))
 }
 
-export const focusSettingSection = (section: string, contentEl?: HTMLElement | null): void => {
+export const resolveSettingFocusTarget = (
+  rawTarget: HTMLElement | null,
+  content: HTMLElement | null,
+): { scrollTarget: HTMLElement, highlightTarget: HTMLElement } | null => {
+  if (!rawTarget || !content?.contains(rawTarget)) return null
+
+  // BaseCheckbox 的原生 <input> 使用 display:none，直接测 rect 会得到 top=0；
+  // 向上回溯到第一个拥有真实渲染盒子的可见包装节点，确保滚动与高亮都命中真实条目。
+  let visible: HTMLElement = rawTarget
+  const isHiddenBox = (el: HTMLElement): boolean => {
+    const style = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(el)
+      : null
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) return true
+    const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null
+    return !!rect && rect.width === 0 && rect.height === 0
+  }
+  while (visible && visible !== content && isHiddenBox(visible)) {
+    if (!visible.parentElement) break
+    visible = visible.parentElement
+  }
+
+  let highlightTarget: HTMLElement = visible
+  const tag = visible.tagName
+  if (tag === 'H3') {
+    // 章节标题优先高亮所属整张卡片（dd），视觉定位最清晰
+    const card = visible.closest?.('dd')
+    if (card && content.contains(card)) highlightTarget = card
+  } else if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') {
+    const row = visible.closest?.<HTMLElement>('.gap-top, .p, dd')
+    if (row && content.contains(row)) highlightTarget = row
+  } else if (visible.parentElement && visible.parentElement !== content && (visible.parentElement.classList?.contains('gap-top') || visible.parentElement.classList?.contains('p'))) {
+    highlightTarget = visible.parentElement
+  }
+
+  const scrollTarget = tag === 'H3' && highlightTarget !== visible ? highlightTarget : visible
+  return { scrollTarget, highlightTarget }
+}
+
+let activeHighlightTimer: ReturnType<typeof setTimeout> | null = null
+let activeHighlightEl: HTMLElement | null = null
+let activeSettleTimers: Array<ReturnType<typeof setTimeout>> = []
+let activeUserScrollCleanup: (() => void) | null = null
+let activeFocusGeneration = 0
+
+export const cancelPendingSettingFocus = (): void => {
+  activeFocusGeneration++
+  for (const timer of activeSettleTimers) clearTimeout(timer)
+  activeSettleTimers = []
+  activeUserScrollCleanup?.()
+  activeUserScrollCleanup = null
+}
+
+const findSectionInContainer = (content: HTMLElement, section: string): HTMLElement | null => {
+  if (typeof content.querySelector === 'function') {
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(section)
+      : section.replace(/([^\w-])/g, '\\$1')
+    const scoped = content.querySelector<HTMLElement>(`#${escaped}`)
+    if (scoped) return scoped
+  }
+  const fallback = typeof document !== 'undefined' ? document.getElementById(section) : null
+  return fallback && content.contains(fallback) ? fallback : null
+}
+
+export const focusSettingSection = (section: string, contentEl?: HTMLElement | null): boolean => {
   const content = contentEl ?? document.getElementById('setting-panel')
-  const target = document.getElementById(section)
-  if (!target || !content?.contains(target)) return
-  for (let node: HTMLElement | null = target; node && node !== content; node = node.parentElement) {
+  if (!content) return false
+  const rawTarget = findSectionInContainer(content, section)
+  if (!rawTarget || !content.contains(rawTarget)) return false
+
+  // 先展开所有包裹目标的 <details>，避免在折叠态里测得 0 尺寸
+  for (let node: HTMLElement | null = rawTarget; node && node !== content; node = node.parentElement) {
     if (node.tagName === 'DETAILS') (node as HTMLDetailsElement).open = true
   }
-  content.scrollBy({
-    top: target.getBoundingClientRect().top - content.getBoundingClientRect().top - 16,
-    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-  })
-  target.focus({ preventScroll: true })
-  target.setAttribute('data-setting-highlight', 'true')
-  setTimeout(() => { target.removeAttribute('data-setting-highlight') }, 1500)
+
+  const resolved = resolveSettingFocusTarget(rawTarget, content)
+  if (!resolved) return false
+  const { scrollTarget, highlightTarget } = resolved
+
+  cancelPendingSettingFocus()
+  const generation = activeFocusGeneration
+  const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false
+
+  const computeDesiredTop = (): number => {
+    const targetRect = scrollTarget.getBoundingClientRect()
+    const contentRect = content.getBoundingClientRect()
+    const rawTop = Math.max(0, Math.round(content.scrollTop + (targetRect.top - contentRect.top) - 20))
+    const maxScroll = typeof content.scrollHeight === 'number' && typeof content.clientHeight === 'number' && content.scrollHeight > 0
+      ? Math.max(0, content.scrollHeight - content.clientHeight)
+      : rawTop
+    return Math.min(rawTop, maxScroll)
+  }
+
+  const scrollToTarget = (smooth: boolean) => {
+    if (!content.isConnected || !scrollTarget.isConnected) return
+    const nextTop = computeDesiredTop()
+    if (typeof content.scrollTo === 'function') {
+      content.scrollTo({ top: nextTop, behavior: smooth && !reducedMotion ? 'smooth' : 'auto' })
+    } else {
+      content.scrollTop = nextTop
+    }
+  }
+
+  if (typeof content.addEventListener === 'function') {
+    const stopRealign = () => { cancelPendingSettingFocus() }
+    content.addEventListener('wheel', stopRealign, { passive: true, once: true })
+    content.addEventListener('pointerdown', stopRealign, { passive: true, once: true })
+    activeUserScrollCleanup = () => {
+      content.removeEventListener('wheel', stopRealign)
+      content.removeEventListener('pointerdown', stopRealign)
+    }
+  }
+
+  // 立即滚动到精确绝对坐标；切页后如果异步加载的主题/插件撑开页面高度，在 160ms 与 360ms 做一次微校准
+  scrollToTarget(true)
+  const scheduleRealign = (delayMs: number) => {
+    const timer = setTimeout(() => {
+      if (generation !== activeFocusGeneration || !content.isConnected || !scrollTarget.isConnected) return
+      const desiredTop = computeDesiredTop()
+      if (Math.abs(desiredTop - content.scrollTop) > 24) {
+        scrollToTarget(true)
+      }
+    }, delayMs)
+    activeSettleTimers.push(timer)
+  }
+  scheduleRealign(160)
+  scheduleRealign(360)
+
+  if (typeof rawTarget.focus === 'function' && rawTarget === scrollTarget) {
+    rawTarget.focus({ preventScroll: true })
+  } else if (typeof scrollTarget.focus === 'function') {
+    scrollTarget.focus({ preventScroll: true })
+  }
+
+  if (activeHighlightTimer) clearTimeout(activeHighlightTimer)
+  if (activeHighlightEl && activeHighlightEl !== highlightTarget) {
+    activeHighlightEl.removeAttribute('data-setting-highlight')
+  }
+  highlightTarget.removeAttribute('data-setting-highlight')
+  // 强制重排确保连续跳同一项也能重新触发高亮脉冲
+  void highlightTarget.offsetWidth
+  highlightTarget.setAttribute('data-setting-highlight', 'true')
+  activeHighlightEl = highlightTarget
+  activeHighlightTimer = setTimeout(() => {
+    highlightTarget.removeAttribute('data-setting-highlight')
+    if (activeHighlightEl === highlightTarget) activeHighlightEl = null
+  }, 1700)
+  return true
 }

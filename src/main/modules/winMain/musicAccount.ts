@@ -2,6 +2,7 @@ import { neteasePlaybackQuality } from '@common/utils/playbackPolicy'
 import type { CloudPage } from '@common/utils/neteaseLibrary'
 import { accountFailureKind, neteaseRestrictedCodes, type AccountFailureKind } from '@common/utils/accountFailure'
 import { BrowserWindow, safeStorage, session, shell, type Session, type WebContents } from 'electron'
+import { extractQQDailyApiKey, maskQQDailyApiKey, QQ_DAILY_CAPTURE_SCRIPT, QQ_DAILY_DETECT_SCRIPT } from '@common/utils/qqDailyKey'
 import { getProxy } from '@main/utils'
 import { setWindowNavigationPolicy } from '@main/utils/navigationPolicy'
 import getStore from '@main/utils/store'
@@ -88,9 +89,15 @@ export interface MusicAccountDailyResult {
   kind?: 'official_daily' | 'radar' | 'netease_daily' | 'kugou_daily'
 }
 
+export type QQDailyKeyVerificationState = 'idle' | 'valid' | 'invalid' | 'network'
+
 export interface QQDailyKeyStatus {
   configured: boolean
   encryptionAvailable: boolean
+  maskedKey?: string
+  verificationState?: QQDailyKeyVerificationState
+  songCount?: number
+  checkedAt?: number
 }
 
 export interface QQDailyKeySaveResult extends QQDailyKeyStatus {
@@ -266,7 +273,9 @@ const getQQAccountCredentials = async() => {
 const normalizeRemoteImageUrl = (value: unknown) => {
   const url = String(value ?? '').trim()
   if (!url) return ''
-  return url.startsWith('//') ? `https:${url}` : url
+  if (url.startsWith('//')) return `https:${url}`
+  if (url.startsWith('http://')) return `https://${url.slice(7)}`
+  return url
 }
 
 const maskAccountId = (value: string) => {
@@ -301,9 +310,10 @@ const getQQAccountProfile = async() => {
       }
     }
     const creator = result.data?.creator
+    const fallbackAvatar = !isWeChat && /^\d{5,15}$/.test(uin) ? `https://q1.qlogo.cn/g?b=qq&nk=${uin}&s=140` : ''
     return {
       displayName: String(creator?.nick ?? creator?.nickname ?? '').trim(),
-      avatar: normalizeRemoteImageUrl(creator?.headpic ?? creator?.avatarUrl ?? creator?.avatar_url),
+      avatar: normalizeRemoteImageUrl(creator?.headpic ?? creator?.avatarUrl ?? creator?.avatar_url) || fallbackAvatar,
       encryptedUin: creator?.encrypt_uin ?? '',
       accountHint: emptyProfile.accountHint,
     }
@@ -683,10 +693,77 @@ const readQQDailyApiKey = (): string => {
   }
 }
 
-export const getQQDailyKeyStatus = (): QQDailyKeyStatus => ({
-  configured: !!readQQDailyApiKey(),
-  encryptionAvailable: safeStorage.isEncryptionAvailable(),
-})
+let qqDailyKeyVerificationCache: {
+  keyHash: string
+  state: QQDailyKeyVerificationState
+  songCount: number
+  checkedAt: number
+} | null = null
+
+const hashQQDailyKey = (apiKey: string) => createHash('sha256').update(apiKey).digest('hex').slice(0, 16)
+
+const setQQDailyKeyVerificationCache = (value: typeof qqDailyKeyVerificationCache) => {
+  qqDailyKeyVerificationCache = value
+}
+
+export const getQQDailyKeyStatus = async(verify = false): Promise<QQDailyKeyStatus> => {
+  const encryptionAvailable = safeStorage.isEncryptionAvailable()
+  const apiKey = readQQDailyApiKey()
+  if (!apiKey) {
+    setQQDailyKeyVerificationCache(null)
+    return {
+      configured: false,
+      encryptionAvailable,
+      maskedKey: '',
+      verificationState: 'idle',
+      songCount: 0,
+    }
+  }
+  const keyHash = hashQQDailyKey(apiKey)
+  const maskedKey = maskQQDailyApiKey(apiKey)
+  const cached = qqDailyKeyVerificationCache && qqDailyKeyVerificationCache.keyHash === keyHash
+    ? qqDailyKeyVerificationCache
+    : null
+  if (!verify) {
+    return {
+      configured: true,
+      encryptionAvailable,
+      maskedKey,
+      verificationState: cached?.state ?? 'idle',
+      songCount: cached?.songCount ?? 0,
+      checkedAt: cached?.checkedAt,
+    }
+  }
+  try {
+    await configureAccountSessionProxy('tx')
+    const ids = await requestQQOfficialDailySongIds(apiKey)
+    const state: QQDailyKeyVerificationState = ids.length > 0 ? 'valid' : 'invalid'
+    const checkedAt = Date.now()
+    setQQDailyKeyVerificationCache({ keyHash, state, songCount: ids.length, checkedAt })
+    return {
+      configured: true,
+      encryptionAvailable,
+      maskedKey,
+      verificationState: state,
+      songCount: ids.length,
+      checkedAt,
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error ?? '')
+    const isAuthFailure = /failed:\s*(401|403)\b/i.test(message)
+    const state: QQDailyKeyVerificationState = isAuthFailure ? 'invalid' : 'network'
+    const checkedAt = Date.now()
+    setQQDailyKeyVerificationCache({ keyHash, state, songCount: 0, checkedAt })
+    return {
+      configured: true,
+      encryptionAvailable,
+      maskedKey,
+      verificationState: state,
+      songCount: 0,
+      checkedAt,
+    }
+  }
+}
 
 const requestQQOfficialDailySongIds = async(apiKey: string): Promise<string[]> => {
   const response = await session.fromPartition(providerConfig.tx.partition).fetch('https://a.y.qq.com/discover/daily-mix', {
@@ -696,6 +773,7 @@ const requestQQOfficialDailySongIds = async(apiKey: string): Promise<string[]> =
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ params: {}, comm: { skill_version: '0.0.3' } }),
+    signal: AbortSignal.timeout(12_000),
   })
   if (!response.ok) throw new Error(`QQ official daily recommendations failed: ${response.status}`)
   const result = await response.json() as {
@@ -708,35 +786,55 @@ const requestQQOfficialDailySongIds = async(apiKey: string): Promise<string[]> =
 }
 
 export const saveQQDailyApiKey = async(value: string): Promise<QQDailyKeySaveResult> => {
-  const apiKey = value.trim()
-  if (!/^qmk-[A-Za-z0-9_-]+$/.test(apiKey)) {
-    return { configured: getQQDailyKeyStatus().configured, encryptionAvailable: safeStorage.isEncryptionAvailable(), status: 'invalid', songCount: 0 }
+  const apiKey = extractQQDailyApiKey(value) || value.trim()
+  const existing = await getQQDailyKeyStatus(false)
+  if (!/^qmk-[A-Za-z0-9_-]{12,1024}$/.test(apiKey)) {
+    return { ...existing, encryptionAvailable: safeStorage.isEncryptionAvailable(), status: 'invalid', songCount: 0 }
   }
   if (!safeStorage.isEncryptionAvailable()) {
-    return { configured: false, encryptionAvailable: false, status: 'unavailable', songCount: 0 }
+    return { configured: false, encryptionAvailable: false, maskedKey: '', verificationState: 'idle', status: 'unavailable', songCount: 0 }
   }
   try {
+    await configureAccountSessionProxy('tx')
     const ids = await requestQQOfficialDailySongIds(apiKey)
-    if (!ids.length) return { configured: getQQDailyKeyStatus().configured, encryptionAvailable: true, status: 'invalid', songCount: 0 }
+    if (!ids.length) return { ...existing, encryptionAvailable: true, status: 'invalid', songCount: 0 }
     const encrypted = safeStorage.encryptString(apiKey).toString('base64')
     getStore(qqDailyKeyStoreName).set(qqDailyKeyStoreField, encrypted)
-    return { configured: true, encryptionAvailable: true, status: 'saved', songCount: ids.length }
+    const checkedAt = Date.now()
+    qqDailyKeyVerificationCache = { keyHash: hashQQDailyKey(apiKey), state: 'valid', songCount: ids.length, checkedAt }
+    return {
+      configured: true,
+      encryptionAvailable: true,
+      maskedKey: maskQQDailyApiKey(apiKey),
+      verificationState: 'valid',
+      checkedAt,
+      status: 'saved',
+      songCount: ids.length,
+    }
   } catch (error) {
     console.warn('[musicAccount] QQ daily API key validation failed', error)
-    return { configured: getQQDailyKeyStatus().configured, encryptionAvailable: true, status: 'invalid', songCount: 0 }
+    return { ...existing, encryptionAvailable: true, status: 'invalid', songCount: 0 }
+  }
+}
+
+const installQQDailyCaptureHooks = async(contents: WebContents): Promise<void> => {
+  if (contents.isDestroyed() || contents.getURL() == '' || !isAllowedHost('tx', contents.getURL())) return
+  for (const frame of contents.mainFrame.framesInSubtree) {
+    if (!isAllowedHost('tx', frame.url)) continue
+    try {
+      await frame.executeJavaScript(QQ_DAILY_CAPTURE_SCRIPT, true)
+    } catch {
+      continue
+    }
   }
 }
 
 const detectQQDailyApiKey = async(contents: WebContents): Promise<string> => {
   if (contents.isDestroyed() || contents.getURL() == '' || !isAllowedHost('tx', contents.getURL())) return ''
-  const detectionScript = `(() => {
-    const values = [document.body?.innerText ?? '', ...Array.from(document.querySelectorAll('input, textarea')).map(element => element.value ?? '')]
-    return values.join('\\n').match(/qmk-[A-Za-z0-9_-]{12,1024}/)?.[0] ?? ''
-  })()`
   for (const frame of contents.mainFrame.framesInSubtree) {
     if (!isAllowedHost('tx', frame.url)) continue
     try {
-      const apiKey = await frame.executeJavaScript(detectionScript, true) as string
+      const apiKey = await frame.executeJavaScript(QQ_DAILY_DETECT_SCRIPT, true) as string
       if (apiKey) return apiKey
     } catch {
       continue
@@ -752,18 +850,20 @@ export const openQQDailyKeyPage = async(): Promise<QQDailyKeySaveResult> => {
     return qqDailyKeyTask
   }
   if (!safeStorage.isEncryptionAvailable()) {
-    return { configured: false, encryptionAvailable: false, status: 'unavailable', songCount: 0 }
+    return { configured: false, encryptionAvailable: false, maskedKey: '', verificationState: 'idle', status: 'unavailable', songCount: 0 }
   }
 
   const task = (async() => {
     const accountSession = await configureAccountSessionProxy('tx')
+    const attemptedKeys = new Set<string>()
+    let interceptedHeaderKey = ''
 
     return new Promise<QQDailyKeySaveResult>(resolve => {
       const parent = BrowserWindow.getFocusedWindow() ?? undefined
       const authorizationWindow = new BrowserWindow({
         parent,
         modal: !!parent,
-        width: 940,
+        width: 960,
         height: 760,
         minWidth: 720,
         minHeight: 560,
@@ -782,13 +882,33 @@ export const openQQDailyKeyPage = async(): Promise<QQDailyKeySaveResult> => {
       qqDailyKeyWindow = authorizationWindow
 
       let settled = false
-      let detecting = false
+      const detectState = { active: false }
       let detectTimer: NodeJS.Timeout | undefined
       const childWindows = new Set<BrowserWindow>()
+
+      const headerFilter = { urls: ['https://*.qq.com/*'] }
+      accountSession.webRequest.onBeforeSendHeaders(headerFilter, (details, callback) => {
+        try {
+          const contents = details.webContents
+          const isAuthorizationWindow = contents && [authorizationWindow, ...childWindows]
+            .some(window => !window.isDestroyed() && window.webContents === contents)
+          if (isAuthorizationWindow) {
+            const authHeader = details.requestHeaders.Authorization ?? details.requestHeaders.authorization ?? ''
+            const fromHeader = extractQQDailyApiKey(authHeader)
+            if (fromHeader) {
+              interceptedHeaderKey = fromHeader
+              void detectAndSave()
+            }
+          }
+        } catch {}
+        callback({ requestHeaders: details.requestHeaders })
+      })
+
       const finish = (result: QQDailyKeySaveResult) => {
         if (settled) return
         settled = true
         if (detectTimer) clearInterval(detectTimer)
+        try { accountSession.webRequest.onBeforeSendHeaders(null) } catch {}
         qqDailyKeyWindow = null
         qqDailyKeyTask = null
         resolve(result)
@@ -797,36 +917,55 @@ export const openQQDailyKeyPage = async(): Promise<QQDailyKeySaveResult> => {
         }
         if (!authorizationWindow.isDestroyed()) authorizationWindow.close()
       }
+
+      const tryCandidateKey = async(candidate: string): Promise<boolean> => {
+        const clean = extractQQDailyApiKey(candidate)
+        if (!clean || attemptedKeys.has(clean)) return false
+        attemptedKeys.add(clean)
+        const result = await saveQQDailyApiKey(clean)
+        if (result.status == 'saved') {
+          finish(result)
+          return true
+        }
+        return false
+      }
+
       const detectAndSave = async() => {
-        if (settled || detecting) return
-        detecting = true
+        if (settled || detectState.active) return
+        detectState.active = true
         try {
+          if (interceptedHeaderKey && await tryCandidateKey(interceptedHeaderKey)) return
+
           const contentsList = [authorizationWindow.webContents, ...Array.from(childWindows, window => window.webContents)]
           for (const contents of contentsList) {
+            await installQQDailyCaptureHooks(contents)
             const apiKey = await detectQQDailyApiKey(contents)
-            if (!apiKey) continue
-            const result = await saveQQDailyApiKey(apiKey)
-            if (result.status == 'saved') {
-              finish(result)
-              return
-            }
+            if (apiKey && await tryCandidateKey(apiKey)) return
           }
         } finally {
-          detecting = false
+          detectState.active = false
         }
+      }
+
+      const attachCaptureListeners = (contents: WebContents) => {
+        contents.on('dom-ready', () => { void detectAndSave() })
+        contents.on('did-finish-load', () => { void detectAndSave() })
+        contents.on('did-frame-finish-load', () => { void detectAndSave() })
       }
       const handleChildWindow = (childWindow: BrowserWindow) => {
         childWindows.add(childWindow)
         childWindow.once('closed', () => { childWindows.delete(childWindow) })
-        childWindow.webContents.on('did-finish-load', () => { void detectAndSave() })
+        attachCaptureListeners(childWindow.webContents)
       }
 
       configureLoginContents(authorizationWindow.webContents, 'tx', accountSession, handleChildWindow)
-      authorizationWindow.webContents.on('did-finish-load', () => { void detectAndSave() })
-      detectTimer = setInterval(() => { void detectAndSave() }, 1000)
+      attachCaptureListeners(authorizationWindow.webContents)
+      detectTimer = setInterval(() => { void detectAndSave() }, 750)
       authorizationWindow.once('ready-to-show', () => { authorizationWindow.show() })
       authorizationWindow.on('closed', () => {
-        finish({ configured: getQQDailyKeyStatus().configured, encryptionAvailable: true, status: 'cancelled', songCount: 0 })
+        void getQQDailyKeyStatus(false).then(current => {
+          finish({ ...current, encryptionAvailable: true, status: 'cancelled', songCount: current.songCount ?? 0 })
+        })
       })
       void authorizationWindow.loadURL(qqDailyKeyPage)
     })
@@ -1554,6 +1693,7 @@ export const logoutMusicAccount = async(provider: MusicAccountProvider): Promise
     if (provider == 'tx') {
       try {
         getStore(qqDailyKeyStoreName).set(qqDailyKeyStoreField, '')
+        qqDailyKeyVerificationCache = null
       } catch (error) {
         console.warn('[musicAccount] QQ daily authorization cleanup after logout failed', error)
       }

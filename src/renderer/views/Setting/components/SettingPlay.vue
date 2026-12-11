@@ -1,5 +1,7 @@
 <template lang="pug">
 dt#play {{ $t('setting__play') }}
+.q-section-nav
+  button.q-section-pill(v-for="item in quickSections" :key="item.id" type="button" @click="focusSettingSection(item.id)") {{ $t(item.label) }}
 dd
   .gap-top
     base-checkbox(id="keyboard_seek" :model-value="appSetting['player.keyboardSeek']" :label="$t('keyboard_seek')" @update:model-value="updateSetting({ 'player.keyboardSeek': $event })")
@@ -80,6 +82,7 @@ import { isPlay } from '@renderer/store/player/state'
 import { TRY_QUALITYS_LIST } from '@renderer/core/music/utils'
 import { isMac } from '@common/utils'
 import PlaybackFallbackSettings from './PlaybackFallbackSettings.vue'
+import { focusSettingSection } from '../settingCatalog'
 
 
 export default {
@@ -87,6 +90,13 @@ export default {
   components: { PlaybackFallbackSettings },
   setup() {
     const t = useI18n()
+    const quickSections = [
+      { id: 'crossfade_seconds', label: 'crossfade_seconds' },
+      { id: 'setting_player_footer_lyric', label: 'setting__play_footer_lyric' },
+      { id: 'basic_play_quality', label: 'setting__play_playQuality' },
+      { id: 'play_fallback', label: 'playback_fallback_title' },
+      { id: 'play_mediaDevice', label: 'setting__play_mediaDevice' },
+    ]
     const playQualityList = [...TRY_QUALITYS_LIST, '128k'].reverse()
 
     const mediaDevices = ref([])
@@ -165,6 +175,8 @@ export default {
     return {
       appSetting,
       updateSetting,
+      quickSections,
+      focusSettingSection,
       mediaDevices,
       mediaDeviceId,
       handleMediaDeviceIdChnage,
