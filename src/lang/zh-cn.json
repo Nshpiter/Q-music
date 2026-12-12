@@ -1240,5 +1240,6 @@
   "setting_hide_navigation_bar_tip": "默认已开启底部真透明沉浸。开启此项可进一步隐藏系统手势指示条，从屏幕底边上滑可临时唤出。",
   "setting_basic_startup_page": "启动时默认打开页面",
   "setting_basic_startup_page_tip": "选择每次启动应用后默认进入的导航页，也可保持上次退出前停留的页面。",
-  "startup_page_last": "上次停留页"
+  "startup_page_last": "上次停留页",
+  "setting_version_auto_check_update": "启动时自动检查更新"
 }

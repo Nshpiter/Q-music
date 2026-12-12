@@ -19,7 +19,7 @@ export const hideModal = (componentId: string) => {
   void Navigation.dismissOverlay(componentId)
 }
 
-const doCheckUpdate = async() => {
+const doCheckUpdate = async(silent: boolean) => {
   versionActions.setVersionInfo({ status: 'checking', isLatest: false, isUnknown: false, downloadMessage: '' })
   let versionInfo: InitState['versionInfo'] = { ...versionState.versionInfo }
   try {
@@ -53,6 +53,8 @@ const doCheckUpdate = async() => {
   versionActions.setVersionInfo(versionInfo)
 
   if (!versionInfo.isLatest) {
+    // 2026-12-12: 静默检查只更新版本信息，不弹窗、不提示。
+    if (silent) return
     if (versionInfo.isUnknown) {
       const time = await getIgnoreVersionFailTipTime()
       if (Date.now() - time < 7 * 86400000) return
@@ -67,9 +69,9 @@ const doCheckUpdate = async() => {
 }
 
 let checkPromise: Promise<void> | null = null
-export const checkUpdate = async() => {
+export const checkUpdate = async(silent = false) => {
   if (versionState.versionInfo.status == 'downloading') return
-  if (!checkPromise) checkPromise = doCheckUpdate().finally(() => { checkPromise = null })
+  if (!checkPromise) checkPromise = doCheckUpdate(silent).finally(() => { checkPromise = null })
   return checkPromise
 }
 

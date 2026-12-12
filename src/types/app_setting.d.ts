@@ -9,6 +9,7 @@ declare global {
       /**
        * 是否跟随系统切换亮暗主题
        */
+      'version.autoCheckUpdate': boolean
       'common.isAutoTheme': boolean
 
       /**
