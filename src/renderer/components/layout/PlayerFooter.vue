@@ -394,6 +394,11 @@ const handleImgError = event => {
     color: var(--color-font);
     font-weight: 600;
   }
+
+  // 总时长贴右对齐，使两端时间与进度条、封面边缘对称
+  .timeLabel:last-child {
+    text-align: right;
+  }
 }
 
 .playControl {
@@ -442,23 +447,24 @@ const handleImgError = event => {
 }
 
 .playBtnPrimary {
-  width: 44px;
-  height: 44px;
-  color: var(--color-font);
-  background: transparent;
-  box-shadow: none;
+  // 实心圆形主按钮：底色取正文色（深色主题为浅色、浅色主题为深色），图标反色，一眼可辨
+  width: 40px;
+  height: 40px;
+  color: rgb(from var(--color-main-background) r g b);
+  background: var(--color-font);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .16);
   opacity: 1;
 
   svg {
-    width: 25px;
-    height: 25px;
+    width: 22px;
+    height: 22px;
     animation: q-footer-icon-in .26s cubic-bezier(.34, 1.56, .64, 1);
   }
 
   &:hover {
-    color: var(--color-primary);
-    background: transparent;
-    box-shadow: none;
+    color: #fff;
+    background: var(--color-primary);
+    box-shadow: 0 6px 16px var(--color-primary-alpha-700);
     transform: translateY(-1px) scale(1.04);
   }
   &:active {
@@ -770,6 +776,13 @@ const handleImgError = event => {
     left: clamp(42px, 5vw, 82px);
     width: clamp(230px, 22vw, 320px);
   }
+}
+
+// 常规沉浸布局：播放簇与进度条精确贴合封面宽度与中轴（锚点由 PlayDetail/useCoverAnchor 发布）。
+// 变量缺失时回退到原有的 clamp 估算；评论布局有独立的过渡几何，不参与锚定。
+.detailFooter:not(.commentVisible) .centerControl {
+  left: var(--q-detail-cover-left, clamp(76px, 8vw, 132px));
+  width: var(--q-detail-cover-width, clamp(410px, 34vw, 570px));
 }
 
 @media (max-width: 1280px) {

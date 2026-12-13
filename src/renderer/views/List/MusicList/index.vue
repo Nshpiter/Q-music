@@ -414,6 +414,8 @@ export default {
   min-width: 0;
   box-sizing: border-box;
   padding-right: var(--track-list-inset);
+  // 底部留出内边距，滚动区不再压在面板描边上
+  padding-bottom: 10px;
   border-radius: 20px;
   background: var(--q-surface);
   box-shadow: inset 0 0 0 1px var(--q-panel-border), var(--q-shadow-soft);

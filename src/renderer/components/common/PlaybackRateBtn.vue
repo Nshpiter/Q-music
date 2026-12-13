@@ -6,21 +6,7 @@
       </svg>
     </button>
     <template #content>
-      <div :class="$style.setting">
-        <div :class="$style.info">
-          <span>{{ playbackRate.toFixed(2) }}x</span>
-          <div :class="$style.control">
-            <base-checkbox
-              id="player__playback_preserves_pitch"
-              :model-value="appSetting['player.preservesPitch']"
-              :label="$t('player__playback_preserves_pitch')"
-              @update:model-value="updatePreservesPitch"
-            />
-            <base-btn min @click="handleUpdatePlaybackRate(100)">{{ $t('player__playback_rate_reset_btn') }}</base-btn>
-          </div>
-        </div>
-        <base-slider-bar :class="$style.slider" :value="playbackRate * 100" :min="10" :max="250" @change="handleUpdatePlaybackRate" />
-      </div>
+      <common-playback-rate-panel />
     </template>
   </material-popup-btn>
 </template>
@@ -28,16 +14,6 @@
 <script setup>
 // import { computed } from '@common/utils/vueTools'
 import { playbackRate } from '@renderer/store/player/playbackRate'
-import { appSetting, updateSetting } from '@renderer/store/setting'
-
-const handleUpdatePlaybackRate = (val) => {
-  window.app_event.setPlaybackRate(Math.round(val) / 100)
-}
-
-
-const updatePreservesPitch = (enabled) => {
-  updateSetting({ 'player.preservesPitch': enabled })
-}
 
 // const icon = computed(() => {
 //   return playbackRate.value == 0
@@ -108,34 +84,5 @@ const updatePreservesPitch = (enabled) => {
     }
   }
 }
-
-.setting {
-  display: flex;
-  flex-flow: column nowrap;
-  padding: 2px 3px;
-  gap: 8px;
-  width: 300px;
-}
-
-.info {
-  display: flex;
-  flex-flow: row nowrap;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-  span {
-    line-height: 1.2;
-  }
-}
-.control {
-  align-items: center;
-  display: flex;
-  gap: 10px;
-}
-
-.slider {
-  width: 100%;
-}
-
 
 </style>

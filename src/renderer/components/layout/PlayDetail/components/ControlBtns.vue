@@ -12,19 +12,15 @@ div(:class="[$style.footerLeftControlBtns, { [$style.detail]: detail }]")
       path(d="M4 10.5v3m4-6v9m4-12v15m4-12v9m4-6v3")
   button.q-player-tool(:class="$style.qualityBtn" :aria-label="$t('player__quality_title')" :title="qualityBtnTitle" :aria-expanded="qualityMenuVisible" @click.stop="showQualityMenu")
     span(:class="[$style.qualityLabel, { [$style.qualityLabelAdjusted]: isQualityAdjusted }]") {{ currentQualityBadge }}
-  button.q-player-tool(:aria-label="$t('lyric__select')" :aria-pressed="isShowLrcSelectContent" @click="toggleVisibleLrc")
-    svg(viewBox="0 0 24 24" aria-hidden="true")
-      rect(x="3.5" y="5.5" width="17" height="13" rx="2.5")
-      path(d="M7 10h10M7 14h6")
   button.q-player-tool(:aria-label="$t('comment__show')" :aria-pressed="isShowPlayComment" @click="toggleVisibleComment")
     svg(viewBox="0 0 24 24" aria-hidden="true")
       path(d="M6.5 4.8h11a3 3 0 0 1 3 3v6.5a3 3 0 0 1-3 3h-6.2l-4.8 3v-3a3 3 0 0 1-3-3V7.8a3 3 0 0 1 3-3Z")
       path(d="M8 10.8h8")
   span(:class="[$style.toolDivider, $style.panelDivider]" aria-hidden="true")
-  common-sound-effect-btn
-  common-playback-rate-btn
   common-volume-btn
   common-toggle-play-mode-btn
+  //- 低频工具（歌词文本选择、音效、倍速）收进「更多」，保持播放栏简洁
+  MoreToolsBtn(:lyric-select-active="isShowLrcSelectContent" @toggle-lyric-select="toggleVisibleLrc")
   span(:class="$style.toolDivider" aria-hidden="true")
   button.q-player-tool(:aria-label="downloadTitle" :title="downloadTitle" :disabled="isDownloadDisabled || downloadOpening" @click.stop="showCurrentDownload")
     svg(viewBox="0 0 24 24" aria-hidden="true")
@@ -75,9 +71,10 @@ import { setMusicUrl } from '@renderer/core/player/action'
 import { appSetting, saveMediaDeviceId, updateSetting } from '@renderer/store/setting'
 import PlayerAppearanceMenu from './PlayerAppearanceMenu.vue'
 import PlayerQualityMenu from './PlayerQualityMenu.vue'
+import MoreToolsBtn from './MoreToolsBtn.vue'
 
 export default {
-  components: { PlayerAppearanceMenu, PlayerQualityMenu },
+  components: { PlayerAppearanceMenu, PlayerQualityMenu, MoreToolsBtn },
   props: {
     detail: Boolean,
   },

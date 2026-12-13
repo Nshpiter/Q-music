@@ -70,7 +70,8 @@ export default {
   display: flex;
   position: relative;
   gap: 16px;
-  padding: 16px 0 calc(@height-player + 18px) 18px;
+  // 左右留白对称，右侧歌曲面板不再贴住窗口边缘
+  padding: 16px 18px calc(@height-player + 18px);
   box-sizing: border-box;
   background:
     linear-gradient(135deg, var(--q-surface-soft), var(--q-surface)),

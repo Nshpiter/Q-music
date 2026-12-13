@@ -1,5 +1,5 @@
 <template>
-  <button class="q-player-tool" :class="$style.btn" :aria-label="$t('player__sound_effect')" @click="visible = true">
+  <button v-if="showTrigger" class="q-player-tool" :class="$style.btn" :aria-label="$t('player__sound_effect')" @click="visible = true">
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M4 7.5h9m4 0h3M4 16.5h3m4 0h9" />
       <circle cx="15" cy="7.5" r="2.2" />
@@ -43,9 +43,20 @@ defineProps({
     type: String,
     default: '#root',
   },
+  // 关闭时只保留音效弹窗，由外部（如播放栏「更多」菜单）调用 open() 打开
+  showTrigger: {
+    type: Boolean,
+    default: true,
+  },
 })
 
 const visible = ref(false)
+
+defineExpose({
+  open() {
+    visible.value = true
+  },
+})
 
 const showTip = ref(false)
 

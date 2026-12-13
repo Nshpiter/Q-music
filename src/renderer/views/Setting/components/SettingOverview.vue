@@ -94,7 +94,7 @@ const integrationSummary = computed(() => {
     appSetting['integrations.discord'] && 'Discord',
     appSetting['integrations.amll'] && 'AMLL',
     appSetting['integrations.liveRequests'] && 'Live',
-  ].filter(Boolean)
+  ].filter((item): item is string => typeof item == 'string')
   return enabled.length ? enabled.slice(0, 2).join(' · ') + (enabled.length > 2 ? ` +${enabled.length - 2}` : '') : t('setting__open_api')
 })
 

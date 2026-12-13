@@ -115,7 +115,8 @@ export default {
   position: relative;
   gap: 16px;
   --online-list-end-inset: 18px;
-  padding: 16px 0 calc(@height-player + 18px) var(--online-list-end-inset);
+  // 左右留白对称，右侧面板不再贴住窗口边缘
+  padding: 16px var(--online-list-end-inset) calc(@height-player + 18px);
   box-sizing: border-box;
   min-height: 0;
 }
@@ -161,8 +162,9 @@ export default {
   flex-flow: column nowrap;
   overflow: hidden;
   border-radius: 20px;
-  background: rgb(from var(--color-main-background) r g b / .52);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .66), 0 16px 38px rgba(72, 91, 112, .08);
+  // 与「我的列表」面板共用主题令牌，避免深色主题下出现硬编码白色描边
+  background: var(--q-surface);
+  box-shadow: inset 0 0 0 1px var(--q-panel-border), var(--q-shadow-soft);
   backdrop-filter: blur(calc(var(--q-glass-blur, 20px) * .8)) saturate(1.1);
 }
 .listsHeader {
@@ -230,16 +232,19 @@ export default {
   display: flex;
   flex-flow: column nowrap;
   min-width: 0;
+  // 底部留出内边距，滚动区不再压在面板描边上露出下一行封面
+  padding-bottom: 10px;
+  box-sizing: border-box;
   border-radius: 20px;
-  background: rgb(from var(--color-main-background) r g b / .54);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .68), 0 16px 38px rgba(72, 91, 112, .08);
+  background: var(--q-surface);
+  box-shadow: inset 0 0 0 1px var(--q-panel-border), var(--q-shadow-soft);
   backdrop-filter: blur(calc(var(--q-glass-blur, 20px) * .8)) saturate(1.1);
   // .noItem {
 
   // }
 }
 @media (max-width: 900px) {
-  .leaderboard { --online-list-end-inset: 10px; gap: 10px; padding: 10px 0 calc(@height-player + 12px) var(--online-list-end-inset); }
+  .leaderboard { --online-list-end-inset: 10px; gap: 10px; padding: 10px var(--online-list-end-inset) calc(@height-player + 12px); }
   .lists { width: 150px; }
   .boardHeader { padding: 14px; }
   .boardTitle h2 { font-size: 20px; }

@@ -73,6 +73,7 @@ import EmptyCoverMark from '@renderer/components/common/EmptyCoverMark.vue'
 import TrackLinks from './components/TrackLinks.vue'
 import VideoBackdrop from './components/VideoBackdrop.vue'
 import { registerAutoHideMounse, unregisterAutoHideMounse } from './autoHideMounse'
+import useCoverAnchor from './useCoverAnchor'
 import { appSetting } from '@renderer/store/setting'
 import { closeWindow, maxWindow, minWindow, setFullScreen } from '@renderer/utils/ipc'
 import { useRouter } from '@common/utils/vueRouter'
@@ -146,6 +147,7 @@ export default {
     const visibled = ref(false)
     const dom_main = ref(null)
     const dom_record = ref(null)
+    const { publishCoverAnchor } = useCoverAnchor(dom_record, dom_main)
     const commentWidth = ref(getInitialCommentWidth())
     const isCommentResizing = ref(false)
     const isCommentLayoutVisible = ref(isShowPlayComment.value)
@@ -285,6 +287,8 @@ export default {
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
           isCommentLayoutSettling.value = false
+          // 评论面板收起后封面回到常规位置，重新校准底部控制条的对齐锚点
+          publishCoverAnchor()
         })
       })
     }
@@ -437,6 +441,7 @@ export default {
 
     const handleAfterEnter = () => {
       if (isFullscreen.value) registerAutoHideMounse()
+      publishCoverAnchor()
 
       visibled.value = true
     }
@@ -1247,12 +1252,13 @@ export default {
 }
 
 .description {
-  width: min(100%, 430px);
+  // 与封面同宽且不留内边距，使歌名、歌手左缘与封面左缘对齐
+  width: min(100%, clamp(280px, 31vw, 430px));
   min-width: 0;
   max-width: 100%;
   max-height: 92px;
   margin-top: 22px;
-  padding: 0 8px;
+  padding: 0;
   text-align: left;
   color: rgba(255, 255, 255, .58);
   transition:
