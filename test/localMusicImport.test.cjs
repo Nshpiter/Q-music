@@ -130,7 +130,7 @@ test('当前歌曲下载固定点击时的歌曲；未开启下载先确认，�
     '@renderer/store/setting': { appSetting: setting, updateSetting: values => Object.assign(setting, values) },
     '@renderer/store/list/action': { checkListExistMusic: async() => false },
     '@renderer/store/list/state': { loveList: { id: 'love' } },
-    './PlayerAppearanceMenu.vue': {}, './PlayerQualityMenu.vue': {}, './PlayerFavoriteMenu.vue': {},
+    './PlayerAppearanceMenu.vue': {}, './PlayerQualityMenu.vue': {}, './PlayerFavoriteMenu.vue': {}, './MoreToolsBtn.vue': {},
   }).default
   try {
     const state = scope.run(() => component.setup())
