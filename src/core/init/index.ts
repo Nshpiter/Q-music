@@ -23,7 +23,8 @@ const handlePushedHomeScreen = async() => {
   if (settingState.setting['common.isAgreePact']) {
     if (isFirstPush) {
       isFirstPush = false
-      void checkUpdate()
+      // 2026-12-12: 关闭自动检查时仍静默拉取版本信息，但不弹窗提醒。
+      void checkUpdate(!settingState.setting['version.autoCheckUpdate'])
       void initDeeplink()
     }
   } else {

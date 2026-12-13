@@ -1240,5 +1240,6 @@
   "setting_hide_navigation_bar_tip": "The bottom area is edge-to-edge transparent by default. Enable this to also hide the system gesture pill; swipe up from the bottom edge to reveal it temporarily.",
   "setting_basic_startup_page": "Default startup page",
   "setting_basic_startup_page_tip": "Choose which tab opens when launching Q-music, or resume the last visited tab.",
-  "startup_page_last": "Last visited"
+  "startup_page_last": "Last visited",
+  "setting_version_auto_check_update": "Check for updates on startup"
 }

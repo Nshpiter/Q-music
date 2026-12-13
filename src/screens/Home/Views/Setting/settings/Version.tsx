@@ -10,11 +10,15 @@ import { useI18n } from '@/lang'
 import { useVersionDownloadProgressUpdated, useVersionInfo } from '@/store/version/hook'
 import Text from '@/components/common/Text'
 import { showModal } from '@/core/version'
+import { useSettingValue } from '@/store/setting/hook'
+import { updateSetting } from '@/core/common'
+import CheckBoxItem from '../components/CheckBoxItem'
 
 const currentVer = process.versions.app
 export default memo(() => {
   const t = useI18n()
   const versionInfo = useVersionInfo()
+  const autoCheckUpdate = useSettingValue('version.autoCheckUpdate')
   // const versionStatus = useVrsionUpdateStatus()
   const [title, setTitle] = useState('')
   const [tip, setTip] = useState('')
@@ -77,6 +81,11 @@ export default memo(() => {
           <Button onPress={handleOpenVersionModal}>{t('setting_version_show_ver_modal')}</Button>
         </View>
       </SubTitle>
+      <CheckBoxItem
+        label={t('setting_version_auto_check_update')}
+        check={autoCheckUpdate}
+        onChange={enable => { updateSetting({ 'version.autoCheckUpdate': enable }) }}
+      />
     </Section>
   )
 })

@@ -7,6 +7,11 @@ declare global {
     interface AppSetting {
       version: string
       /**
+       * 启动时是否自动检查更新（关闭后仍静默获取版本信息，只是不弹窗）
+       */
+      'version.autoCheckUpdate': boolean
+
+      /**
        * 是否跟随系统切换亮暗主题
        */
       'common.isAutoTheme': boolean
