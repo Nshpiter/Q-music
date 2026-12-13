@@ -1,5 +1,5 @@
 import { useRef, forwardRef, useImperativeHandle } from 'react'
-import { Image, StyleSheet, View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 
 import SourceSelector, {
   type SourceSelectorType as _SourceSelectorType,
@@ -13,7 +13,6 @@ import Button from '@/components/common/Button'
 import { Icon } from '@/components/common/Icon'
 import { useI18n } from '@/lang'
 import MusicRecognition from '@/components/MusicRecognition'
-import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 
 type Sources = Readonly<Array<MusicSource | SonglistSource>>
 type SourceSelectorProps = _SourceSelectorProps<Sources>
@@ -43,7 +42,6 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ showBack, backLabel,
   const searchInputRef = useRef<SearchInputType>(null)
   const theme = useTheme()
   const t = useI18n()
-  const { wide } = useAdaptiveLayout()
 
   useImperativeHandle(ref, () => ({
     setSourceList(list, source) {
@@ -67,10 +65,6 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ showBack, backLabel,
         <Button accessibilityLabel={backLabel ?? t('search_back_home')} style={styles.leadingSlot} onPress={onBack}>
           <Icon name="chevron-left" rawSize={22} color={theme['q-text-primary']} />
         </Button>
-      ) : !wide ? (
-        <View style={styles.leadingSlot}>
-          <Image source={require('../../../../../resources/images/q-music.png')} style={styles.logo} />
-        </View>
       ) : null}
       <View
         style={{
@@ -104,11 +98,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
-  },
-  logo: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
   },
   searchBar: {
     flexDirection: 'row',

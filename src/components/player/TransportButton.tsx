@@ -6,17 +6,14 @@ import { useTheme } from '@/store/theme/hook'
 import { useMotion } from '@/utils/useMotion'
 import { Q_UI } from '@/theme/ui'
 
-// 根据 Ionicons 字形表真实度量校正几何与视觉重心（lsb=0 导致字形偏左、基线偏下）。
+// 依据真机截图像素实测：上一首/下一首/暂停字形本身已居中，无需偏移；
+// 播放三角按视觉重心右移约 1/6 字宽；列表图标左侧圆点让字形整体偏右，需反向回拉。
 const getOpticalOffset = (icon: string, iconSize: number) => {
   switch (icon) {
-    case 'prevMusic':
-      return [{ translateX: iconSize * 0.085 }, { translateY: -iconSize * 0.06 }]
-    case 'nextMusic':
-      return [{ translateX: iconSize * 0.1 }, { translateY: -iconSize * 0.06 }]
-    case 'pause':
-      return [{ translateX: iconSize * 0.14 }, { translateY: -iconSize * 0.078 }]
     case 'play':
-      return [{ translateX: iconSize * 0.135 }, { translateY: -iconSize * 0.07 }]
+      return [{ translateX: iconSize * 0.07 }]
+    case 'menu':
+      return [{ translateX: -iconSize * 0.1 }]
     default:
       return []
   }

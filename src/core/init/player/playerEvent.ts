@@ -8,7 +8,7 @@ import { setNowPlayTime } from '@/core/player/progress'
 import { setMusicInfo } from '@/core/player/playInfo'
 import { excludeFailedUserApiUrl } from '@/core/music/userApiFallback'
 import { removeMusicUrl } from '@/utils/data'
-import { parseIntervalSeconds, probeRemoteAudioStream } from '@/utils/audioStreamProbe'
+import { parseIntervalSeconds, probeRemoteAudioStream, reconcileProbedQuality } from '@/utils/audioStreamProbe'
 import { readAudioHeader } from '@/utils/nativeModules/utils'
 
 const evictFailedPlaybackCache = () => {
@@ -53,7 +53,7 @@ export default () => {
       if (controller.signal.aborted || playerState.musicInfo.id !== currentId || playerState.musicInfo.streamUrl !== streamUrl || !inspected) return
       setMusicInfo({
         streamSpec: inspected.spec,
-        quality: inspected.quality,
+        quality: reconcileProbedQuality(inspected.quality, playerState.musicInfo.quality),
       })
     })
   }

@@ -15,19 +15,28 @@ import { requestMsg } from '@/utils/message'
 import BackgroundTimer from 'react-native-background-timer'
 import { apis } from '@/utils/musicSdk/api-source'
 import * as officialModule from './official'
+import { createSourceMemory, getSourceMemoryKey } from './sourceMemory'
 const { getOfficialMusicUrl } = officialModule
 
 
 const getOtherSourcePromises = new Map()
 export const existTimeExp = /\[\d{1,2}:.*\d{1,4}\]/
-const otherSourceCache = new Map<LX.Music.MusicInfo | LX.Download.ListItem, LX.Music.MusicInfoOnline[]>()
+// 换源搜索结果与自动换源命中的歌曲只在本次运行内记忆，不写入歌单（自动匹配的版本可能不准）。
+const OTHER_SOURCE_CACHE_LIMIT = 50
+const RESOLVED_SOURCE_LIMIT = 100
+const otherSourceCache = createSourceMemory<LX.Music.MusicInfoOnline[]>(OTHER_SOURCE_CACHE_LIMIT)
+const resolvedSourceMemory = createSourceMemory<LX.Music.MusicInfoOnline>(RESOLVED_SOURCE_LIMIT)
+
+/** 本次运行中这首歌上一次自动换源成功的歌曲，供切音质、预加载沿用实际在播的平台。 */
+export const getRememberedSource = (musicInfo: LX.Music.MusicInfoOnline): LX.Music.MusicInfoOnline | undefined => {
+  return resolvedSourceMemory.get(getSourceMemoryKey(musicInfo))
+}
 
 export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false): Promise<LX.Music.MusicInfoOnline[]> => {
   // if (!isRefresh) {
   //   const cachedInfo = await getOtherSourceFromStore(musicInfo.id)
   //   if (cachedInfo.length) return cachedInfo
   // }
-  if (otherSourceCache.has(musicInfo)) return otherSourceCache.get(musicInfo)!
   let key: string
   let searchMusicInfo: {
     name: string
@@ -55,6 +64,8 @@ export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.
       interval: musicInfo.interval ?? '',
     }
   }
+  const cached = otherSourceCache.get(key)
+  if (cached) return cached
   if (getOtherSourcePromises.has(key)) return getOtherSourcePromises.get(key)
 
   const promise = new Promise<LX.Music.MusicInfoOnline[]>((resolve, reject) => {
@@ -63,9 +74,8 @@ export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.
       reject(new Error('find music timeout'))
     }, 12_000)
     findMusic(searchMusicInfo).then((otherSource) => {
-      if (otherSourceCache.size > 10) otherSourceCache.clear()
       const source = otherSource.map(toNewMusicInfo) as LX.Music.MusicInfoOnline[]
-      otherSourceCache.set(musicInfo, source)
+      otherSourceCache.set(key, source)
       resolve(source)
     }).catch(reject).finally(() => {
       if (timeout) BackgroundTimer.clearTimeout(timeout)
@@ -422,10 +432,22 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   }
 
   if (!allowToggleSource || routeError?.message == requestMsg.tooManyRequests) throw routeError
+  const memoryKey = getSourceMemoryKey(musicInfo)
+  const remembered = resolvedSourceMemory.get(memoryKey)
+  if (remembered) {
+    // 原平台仍不可用时先直接试上次换源成功的歌曲，省去重新搜索；失效则忘掉并走正常换源。
+    onToggleSource(remembered)
+    try {
+      return await resolveSongRoutes(remembered, targetQuality, isRefresh, signal, allowQualityFallback, onSwitchBackup)
+    } catch (error: any) {
+      if (error.message === requestMsg.cancelRequest || signal?.aborted) throw new Error(requestMsg.cancelRequest)
+      resolvedSourceMemory.delete(memoryKey)
+    }
+  }
   onToggleSource()
   const otherSource = await getOtherSource(musicInfo)
   if (!otherSource.length) throw routeError
-  return getOnlineOtherSourceMusicUrl({
+  const toggled = await getOnlineOtherSourceMusicUrl({
     musicInfos: [...otherSource],
     onToggleSource,
     onSwitchBackup,
@@ -435,6 +457,8 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
     signal,
     allowQualityFallback,
   })
+  resolvedSourceMemory.set(memoryKey, toggled.musicInfo)
+  return toggled
 }
 
 

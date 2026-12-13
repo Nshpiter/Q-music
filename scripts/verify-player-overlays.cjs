@@ -16,9 +16,12 @@ function harness(file, more = {}, globals = {}) {
     useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial == 'function' ? initial() : initial; return [slots[i], value => { slots[i] = typeof value == 'function' ? value(slots[i]) : value }] },
     useRef(initial) { const i = cursor++; return slots[i] ??= { current: initial } },
     useMemo: fn => fn(), useCallback: fn => fn,
+    createContext: initial => ({ Provider: 'Provider', _currentValue: initial }),
+    useContext: ctx => ctx._currentValue,
     useImperativeHandle: (target, fn) => { target.current = fn() },
     useEffect(fn, deps) { const i = cursor++; if (!slots[i] || deps.some((d, j) => d !== slots[i].deps[j])) effects.push(() => { slots[i]?.cleanup?.(); slots[i] = { deps, cleanup: fn() } }) },
   }
+  react.useLayoutEffect = react.useEffect
   const deps = {
     react, 'react/jsx-runtime': { jsx: element, jsxs: element },
     'react-native': {
@@ -37,7 +40,7 @@ function harness(file, more = {}, globals = {}) {
   }
   const context = { exports: {}, ...globals, require: id => { if (!(id in deps)) throw Error(id); return deps[id] } }
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText, context)
-  return { ref, listeners, render(props = {}, component = 'default') { cursor = 0; const result = context.exports[component](props, ref); while (effects.length) effects.shift()(); return result } }
+  return { ref, listeners, render(props = {}, component = 'default', secondArg = ref) { cursor = 0; const fn = typeof component === 'function' ? component : context.exports[component]; const result = fn(props, secondArg); while (effects.length) effects.shift()(); return result } }
 }
 
 function loadTracks(file, deps = {}) {
@@ -49,6 +52,34 @@ function loadTracks(file, deps = {}) {
 }
 const trackSearch = loadTracks('src/utils/filterTracks.ts')
 const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...[].concat(node.props?.children ?? []).flatMap(nodes)]
+
+test('重复进入评论页、切歌或刷新时，只接受当前请求，分页保留当前曲目', async () => {
+  const pending = [], totals = []
+  const h = harness('src/screens/Comment/CommentPage.tsx', {
+    '@/utils/musicSdk': { tx: { comment: true } }, './components/List': 'List',
+    './utils': { filterList: list => list },
+  })
+  const reader = (song, page, limit, active) => new Promise(resolve => {
+    pending.push({ id: song.id, page, active, finish: total => resolve({ comments: [{ id: total }], maxPage: 2, total }) })
+  })
+  const page = h.render(reader, 'createCommentPage')
+  const show = id => h.render({ musicInfo: { id, source: 'tx' }, onUpdateTotal: n => totals.push(n) }, page)
+  show('first')
+  const list = show('second')
+  list.props.onLoadMore()
+  assert.equal(pending.length, 2)
+  list.props.onRefresh()
+  assert.deepEqual(pending.map(r => r.active()), [false, false, true])
+  pending[2].finish(22)
+  pending[1].finish(21)
+  pending[0].finish(11)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(totals, [22])
+  list.props.onLoadMore()
+  assert.equal(pending[3].id, 'second')
+  assert.equal(pending[3].page, 2)
+  pending[3].finish(23)
+})
 
 test('安卓歌曲菜单的所有操作都能从安装包字形表中找到图标', () => {
   const icoMoon = require('../src/resources/fonts/selection.json')
@@ -132,7 +163,7 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
     '@/components/PageContent': 'Page', '@/components/common/StatusBar': 'Status', '@/components/common/Text': 'Text',
     '@/components/common/Button': 'Button', '@/components/common/IconButton': 'IconButton', '@/components/common/Input': 'Input',
     '@/components/common/Icon': { Icon: 'Icon' }, '@/components/TrackArtwork': 'Art', '@/components/SourceLogo': 'Logo',
-    '@/components/player/PlayerBar': 'Player', '@/components/common/ConfirmAlert': 'Confirm', '@/components/MusicAddModal': 'Add',
+    '@/components/player/FloatingPlayerDock': { default: ({ children }) => children, DockSpacer: 'DockSpacer' }, '@/components/common/ConfirmAlert': 'Confirm', '@/components/MusicAddModal': 'Add',
     '@/components/SongMenuSheet': 'SongMenuSheet', '@/components/player/PlayingWave': { ActivePlayingWave: 'Wave' },
     '@/core/player/tempPlayList': { addTempPlayList: () => {} },
     '@/components/OnlineList/listAction': { handleDislikeMusic: () => {}, handleShare: () => {}, handleShowMusicSourceDetail: () => {} },
@@ -295,7 +326,7 @@ test('播放设置关闭后清理子面板，不留下下一帧回调重开；�
   assert.equal(h.render({}).type, 'Popup')
 })
 
-test('播放按钮仅纵向扩张热区，默认保持原有对齐；沉浸页显式开启 opticalAlign 时应用视觉中心偏移', () => {
+test('播放按钮仅纵向扩张热区，默认保持原有对齐；沉浸页 opticalAlign 只校正播放三角的视觉重心', () => {
   const h = harness('src/components/player/TransportButton.tsx', {
     '@/components/common/Button': 'Button', '@/components/common/Icon': { Icon: 'Icon' },
     '@/store/theme/hook': { useTheme: () => ({ 'q-text-primary': '#fff', 'c-content-background': '#000' }) },
@@ -316,8 +347,10 @@ test('播放按钮仅纵向扩张热区，默认保持原有对齐；沉浸页�
 
       const immersiveBtn = h.render({ size, icon, label: icon, opticalAlign: true, onPress: () => presses++ })
       const immersiveInner = nodes(immersiveBtn).filter(node => node.type === 'AnimatedView')[1]
-      const [tx, ty] = immersiveInner.props.style.transform
-      assert.ok(tx.translateX > 0 && ty.translateY < 0, `${icon} optical offset`)
+      const transform = immersiveInner.props.style.transform
+      // 像素实测：仅播放三角需右移，其余字形本身居中，偏移会破坏整排对称
+      if (icon === 'play') assert.ok(transform[0].translateX > 0 && transform.length === 2, 'play optical offset')
+      else assert.equal(transform.length, 1, `${icon} 不应偏移`)
       const immersiveIcon = nodes(immersiveBtn).find(node => node.type === 'Icon')
       assert.equal(immersiveIcon.props.style, undefined)
       immersiveBtn.props.onPress()
@@ -353,17 +386,9 @@ test('Apple 沉浸主题提供高对比纯白已唱与半透明待唱色，且�
   assert.equal(pager.render(1).lyricVisible, true)
 })
 
-test('Apple 沉浸歌词分层提亮紧邻上下句原文与译文，同时保持更远行渐隐', () => {
+function lyricHarness({ current = () => 2, isVisible = () => true, motion = false, lineSubscription = () => {} } = {}) {
   const lines = [0, 1, 2, 3, 4].map(i => ({ time: i * 1000, text: `Line ${i}`, extendedLyrics: [`译文 ${i}`] }))
   const h = harness('src/screens/PlayDetail/Vertical/Lyric.tsx', {
-    react: {
-      memo: fn => fn, forwardRef: fn => fn,
-      createContext: initial => ({ Provider: 'Provider', _currentValue: initial }),
-      useContext: ctx => ctx._currentValue,
-      useState: initial => [typeof initial == 'function' ? initial() : initial, () => {}],
-      useRef: initial => ({ current: initial }),
-      useMemo: fn => fn(), useCallback: fn => fn, useEffect: () => {},
-    },
     'react-native': {
       Animated: {
         View: 'AnimatedView', FlatList: 'FlatList',
@@ -376,7 +401,8 @@ test('Apple 沉浸歌词分层提亮紧邻上下句原文与译文，同时保�
     },
     '../components/lyricSeek': { measuredLyricAt: () => 2 },
     '@/utils/lyricStatus': { isInstrumental: () => false },
-    '@/plugins/lyric': { getCurrentLyricLine: () => 2, useLrcPlay: () => ({ line: 2 }), useLrcSet: () => lines },
+    '../detailVisibility': { useDetailVisible: isVisible },
+    '@/plugins/lyric': { getCurrentLyricLine: current, useLrcPlay: subscribe => { lineSubscription(subscribe); return { line: current() } }, useLrcSet: () => lines },
     '@/utils/tools': { createStyle: s => s },
     '@/store/theme/hook': { useTheme: () => ({ 'q-lyric-sung': '#ffffff', 'q-text-primary': '#ffffff', 'q-text-secondary': 'rgba(255,255,255,0.74)' }) },
     '@/store/setting/hook': { useSettingValue: key => ({ 'playDetail.vertical.style.lrcFontSize': 180, 'playDetail.style.align': 'left', 'playDetail.lyricEdgeFade': 15, 'playDetail.lyricDepth': 40 }[key] ?? true) },
@@ -384,7 +410,7 @@ test('Apple 沉浸歌词分层提亮紧邻上下句原文与译文，同时保�
     '@/components/common/Text': 'Text', '@/components/common/Image': 'Image', '@/components/common/Button': 'Button',
     '@/components/common/Icon': { Icon: 'Icon' },
     '@/utils/pixelRatio': { setSpText: v => v },
-    '@/utils/useMotion': { useInteractionMotion: () => false },
+    '@/utils/useMotion': { useInteractionMotion: () => motion },
     '@/lang': { useI18n: () => k => k },
     '@/core/common': { updateSetting: () => {} },
     '@/core/lyric': { toggleTranslation: () => {} },
@@ -395,7 +421,11 @@ test('Apple 沉浸歌词分层提亮紧邻上下句原文与译文，同时保�
     '../components/SongActions': { SongMetadata: () => null },
     '../components/TimedLyricText': { default: 'TimedLyricText', matchingWords: () => undefined, useTimedLines: () => new Map() },
   }, { global: { i18n: { t: k => k }, app_event: { on() {}, off() {}, setProgress() {} } }, clearTimeout, setTimeout })
+  return { h, lines }
+}
 
+test('Apple 沉浸歌词分层提亮紧邻上下句原文与译文，同时保持更远行渐隐', () => {
+  const { h, lines } = lyricHarness()
   const tree = h.render({ active: true, immersive: true })
   const flatList = nodes(tree).find(n => n.type === 'FlatList')
   const renderRow = index => {
@@ -419,4 +449,94 @@ test('Apple 沉浸歌词分层提亮紧邻上下句原文与译文，同时保�
   assert.equal(transColorOf(currentRow), 'rgba(255,255,255,0.86)')
   assert.equal(transColorOf(adjacentNext), 'rgba(255,255,255,0.88)')
   assert.equal(transColorOf(distantNext), 'rgba(255,255,255,0.74)')
+})
+
+test('重新打开详情时在封面页预定位当前句，评论返回恢复定位，后续可见的逐句切换继续动画', () => {
+  let line = 1, visible = true
+  const subscriptions = [], scrolls = []
+  const { h } = lyricHarness({ current: () => line, isVisible: () => visible, motion: true, lineSubscription: value => subscriptions.push(value) })
+  const render = active => nodes(h.render({ active, immersive: true }))
+  const tree = render(false)
+  tree.find(n => n.type === 'FlatList').props.ref.current = { scrollToIndex: event => scrolls.push([event.index, event.animated]) }
+  const layout = tree.find(n => n.props?.onLayout).props.onLayout
+  layout({ nativeEvent: { layout: { height: 400 } } })
+  render(false)
+  assert.deepEqual(scrolls.at(-1), [1, false])
+  line = 2
+  render(false)
+  assert.deepEqual(scrolls.at(-1), [2, false])
+  render(true)
+  assert.deepEqual(scrolls.at(-1), [2, false])
+  visible = false
+  layout({ nativeEvent: { layout: { height: 0 } } })
+  const before = scrolls.length
+  line = 3
+  render(true)
+  assert.equal(scrolls.length, before)
+  visible = true
+  render(true)
+  assert.deepEqual(scrolls.at(-1), [3, false])
+  line = 4
+  render(true)
+  assert.deepEqual(scrolls.at(-1), [4, true])
+  assert.deepEqual(subscriptions, [true, true, true, true, false, true, true])
+})
+
+test('背景暂停后从原生相位按原方向续动，旧动画回调不会在评论界面重启', () => {
+  let visible = true, position = 0
+  const legs = []
+  const h = harness('src/screens/PlayDetail/useArtworkMotion.ts', {
+    'react-native': {
+      Animated: {
+        Value: class { stopAnimation(read) { read?.(position) } },
+        timing: (_, config) => ({ start: done => legs.push({ ...config, done }) }),
+      },
+      Easing: { inOut: fn => fn, sin: x => x },
+    },
+    './detailVisibility': { useDetailVisible: () => visible },
+    '@/store/player/hook': { useIsPlay: () => true },
+    '@/utils/useMotion': { useMotion: () => true },
+  })
+  const render = () => h.render(true, 'default', 1000)
+  render()
+  assert.equal(legs[0].toValue, 1)
+  legs[0].done({ finished: true })
+  assert.equal(legs[1].toValue, 0)
+  position = 0.4
+  visible = false
+  render()
+  legs[1].done({ finished: true })
+  assert.equal(legs.length, 2)
+  visible = true
+  render()
+  assert.equal(legs[2].toValue, 0)
+  assert.equal(legs[2].duration, 400)
+})
+
+test('播放详情实际进出评论和应用前后台共同决定可见性', () => {
+  let pageEvents, updateApp
+  const h = harness('src/screens/PlayDetail/detailVisibility.ts', {
+    'react-native-navigation': { Navigation: { events: () => ({
+      registerComponentListener(events, id) {
+        assert.equal(id, 'player-instance')
+        pageEvents = events
+        return { remove() {} }
+      },
+    }) } },
+    'react-native': { AppState: {
+      currentState: 'active',
+      addEventListener(_, update) { updateApp = update; return { remove() {} } },
+    } },
+  })
+  const render = () => h.render('player-instance', 'useDetailScreenVisibility')
+  assert.equal(render(), true)
+  pageEvents.componentDidDisappear()
+  assert.equal(render(), false)
+  updateApp('background')
+  pageEvents.componentWillAppear()
+  assert.equal(render(), false)
+  pageEvents.componentDidAppear()
+  assert.equal(render(), false)
+  updateApp('active')
+  assert.equal(render(), true)
 })

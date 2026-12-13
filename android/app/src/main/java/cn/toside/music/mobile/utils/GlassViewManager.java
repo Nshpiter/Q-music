@@ -13,12 +13,16 @@ public class GlassViewManager extends ReactViewManager {
   public void setGlassSelection(ReactViewGroup view, boolean value) { ((GlassView) view).setSelection(value); }
   @ReactProp(name = "glassActiveIndex", defaultInt = -1)
   public void setGlassActiveIndex(ReactViewGroup view, int value) { ((GlassView) view).setActiveIndex(value); }
+  @ReactProp(name = "glassSelectionMotion")
+  public void setGlassSelectionMotion(ReactViewGroup view, String value) { ((GlassView) view).setSelectionMotion(value); }
   @ReactProp(name = "glassTabCount", defaultInt = 4)
   public void setGlassTabCount(ReactViewGroup view, int value) { ((GlassView) view).setTabCount(value); }
   @ReactProp(name = "glassFrosted", defaultBoolean = false)
   public void setGlassFrosted(ReactViewGroup view, boolean value) { ((GlassView) view).setFrosted(value); }
   @ReactProp(name = "glassEnabled", defaultBoolean = false)
   public void setGlassEnabled(ReactViewGroup view, boolean value) { ((GlassView) view).setGlassEnabled(value); }
+  @ReactProp(name = "glassSamplingPaused", defaultBoolean = false)
+  public void setGlassSamplingPaused(ReactViewGroup view, boolean value) { ((GlassView) view).setSamplingPaused(value); }
   @ReactProp(name = "glassDark")
   public void setGlassDark(ReactViewGroup view, boolean value) { ((GlassView) view).setDark(value); }
   @ReactProp(name = "glassMotion", defaultBoolean = true)

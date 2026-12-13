@@ -87,6 +87,40 @@ export async function pushHomeScreen() {
     },
   })
 }
+// 播放详情页过渡：详情页从底部升起，下层页面同步缩小变暗形成叠层；顶栏与控制区错峰淡入，返回时原路收回。
+const PLAY_DETAIL_ENTER_MS = 440
+const PLAY_DETAIL_EXIT_MS = 360
+const PLAY_DETAIL_BACKDROP_SCALE = 0.94
+const PLAY_DETAIL_BACKDROP_ALPHA = 0.55
+const getPlayDetailAnimations = () => {
+  const height = windowSizeTools.getSize().height
+  const ease = { type: 'fastOutSlowIn' } as const
+  const backdrop = (from: number, to: number, alphaFrom: number, alphaTo: number, duration: number) => ({
+    scaleX: { from, to, duration, interpolation: ease },
+    scaleY: { from, to, duration, interpolation: ease },
+    alpha: { from: alphaFrom, to: alphaTo, duration, interpolation: ease },
+  })
+  return {
+    push: {
+      waitForRender: true,
+      content: {
+        enter: { translationY: { from: height, to: 0, duration: PLAY_DETAIL_ENTER_MS, interpolation: ease } },
+        exit: backdrop(1, PLAY_DETAIL_BACKDROP_SCALE, 1, PLAY_DETAIL_BACKDROP_ALPHA, PLAY_DETAIL_ENTER_MS),
+      },
+      elementTransitions: [
+        { id: NAV_SHEAR_NATIVE_IDS.playDetail_header, alpha: { from: 0, duration: 260, startDelay: 200 }, translationY: { from: -20, duration: 320, startDelay: 200, interpolation: ease } },
+        { id: NAV_SHEAR_NATIVE_IDS.playDetail_player, alpha: { from: 0, duration: 280, startDelay: 140 }, translationY: { from: 48, duration: 380, startDelay: 140, interpolation: ease } },
+      ],
+    },
+    pop: {
+      content: {
+        exit: { translationY: { from: 0, to: height, duration: PLAY_DETAIL_EXIT_MS, interpolation: ease } },
+        enter: backdrop(PLAY_DETAIL_BACKDROP_SCALE, 1, PLAY_DETAIL_BACKDROP_ALPHA, 1, PLAY_DETAIL_EXIT_MS),
+      },
+    },
+  }
+}
+
 export function pushPlayDetailScreen(componentId: string, skipAnimation = false) {
   /*
     Navigation.setDefaultOptions({
@@ -144,29 +178,7 @@ export function pushPlayDetailScreen(componentId: string, skipAnimation = false)
           layout: {
             componentBackgroundColor: theme['c-content-background'],
           },
-          animations: {
-            push: skipAnimation ? {} : {
-              waitForRender: true,
-              content: {
-                translationY: {
-                  from: windowSizeTools.getSize().height,
-                  to: 0,
-                  duration: 420,
-                  interpolation: { type: 'fastOutSlowIn' },
-                },
-              },
-            },
-            pop: {
-              content: {
-                translationY: {
-                  from: 0,
-                  to: windowSizeTools.getSize().height,
-                  duration: 360,
-                  interpolation: { type: 'fastOutSlowIn' },
-                },
-              },
-            },
-          },
+          animations: skipAnimation ? { push: {}, pop: getPlayDetailAnimations().pop } : getPlayDetailAnimations(),
         },
       },
     })
@@ -309,7 +321,8 @@ export function pushCommentScreen(componentId: string) {
     })
   */
   requestAnimationFrame(() => {
-    const theme = themeState.theme
+    // 与评论页内部一致使用播放页主题，状态栏和进场底色不会先闪一下浅色。
+    const theme = getPlayerTheme(themeState.theme, settingState.setting['playDetail.style.layout'])
 
     void Navigation.push(componentId, {
       component: {

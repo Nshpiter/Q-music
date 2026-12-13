@@ -19,12 +19,18 @@ export const clearListInfo: typeof searchMusicActions.clearListInfo = (source) =
 }
 
 
-export const search = async(text: string, page: number, sourceId: Source): Promise<LX.Music.MusicInfoOnline[]> => {
+let latestRequest = 0
+export const search = async(text: string, page: number, sourceId: Source, refresh = false): Promise<LX.Music.MusicInfoOnline[]> => {
+  const request = ++latestRequest
   const listInfo = searchMusicState.listInfos[sourceId]!
   if (!text) return []
   const key = `${page}__${text}`
+  if (!refresh && listInfo.list.length && (listInfo.key == key || (page == 1 && listInfo.key == `${listInfo.page}__${text}`))) {
+    setSearchText(text)
+    setSource(sourceId)
+    return listInfo.list
+  }
   if (sourceId == 'all') {
-    listInfo.key = key
     let task = []
     for (const source of searchMusicState.sources) {
       if (source == 'all' || source == 'bi') continue
@@ -40,19 +46,24 @@ export const search = async(text: string, page: number, sourceId: Source): Promi
       }))
     }
     return Promise.all(task).then((results: SearchResult[]) => {
-      if (key != listInfo.key) return []
+      if (request != latestRequest) return []
+      listInfo.key = key
       setSearchText(text)
       setSource(sourceId)
       return setListInfo(results, page, text)
     })
   } else {
-    if (listInfo?.key == key && listInfo?.list.length) return listInfo?.list
-    listInfo.key = key
     return (musicSdk[sourceId]?.musicSearch.search(text, page, listInfo.limit).then((data: SearchResult) => {
-      if (key != listInfo.key) return []
+      if (request != latestRequest) return []
+      listInfo.key = key
+      setSearchText(text)
       return setListInfo(data, page, text)
     }) ?? Promise.reject(new Error('source not found: ' + sourceId))).catch((err: any) => {
-      if (listInfo.list.length && page == 1) clearListInfo(sourceId)
+      if (request != latestRequest) return []
+      if (page == 1) {
+        listInfo.key = null
+        clearListInfo(sourceId)
+      }
       throw err
     })
   }

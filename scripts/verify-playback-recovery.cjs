@@ -33,6 +33,7 @@ function harness() {
   const isPlay = { get value() { return state.isPlay }, set value(value) { state.isPlay = value } }
   const isPlayPending = { get value() { return state.isPlayPending }, set value(value) { state.isPlayPending = value } }
   const positions = []
+  const listUpdates = []
   let status = '', resources = [], empty = true
   let request = async() => { throw Error('source unavailable') }
   let filter = async() => ({ filteredList: playbackSession.list('test', tracks), playerIndex: state.playInfo.playerPlayIndex })
@@ -56,7 +57,7 @@ function harness() {
     getPosition: async() => 37,
     setResource: (...args) => { positions.push(args[2]); resources.push(mobile ? args[1] : args[0]); empty = false }, isInitialized: () => true, initial: async() => {}, initTrackInfo: noop,
   }
-  const music = { getMusicUrl: (...args) => request(...args), getMusicPlayUrlInfo: async(...args) => ({ url: await request(...args), quality: '128k' }),
+  const music = { getRememberedSource: () => undefined, getMusicUrl: (...args) => request(...args), getMusicPlayUrlInfo: async(...args) => ({ url: await request(...args), quality: '128k' }),
     getPicPath: async() => '', getLyricInfo: async() => ({ lyric: '', tlyric: 'translated', rawlrcInfo: { lyric: '' } }), isCustomApiSource: () => true,
   }
   const { PlaybackSession } = load(mobile ? 'src/utils/playbackSession.ts' : 'src/common/utils/playbackSession.ts')
@@ -73,7 +74,7 @@ function harness() {
     'react-native-background-timer': { setTimeout, clearTimeout },
     '@/utils/tools': { debounceBackgroundTimer: fn => (...args) => setTimeout(() => fn(...args), 200), checkNotificationPermission: async() => {}, checkIgnoringBatteryOptimization: noop, requestStoragePermission: async() => true },
     '@/utils/nativeModules/utils': { needsSharedFileAccess: async() => false }, '@/config/constant': { LIST_IDS: { LOVE: 'love' } },
-    '@/core/list': { addListMusics: noop, removeListMusics: noop }, '@/core/dislikeList': { addDislikeInfo: noop }, '@/core/common': { updateSetting: noop },
+    '@/core/list': { addListMusics: noop, removeListMusics: noop, updateListMusics: async infos => { listUpdates.push(...infos) } }, '@/core/dislikeList': { addDislikeInfo: noop }, '@/core/common': { updateSetting: noop },
   } : {
     ...common, '@renderer/core/music/playbackReport': load('src/renderer/core/music/playbackReport.ts'), '@renderer/plugins/player': plugins,
     '@renderer/store/player/state': { ...state, isPlay, isPlayPending, playMusicInfo: pcPlayback, playbackSourceInfo: { value: null } },
@@ -88,7 +89,7 @@ function harness() {
     for (const [id, timer] of [...timers]) if (timer.delay === delay) { timers.delete(id); timer.fn() }
     await flush()
   }
-  return { api, state, tracks, resources, positions, timers, setting, playbackSession, savedPlayInfo, recovery: recovery.playbackRecovery, fire, status: () => status,
+  return { api, state, tracks, resources, positions, listUpdates, timers, setting, playbackSession, savedPlayInfo, recovery: recovery.playbackRecovery, fire, status: () => status,
     request: fn => { request = fn }, filter: fn => { filter = fn },
     start: async(index = 0) => { await api.playList('test', index); await fire(200); await flush() },
   }
@@ -333,12 +334,25 @@ if (mobile) {
     assert.deepEqual(calls, ['matched'])
     assert.equal(h.positions.at(-1), 37)
     assert.equal(track.meta.toggleMusicInfo, match)
+    // 播放页手动换平台与歌单内换源一致：写回歌单，重启后仍沿用
+    assert.equal(h.listUpdates.length, 1)
+    assert.equal(h.listUpdates[0].musicInfo.id, track.id)
+    assert.equal(h.listUpdates[0].musicInfo.meta.toggleMusicInfo, match)
     h.state.isPlay = true
     h.request(async() => { throw Error('unavailable') })
     h.api.setPlaybackSource(null)
     await flush()
     assert.equal(track.meta.toggleMusicInfo, match)
     assert.deepEqual(h.resources, ['original', 'matched-url'])
+    assert.equal(h.listUpdates.length, 1, '切换失败不改动歌单')
+
+    // 选回原平台成功后清除保存的换源
+    h.request(async() => 'original-again')
+    h.api.setPlaybackSource(null)
+    await flush()
+    assert.equal(track.meta.toggleMusicInfo, null)
+    assert.equal(h.listUpdates.length, 2)
+    assert.equal(h.listUpdates[1].musicInfo.meta.toggleMusicInfo, null)
   })
 
   test('单曲热切使用最新位置和实际返回的音质，暂停和过期请求不会重新开播', async() => {

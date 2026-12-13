@@ -16,7 +16,7 @@ export default memo(({ title, children }: {
   return (
     <InsideSubTitleContext.Provider value={true}>
       <View style={[styles.container, { borderBottomColor: theme['q-outline'] }]}>
-        <Text style={styles.title} color={theme['q-text-secondary']} size={12.5}>{title}</Text>
+        <Text style={styles.title} color={theme['q-text-primary']} size={14}>{title}</Text>
         {children}
       </View>
     </InsideSubTitleContext.Provider>
@@ -31,10 +31,10 @@ const styles = createStyle({
     paddingBottom: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  // 与开关行的标签同级：卡片内只有“设置项名称”一种标题，分组名统一放在卡片外
   title: {
     marginBottom: 10,
-    fontWeight: '700',
-    letterSpacing: 0.2,
-    lineHeight: 18,
+    fontWeight: '500',
+    lineHeight: 20,
   },
 })

@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
  * - 支持在设置中一键隐藏系统手势小白条（边缘上滑临时呼出）。
  */
 public final class GestureBarColor {
+  private static final String PREF_HIDE_NAVIGATION = "hideNavigationBar";
   private static volatile boolean lastLightBars = true;
   private static volatile boolean lastHidden = false;
   private static volatile int currentGestureInsetPx = 0;
@@ -25,13 +26,14 @@ public final class GestureBarColor {
   private GestureBarColor() {}
 
   public static int getGestureBottomInsetDp(Activity activity) {
-    if (activity == null || lastHidden) return 0;
+    if (activity == null) return 0;
     float density = activity.getResources().getDisplayMetrics().density;
     return density > 0 ? Math.round(currentGestureInsetPx / density) : 0;
   }
 
   public static void installEdgeToEdge(Activity activity) {
     if (activity == null || activity.isDestroyed()) return;
+    lastHidden = activity.getPreferences(Activity.MODE_PRIVATE).getBoolean(PREF_HIDE_NAVIGATION, lastHidden);
     Window window = activity.getWindow();
     View decor = window.getDecorView();
     WindowCompat.setDecorFitsSystemWindows(window, false);
@@ -39,13 +41,15 @@ public final class GestureBarColor {
     View content = window.findViewById(android.R.id.content);
     if (content != null) {
       ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
-        Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
-        Insets tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement());
+        // 首页控件按设备的稳定手势区布局，临时系统栏和输入法只改变自身的可见区域。
+        Insets nav = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars());
+        Insets tappable = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.tappableElement());
+        Insets visibleNav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
         Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
         boolean isThreeButtonNav = tappable.bottom > 0 && nav.bottom > 0;
-        int bottomPad = Math.max(ime.bottom, isThreeButtonNav ? nav.bottom : 0);
-        currentGestureInsetPx = (!isThreeButtonNav && ime.bottom == 0 && !lastHidden) ? nav.bottom : 0;
-        view.setPadding(nav.left, 0, nav.right, bottomPad);
+        int bottomPad = Math.max(ime.bottom, isThreeButtonNav ? visibleNav.bottom : 0);
+        currentGestureInsetPx = isThreeButtonNav ? 0 : nav.bottom;
+        view.setPadding(visibleNav.left, 0, visibleNav.right, bottomPad);
         // 根内容视图已统一消费底部软键盘 (ime) 与导航栏 (navigationBars) 内边距，
         // 必须向子节点返回已消费后的 Insets，防止 react-native-navigation 的 ComponentViewController
         // 再次叠加一遍 ime.bottom 导致键盘上方出现整块空白遮挡。
@@ -73,14 +77,15 @@ public final class GestureBarColor {
 
   public static void configure(Activity activity, boolean lightBars, boolean hideNavigationBar) {
     lastLightBars = lightBars;
-    lastHidden = hideNavigationBar;
     if (activity == null || activity.isDestroyed()) return;
+    if (lastHidden != hideNavigationBar) {
+      lastHidden = hideNavigationBar;
+      activity.getPreferences(Activity.MODE_PRIVATE).edit().putBoolean(PREF_HIDE_NAVIGATION, hideNavigationBar).apply();
+    }
     Window window = activity.getWindow();
     View decor = window.getDecorView();
     applyTransparentWindowFlags(window);
     applySystemBars(window, decor, lightBars, hideNavigationBar);
-    View content = window.findViewById(android.R.id.content);
-    if (content != null) ViewCompat.requestApplyInsets(content);
   }
 
   private static void applyTransparentWindowFlags(Window window) {

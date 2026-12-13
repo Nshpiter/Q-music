@@ -1,20 +1,35 @@
-import { useCallback, useEffect, useState } from 'react'
-import { AppState } from 'react-native'
-import { usePageVisible } from '@/store/common/hook'
+import { useEffect, useRef } from 'react'
+import { Animated, Easing } from 'react-native'
+import { useDetailVisible } from './detailVisibility'
 import { useIsPlay } from '@/store/player/hook'
 import { useMotion } from '@/utils/useMotion'
-import { COMPONENT_IDS } from '@/config/constant'
 
 // 只在播放详情可见且应用在前台时驱动装饰动画，不占用后台播放资源。
-export default (active = true) => {
-  const [foreground, setForeground] = useState(AppState.currentState == 'active')
-  const [visible, setVisible] = useState(true)
+export default (enabled: boolean, duration: number) => {
+  const visible = useDetailVisible()
   const playing = useIsPlay()
   const motion = useMotion()
-  usePageVisible([COMPONENT_IDS.playDetail], useCallback((value) => { setVisible(value) }, []))
+  const moving = enabled && visible && playing && motion
+  const drift = useRef(new Animated.Value(0)).current
+  const target = useRef(1)
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => { setForeground(state == 'active') })
-    return () => { subscription.remove() }
-  }, [])
-  return active && playing && motion && foreground && visible
+    if (!moving) return
+    let cancelled = false
+    // 恢复时读取原生当前相位，沿暂停前的方向走完剩余距离。
+    const advance = (position: number) => {
+      if (cancelled) return
+      if (position === target.current) target.current = 1 - target.current
+      const dest = target.current
+      Animated.timing(drift, {
+        toValue: dest,
+        duration: Math.max(1, Math.round(duration * Math.abs(dest - position))),
+        easing: Easing.inOut(Easing.sin),
+        useNativeDriver: true,
+        isInteraction: false,
+      }).start(({ finished }) => { if (finished) advance(dest) })
+    }
+    drift.stopAnimation(advance)
+    return () => { cancelled = true; drift.stopAnimation() }
+  }, [drift, duration, moving])
+  return { drift, moving }
 }

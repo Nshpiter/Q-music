@@ -6,15 +6,20 @@ import Text from '@/components/common/Text'
 
 
 interface Props {
-  title: string
+  // 与页面标题重复时可省略，避免“页面名 + 同名卡片标题”的冗余层级
+  title?: string
+  description?: string
   children: React.ReactNode | React.ReactNode[]
 }
 
-export default ({ title, children }: Props) => {
+export default ({ title, description, children }: Props) => {
   const theme = useTheme()
 
+  // 分组标题放在卡片外侧，卡片只承载设置项，层级更清楚
   return (
     <View style={styles.container}>
+      {title ? <Text style={styles.title} color={theme['q-text-secondary']} size={13}>{title}</Text> : null}
+      {description ? <Text style={styles.description} color={theme['q-text-secondary']} size={12}>{description}</Text> : null}
       <View
         style={{
           ...styles.card,
@@ -22,19 +27,8 @@ export default ({ title, children }: Props) => {
           borderColor: theme['q-outline'],
         }}
       >
-        <View style={[styles.header, { borderBottomColor: theme['q-outline'] }]}>
-          <View style={{ ...styles.titleAccent, backgroundColor: theme['q-accent'] }} />
-          <Text
-            style={styles.title}
-            color={theme['q-text-primary']}
-            size={15.5}
-          >
-            {title}
-          </Text>
-        </View>
-        <View style={styles.content}>
-          {children}
-        </View>
+        {/* 负边距让最后一行的分隔线落到卡片圆角外被裁掉，卡片底部不再多出一条线 */}
+        <View style={styles.content}>{children}</View>
       </View>
     </View>
   )
@@ -43,32 +37,27 @@ export default ({ title, children }: Props) => {
 
 const styles = createStyle({
   container: {
-    marginBottom: 16,
+    marginBottom: 22,
+  },
+  title: {
+    fontWeight: '600',
+    letterSpacing: 0.3,
+    paddingHorizontal: 6,
+    marginBottom: 8,
+  },
+  description: {
+    paddingHorizontal: 6,
+    marginTop: -4,
+    marginBottom: 10,
+    lineHeight: 17,
   },
   card: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 18,
-    paddingBottom: 8,
+    borderRadius: 20,
+    paddingTop: 4,
     overflow: 'hidden',
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 46,
-    paddingHorizontal: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  titleAccent: {
-    width: 3.5,
-    height: 15,
-    borderRadius: 2,
-    marginRight: 9,
-  },
-  title: {
-    fontWeight: '700',
-    letterSpacing: 0.2,
-  },
   content: {
-    paddingTop: 4,
+    marginBottom: -1,
   },
 })

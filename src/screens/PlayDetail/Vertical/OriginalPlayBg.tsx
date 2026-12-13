@@ -3,7 +3,8 @@ import { Animated, StyleSheet, View } from 'react-native'
 
 import ImageBackground from '@/components/common/ImageBackground'
 import { defaultHeaders } from '@/components/common/Image'
-import { useIsPlay, usePlayerMusicInfo } from '@/store/player/hook'
+import { usePlayerMusicInfo } from '@/store/player/hook'
+import useArtworkMotion from '../useArtworkMotion'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { Q_BLUR_PRESETS } from '@/theme/ui'
@@ -27,11 +28,10 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
   const dimming = useSettingValue('playDetail.lyricDimming')
   useEffect(refreshGestureBarColor, [lyricActive, dimming, performanceMode, theme])
   const blurLevel = useSettingValue('theme.blurLevel')
-  const isPlay = useIsPlay()
   const motion = useMotion()
   const fade = useRef(new Animated.Value(0)).current
   const detailShade = useRef(new Animated.Value(1)).current
-  const drift = useRef(new Animated.Value(0)).current
+  const { drift } = useArtworkMotion(lyricActive && !!pic && !performanceMode, 9000)
 
   const blurRadius = useMemo(() => {
     const preset = Q_BLUR_PRESETS[blurLevel]
@@ -41,11 +41,13 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
   useEffect(() => {
     if (!pic || performanceMode) return
     fade.setValue(0)
-    Animated.timing(fade, {
+    const animation = Animated.timing(fade, {
       toValue: 1,
       duration: 400,
       useNativeDriver: true,
-    }).start()
+    })
+    animation.start()
+    return () => { animation.stop() }
   }, [fade, pic, performanceMode])
 
   useEffect(() => {
@@ -57,16 +59,6 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
     animation.start()
     return () => { animation.stop() }
   }, [detailShade, lyricActive, motion])
-
-  useEffect(() => {
-    if (!lyricActive || !isPlay || !motion || !pic) return
-    const animation = Animated.loop(Animated.sequence([
-      Animated.timing(drift, { toValue: 1, duration: 9000, useNativeDriver: true }),
-      Animated.timing(drift, { toValue: 0, duration: 9000, useNativeDriver: true }),
-    ]))
-    animation.start()
-    return () => { animation.stop() }
-  }, [drift, isPlay, lyricActive, motion, pic])
 
   const translateX = drift.interpolate({ inputRange: [0, 1], outputRange: [-18, 18] })
   const translateY = drift.interpolate({ inputRange: [0, 1], outputRange: [22, -22] })

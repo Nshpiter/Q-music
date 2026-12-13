@@ -1,5 +1,5 @@
 import { ScrollView, View } from 'react-native'
-import { useMyList } from '@/store/list/hook'
+import { useVisibleMyList } from '@/store/list/hook'
 import ListItem from './ListItem'
 import CreateUserList from '../MusicAddModal/CreateUserList'
 import { styles } from '../MusicAddModal/List'
@@ -10,7 +10,7 @@ export default ({ listId, onPress, disabled = false, onCreating }: {
   disabled?: boolean
   onCreating?: (busy: boolean) => void
 }) => {
-  const allList = useMyList().filter(list => list.id != listId)
+  const allList = useVisibleMyList().filter(list => list.id != listId)
   return (
     <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
       <View style={styles.list}>

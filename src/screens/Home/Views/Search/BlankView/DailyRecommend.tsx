@@ -1,6 +1,5 @@
 import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
-import SourceLogo from '@/components/SourceLogo'
 import { verifyMusicAccountConnection } from '@/core/musicAccount'
 import { getAccountDaily, getDailyProvider, setDailyProvider, type DailyRecommendation, type DailyProvider } from '@/core/musicAccount/daily'
 
@@ -11,7 +10,7 @@ import DailySettings from './DailySettings'
 import { togglePlay } from '@/core/player/player'
 import { playFromPage, playAllFromPage } from '@/core/player/selection'
 import { useIsPlay, usePlayMusicInfo } from '@/store/player/hook'
-import PlayerBar from '@/components/player/PlayerBar'
+import FloatingPlayerDock, { DockSpacer } from '@/components/player/FloatingPlayerDock'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import { Q_TOUCH_HIT_SLOP, Q_UI } from '@/theme/ui'
@@ -20,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, FlatList, InteractionManager, Modal, SafeAreaView, StyleSheet, View } from 'react-native'
 import { Icon } from '@/components/common/Icon'
 import DailyArtwork from './DailyArtwork'
+import DailyProviderSwitch from './DailyProviderSwitch'
 import ModalBackHandler from '@/components/common/ModalBackHandler'
 import DiscoveryPlaylists from './DiscoveryPlaylists'
 import Skeleton from '@/components/common/Skeleton'
@@ -161,6 +161,18 @@ export default () => {
   }, [])
 
   const renderCover = (item?: LX.Music.MusicInfoOnline) => <DailyArtwork item={item} />
+  const openDetail = () => { setDetailVisible(true) }
+  const needsLogin = !connectedMap[provider] || result?.reason == 'login_required'
+  // 登录或降级提示只占标题区的一行文字链接，不再单独占一整行横幅。
+  const notice = needsLogin
+    ? { textKey: 'daily_fallback_login' as const, actionLabel: t('favorite_action_login'), onPress: openAccount }
+    : result?.reason
+      ? {
+          textKey: result.reason == 'official_unavailable' && result.kind == 'radar' ? 'daily_radar_fallback' as const : 'daily_fallback_unavailable' as const,
+          actionLabel: t('nav_setting'),
+          onPress: () => { setSettingsVisible(true) },
+        }
+      : null
 
   return (
     <>
@@ -171,79 +183,39 @@ export default () => {
         borderColor: theme['q-outline'],
       }}
     >
-      <View style={[styles.providerTrack, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}>
-        {(['tx', 'wy', 'kg'] as const).map(source => {
-          const active = provider == source
-          return (
-            <Button
-              key={source}
-              ripple={null}
-              disabled={startingPlayback}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              onPress={() => { changeProvider(source) }}
-              style={[
-                styles.providerChip,
-                active && {
-                  backgroundColor: theme['q-surface-raised'],
-                  borderColor: theme['q-outline'],
-                  borderWidth: StyleSheet.hairlineWidth,
-                },
-              ]}
-            >
-              <SourceLogo source={source} size={15} />
-              <Text
-                size={12}
-                numberOfLines={1}
-                style={{ fontWeight: active ? '700' : '500' }}
-                color={active ? theme['q-accent-text'] : theme['q-text-secondary']}
-              >
-                {t(source == 'tx' ? 'setting_music_account_qq' : source == 'kg' ? 'setting_music_account_kugou' : 'setting_music_account_netease')}
-              </Text>
-            </Button>
-          )
-        })}
-      </View>
       <View style={wide && styles.wideFeature}>
-      <Button accessibilityLabel={t('search_daily_open')} style={[styles.feature, wide && styles.wideSummary]} onPress={() => { setDetailVisible(true) }}>
-        <View style={[styles.mosaic, { borderColor: theme['q-outline'] }]}>
+      <View style={[styles.feature, wide && styles.wideSummary]}>
+        <Button accessible={false} importantForAccessibility="no-hide-descendants" pressScale={0.97} onPress={openDetail} style={[styles.mosaic, { borderColor: theme['q-outline'] }]}>
           {[0, 1, 2, 3].map(index => <View key={index} style={styles.tile}>{renderCover(list[index])}</View>)}
           <View style={{ ...styles.dateBadge, backgroundColor: theme['c-content-background'], borderColor: theme['q-outline'] }}>
-            <Text size={21} style={styles.title} color={theme['q-accent-text']}>{new Date().getDate().toString().padStart(2, '0')}</Text>
+            <Text size={19} style={styles.title} color={theme['q-accent-text']}>{new Date().getDate().toString().padStart(2, '0')}</Text>
           </View>
-        </View>
+        </Button>
         <View style={styles.titleContent}>
           <View style={styles.eyebrowRow}>
             <View style={[styles.eyebrowPill, { backgroundColor: theme['q-surface-tint'] }]}>
-              <Text size={10} style={styles.eyebrow} color={theme['q-accent-text']}>
-                {list.length ? `DAILY MIX · ${list.length}` : 'DAILY MIX'}
-              </Text>
+              <Text size={10} style={styles.eyebrow} color={theme['q-accent-text']} numberOfLines={1}>DAILY MIX</Text>
             </View>
+            <DailyProviderSwitch provider={provider} disabled={startingPlayback} onChange={changeProvider} />
           </View>
-          <Text size={22} style={styles.title} color={theme['q-text-primary']}>{t('search_daily_recommend')}</Text>
-          <Text size={12} style={styles.subtitle} color={theme['q-text-secondary']} numberOfLines={2}>{sourceLabel}</Text>
-          <Text size={12} style={styles.openHint} color={theme['q-accent-text']}>{t('search_daily_open')} ›</Text>
+          {/* 显式零圆角：Button 默认圆角裁切会吃掉副标题左下角首字 */}
+          <Button accessibilityLabel={t('search_daily_open')} pressScale={0.985} ripple={null} onPress={openDetail} style={styles.titleButton}>
+            <Text size={21} style={styles.title} color={theme['q-text-primary']} numberOfLines={1}>{t('search_daily_recommend')}</Text>
+            <Text size={12} style={styles.subtitle} color={theme['q-text-secondary']} numberOfLines={1}>{list.length ? `${sourceLabel} · ${list.length}` : sourceLabel}</Text>
+          </Button>
+          {notice ? (
+            <Button accessibilityLabel={`${t(notice.textKey)}，${notice.actionLabel}`} onPress={notice.onPress} style={styles.noticeLink}>
+              <Text size={11.5} color={theme['q-text-secondary']} style={styles.noticeText} numberOfLines={1}>{t(notice.textKey)}</Text>
+              <Text size={11.5} color={theme['q-accent-text']} style={styles.noticeAction}>{notice.actionLabel} ›</Text>
+            </Button>
+          ) : (
+            <Button accessibilityLabel={t('search_daily_open')} onPress={openDetail} style={styles.noticeLink}>
+              <Text size={12} style={styles.noticeAction} color={theme['q-accent-text']}>{t('search_daily_open')} ›</Text>
+            </Button>
+          )}
         </View>
-      </Button>
+      </View>
       <View style={wide && styles.wideActions}>
-      {(!connectedMap[provider] || result?.reason) ? (
-        <Button
-          onPress={(!connectedMap[provider] || result?.reason == 'login_required') ? openAccount : () => { setSettingsVisible(true) }}
-          style={[styles.accountBanner, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}
-        >
-          <Icon accessible={false} name="user" rawSize={13} color={theme['q-accent-text']} />
-          <Text size={11.5} color={theme['q-text-secondary']} style={styles.accountBannerText} numberOfLines={1}>
-            {t((!connectedMap[provider] || result?.reason == 'login_required')
-              ? 'daily_fallback_login'
-              : result?.reason == 'official_unavailable' && result.kind == 'radar'
-                ? 'daily_radar_fallback'
-                : 'daily_fallback_unavailable')}
-          </Text>
-          <Text size={11.5} color={theme['q-accent-text']} style={{ fontWeight: '600' }}>
-            {(!connectedMap[provider] || result?.reason == 'login_required') ? '去登录 ›' : '设置 ›'}
-          </Text>
-        </Button>
-      ) : null}
       <View style={[styles.actions, wide && { width: '100%', maxWidth: 400 }]}>
         <Button accessibilityLabel={t('search_daily_recommend_play')} disabled={!list.length || startingPlayback} style={{ ...styles.actionPrimary, backgroundColor: theme['q-accent'] }} onPress={() => { void handlePlay() }}>
           <Icon accessible={false} name="play" rawSize={14} color={theme['q-on-accent']} />
@@ -265,15 +237,17 @@ export default () => {
         <SafeAreaView style={{ flex: 1, backgroundColor: theme['c-content-background'] }}>
           <View style={styles.detailHeader}>
             <Button accessibilityLabel={t('back')} style={styles.closeButton} onPress={() => { setDetailVisible(false) }}>
-              <Text size={28} color={theme['q-text-primary']}>‹</Text>
+              <Icon accessible={false} name="chevron-left" rawSize={24} color={theme['q-text-primary']} />
             </Button>
             <View style={styles.titleContent}><Text size={20} color={theme['q-text-primary']}>{t('search_daily_recommend')}</Text><Text size={11} color={theme['q-text-secondary']}>{sourceLabel}</Text></View>
             <Button disabled={!list.length || startingPlayback} style={styles.closeButton} accessibilityLabel={t(playingDaily && isPlay ? 'pause' : 'search_daily_recommend_play')} onPress={() => { if (playingDaily) togglePlay(); else void handlePlay() }}>
               <Icon name={playingDaily && isPlay ? 'pause' : 'play'} rawSize={22} color={theme['q-accent-text']} />
             </Button>
           </View>
+          <FloatingPlayerDock onOpenDetail={openPlayDetail}>
           <FlatList
             data={list}
+            ListFooterComponent={DockSpacer}
             refreshing={loading && list.length > 0}
             onRefresh={refreshAction ? () => { if (!startingPlayback) refresh() } : undefined}
             contentContainerStyle={styles.detailList}
@@ -318,7 +292,7 @@ export default () => {
               </Button>
             )}
           />
-          <PlayerBar onOpenDetail={openPlayDetail} />
+          </FloatingPlayerDock>
         </SafeAreaView>
       </Modal>
     </View>
@@ -328,45 +302,17 @@ export default () => {
 }
 
 const styles = createStyle({
-  providerTrack: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 3,
-    marginBottom: 14,
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    gap: 3,
-  },
-  providerChip: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 34,
-    paddingHorizontal: 6,
-    borderRadius: 17,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-  },
+
+
   eyebrowRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 5,
+    justifyContent: 'space-between',
+    gap: 6,
+    marginBottom: 4,
   },
-  accountBanner: {
-    marginTop: 12,
-    minHeight: 36,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  accountBannerText: {
-    flex: 1,
-    minWidth: 0,
-  },
+
+
   container: {
     paddingTop: 14,
     paddingBottom: 16,
@@ -380,8 +326,8 @@ const styles = createStyle({
   wideSummary: { flex: 1, minWidth: 0 },
   wideActions: { width: '40%', maxWidth: 400 },
   mosaic: {
-    width: 114,
-    height: 114,
+    width: 104,
+    height: 104,
     flexDirection: 'row',
     flexWrap: 'wrap',
     borderRadius: Q_UI.radius.cover + 4,
@@ -399,13 +345,16 @@ const styles = createStyle({
     paddingVertical: 2,
   },
   eyebrowPill: {
-    alignSelf: 'flex-start',
+    flexShrink: 1,
+    alignSelf: 'center',
     borderRadius: 10,
     paddingHorizontal: 8,
     paddingVertical: 2.5,
   },
   eyebrow: { letterSpacing: 1.1, fontWeight: '800' },
-  openHint: { marginTop: 8, fontWeight: '600' },
+  noticeLink: { marginTop: 6, minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  noticeText: { flexShrink: 1, minWidth: 0 },
+  noticeAction: { flexShrink: 0, fontWeight: '600' },
   collectionHint: { marginTop: 10, lineHeight: 18 },
   skeletonLine: { marginTop: 8 },
   trackNumberSkeleton: { marginRight: 12 },
@@ -422,6 +371,7 @@ const styles = createStyle({
   title: {
     fontWeight: '700',
   },
+  titleButton: { borderRadius: 0 },
   subtitle: {
     marginTop: 3,
     lineHeight: 17,

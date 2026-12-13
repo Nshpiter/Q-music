@@ -16,6 +16,7 @@ import { getPlayerTheme } from '@/theme/playerAppearance'
 import { getStatusBarStyle } from '@/navigation/utils'
 import { configureSystemNavigationBar } from '@/utils/nativeModules/utils'
 import { SongActionsProvider } from './components/SongActions'
+import { DetailVisibility, useDetailScreenVisibility } from './detailVisibility'
 
 export interface PagedPlayerProps {
   componentId: string
@@ -25,6 +26,7 @@ export interface PagedPlayerProps {
 
 export default ({ componentId }: { componentId: string }) => {
   const [page, setPage] = useState(0)
+  const visible = useDetailScreenVisibility(componentId)
   const { wide } = useAdaptiveLayout()
   const baseTheme = useTheme()
   const layout = useSettingValue('playDetail.style.layout')
@@ -46,10 +48,10 @@ export default ({ componentId }: { componentId: string }) => {
 
   return (
     <ThemeContext.Provider value={theme}>
-      <SongActionsProvider><PageContent>
+      <DetailVisibility.Provider value={visible}><SongActionsProvider><PageContent>
         <StatusBar />
         {layout == 'immersive' ? <Immersive componentId={componentId} page={page} onPageChange={setPage} /> : wide ? <Wide componentId={componentId} /> : <Vertical componentId={componentId} page={page} onPageChange={setPage} />}
-      </PageContent></SongActionsProvider>
+      </PageContent></SongActionsProvider></DetailVisibility.Provider>
     </ThemeContext.Provider>
   )
 }

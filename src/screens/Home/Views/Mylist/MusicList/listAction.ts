@@ -105,13 +105,17 @@ export const handleShare = (musicInfo: SelectInfo['musicInfo']) => {
 }
 
 
+// 平台别名/译名（仅在线歌曲有），让歌单内也能用中文名搜到外语歌（#63）。
+const getMusicAlias = (mInfo: LX.Music.MusicInfo) => ('alias' in mInfo.meta ? mInfo.meta.alias : undefined) ?? ''
+const getSearchText = (mInfo: LX.Music.MusicInfo) => `${mInfo.name}${mInfo.singer}${mInfo.meta.albumName ? mInfo.meta.albumName : ''}${getMusicAlias(mInfo)}`
+
 export const searchListMusic = (list: LX.Music.MusicInfo[], text: string) => {
   const fullMathNameResults = new Set<LX.Music.MusicInfo>()
   const fullMathSingerResults = new Set<LX.Music.MusicInfo>()
   const fullMathAlbumResults = new Set<LX.Music.MusicInfo>()
   const textLower = text.toLowerCase()
   for (const mInfo of list) {
-    if (mInfo.name?.toLowerCase().includes(textLower)) {
+    if (mInfo.name?.toLowerCase().includes(textLower) || getMusicAlias(mInfo).toLowerCase().includes(textLower)) {
       fullMathNameResults.add(mInfo)
     } else if (mInfo.singer?.toLowerCase().includes(textLower)) {
       fullMathSingerResults.add(mInfo)
@@ -124,15 +128,14 @@ export const searchListMusic = (list: LX.Music.MusicInfo[], text: string) => {
   for (const mInfo of list) {
     if (fullMathNameResults.has(mInfo) || fullMathSingerResults.has(mInfo) || fullMathAlbumResults.has(mInfo)) continue
 
-    const str = `${mInfo.name}${mInfo.singer}${mInfo.meta.albumName ? mInfo.meta.albumName : ''}`
-    if (rxp.test(str)) result.push(mInfo)
+    if (rxp.test(getSearchText(mInfo))) result.push(mInfo)
   }
 
   const sortedList: Array<{ num: number, data: LX.Music.MusicInfo }> = []
 
   for (const mInfo of result) {
     sortInsert(sortedList, {
-      num: similar(text, `${mInfo.name}${mInfo.singer}${mInfo.meta.albumName ? mInfo.meta.albumName : ''}`),
+      num: similar(text, getSearchText(mInfo)),
       data: mInfo,
     })
   }

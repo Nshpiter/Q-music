@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 import Modal, { type ModalType } from '@/components/common/Modal'
 import Button from '@/components/common/Button'
@@ -92,7 +92,10 @@ export default ({
   const theme = useTheme()
   const t = useI18n()
   const motion = useInteractionMotion()
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions()
+  const { width: windowWidth, height: dimensionHeight } = useWindowDimensions()
+  // 弹窗窗口高度以实测为准（窗口延伸到导航栏下方后与 useWindowDimensions 不一致）
+  const [rootHeight, setRootHeight] = useState(0)
+  const windowHeight = rootHeight || dimensionHeight
   const progress = useRef(new Animated.Value(0)).current
   const shownRef = useRef(false)
   const desiredRef = useRef(visible)
@@ -184,7 +187,7 @@ export default ({
       onRequestClose={onClose}
       onShow={() => { settle(desiredRef.current) }}
     >
-      <View style={styles.root} pointerEvents={visible ? 'box-none' : 'none'}>
+      <View style={styles.root} pointerEvents={visible ? 'box-none' : 'none'} onLayout={event => { setRootHeight(event.nativeEvent.layout.height) }}>
         <Pressable
           accessible={false}
           importantForAccessibility="no"

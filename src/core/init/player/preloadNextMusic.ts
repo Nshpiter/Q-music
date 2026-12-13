@@ -18,11 +18,14 @@ const preloadNextMusicUrl = async(curTime: number) => {
     const info = await getNextPlayMusicInfo()
     if (!info || task !== preloadMusicInfo) return
     task.info = info
-    const url = await getMusicUrl({ musicInfo: info.musicInfo })
+    // 与正式播放一致：手动换过平台的歌曲按换过的平台预加载。
+    const track = info.musicInfo
+    const musicInfo = 'progress' in track || track.source == 'local' ? track : (track.meta.toggleMusicInfo ?? track)
+    const url = await getMusicUrl({ musicInfo })
     if (!url || task !== preloadMusicInfo) return
     const [cached, available] = await Promise.all([isCached(url), checkUrl(url).then(() => true).catch(() => false)])
     if (!cached && !available && task === preloadMusicInfo) {
-      await getMusicUrl({ musicInfo: info.musicInfo, isRefresh: true })
+      await getMusicUrl({ musicInfo, isRefresh: true })
     }
   } catch {
     task.info = null

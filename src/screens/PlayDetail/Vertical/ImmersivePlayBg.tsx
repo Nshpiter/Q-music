@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from 'react'
-import { Animated, Easing, StyleSheet, View } from 'react-native'
+import { Animated, StyleSheet, View } from 'react-native'
 
 import ImageBackground from '@/components/common/ImageBackground'
 import { defaultHeaders } from '@/components/common/Image'
@@ -27,10 +27,9 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
   const dimming = useSettingValue('playDetail.lyricDimming')
   useEffect(refreshGestureBarColor, [lyricActive, dimming, performanceMode, theme])
   const blurLevel = useSettingValue('theme.blurLevel')
-  const moving = useArtworkMotion()
+  const { drift, moving } = useArtworkMotion(!!pic && !performanceMode, 16000)
   const motion = useMotion()
   const fade = useRef(new Animated.Value(0)).current
-  const drift = useRef(new Animated.Value(0)).current
 
   const blurRadius = useMemo(() => {
     const preset = Q_BLUR_PRESETS[blurLevel]
@@ -50,20 +49,17 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
   }, [fade, pic, performanceMode, motion])
 
   useEffect(() => {
-    if (!moving || !pic) return
-    const animation = Animated.loop(Animated.sequence([
-      Animated.timing(drift, { toValue: 1, duration: 16000, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
-      Animated.timing(drift, { toValue: 0, duration: 16000, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
-    ]))
-    animation.start()
+    if (!moving) return
     // 手势区是系统绘制的纯色，封面缓慢移动时低频同步当前底边。
     const timer = setInterval(refreshGestureBarColor, 2000)
-    return () => { clearInterval(timer); animation.stop() }
-  }, [drift, moving, pic])
+    return () => { clearInterval(timer) }
+  }, [moving])
 
   const translateX = drift.interpolate({ inputRange: [0, 1], outputRange: [-36, 36] })
   const translateY = drift.interpolate({ inputRange: [0, 1], outputRange: [40, -40] })
-  const scale = drift.interpolate({ inputRange: [0, 1], outputRange: [1.5, 1.65] })
+  // 平移 + 旋转后封面必须始终盖满四角：细长屏（如 320×780）在起始相位至少需要 1.63 倍，
+  // 低于此值右上角会露出底色形成“黑斑”（#64），这里额外保留约 5% 余量吸收模糊边缘。
+  const scale = drift.interpolate({ inputRange: [0, 1], outputRange: [1.72, 1.82] })
   const rotate = drift.interpolate({ inputRange: [0, 1], outputRange: ['-9deg', '9deg'] })
 
   return (

@@ -1,5 +1,7 @@
-import { memo, useMemo, useEffect, useRef, useState, useCallback } from 'react'
-import { View } from 'react-native'
+import { memo, useMemo, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
+import { StyleSheet, View } from 'react-native'
+import { Navigation } from 'react-native-navigation'
+import ContentState from '@/components/common/ContentState'
 import PagerView, { type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
 import Header from './components/Header'
 import CommentHot from './CommentHot'
@@ -7,6 +9,9 @@ import CommentNew from './CommentNew'
 import BilibiliComments from './BilibiliComments'
 import { createStyle, toast } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
+import { ThemeContext } from '@/store/theme/state'
+import { useSettingValue } from '@/store/setting/hook'
+import { getPlayerTheme } from '@/theme/playerAppearance'
 import Text from '@/components/common/Text'
 import { useI18n } from '@/lang'
 import { COMPONENT_IDS } from '@/config/constant'
@@ -14,7 +19,6 @@ import { setComponentId } from '@/core/common'
 import PageContent from '@/components/PageContent'
 import playerState from '@/store/player/state'
 import { scaleSizeH } from '@/utils/pixelRatio'
-import { BorderWidths } from '@/theme'
 import Button from '@/components/common/Button'
 import IconButton from '@/components/common/IconButton'
 import { Q_UI, Q_TOUCH_HIT_SLOP } from '@/theme/ui'
@@ -36,10 +40,10 @@ const HeaderItem = ({ id, label, isActive, onPress }: {
       accessibilityRole="tab"
       accessibilityLabel={label}
       accessibilityState={{ selected: isActive }}
-      style={[styles.tabBtn, { borderBottomColor: isActive ? theme['c-primary-font-active'] : 'transparent' }]}
+      style={[styles.tabBtn, { backgroundColor: isActive ? theme['q-surface-tint'] : 'transparent', borderColor: isActive ? theme['q-accent'] : theme['q-outline'] }]}
       onPress={() => { !isActive && onPress(id) }}
     >
-      <Text color={isActive ? theme['c-primary-font-active'] : theme['c-font']}>{label}</Text>
+      <Text size={13} style={isActive ? styles.tabTextActive : null} color={isActive ? theme['q-accent-text'] : theme['q-text-secondary']}>{label}</Text>
     </Button>
   ), [isActive, theme, label, onPress, id])
 
@@ -86,12 +90,18 @@ const getMusicInfo = (musicInfo: LX.Player.PlayMusic | null) => {
   if (!musicInfo) return null
   return 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
 }
-export default memo(({ componentId }: {
+const CommentScreen = memo(({ componentId }: {
   componentId: string
 }) => {
   const pagerViewRef = useRef<PagerView>(null)
   const [activeId, setActiveId] = useState<ActiveId>('hot')
   const [musicInfo, setMusicInfo] = useState<LX.Music.MusicInfo | null>(getMusicInfo(playerState.playMusicInfo.musicInfo))
+  const [appeared, setAppeared] = useState(false)
+  // 首次挂载评论和头像等到原生进场结束，再占用布局及图片解码资源。
+  useLayoutEffect(() => {
+    const listener = Navigation.events().registerComponentListener({ componentDidAppear: () => { setAppeared(true) } }, componentId)
+    return () => { listener.remove() }
+  }, [componentId])
   const t = useI18n()
   const theme = useTheme()
   const [total, setTotal] = useState({ hot: 0, new: 0 })
@@ -139,7 +149,7 @@ export default memo(({ componentId }: {
   const commentComponent = useMemo(() => {
     return (
       <View style={styles.container}>
-        <View style={{ ...styles.tabHeader, borderBottomColor: theme['c-border-background'], height: BAR_HEIGHT }}>
+        <View style={{ ...styles.tabHeader, borderBottomColor: theme['q-outline'], height: BAR_HEIGHT + 8 }}>
           <View style={styles.left}>
             {tabs.map(({ id, label }) => <HeaderItem id={id} label={label} key={id} isActive={activeId == id} onPress={toggleTab} />)}
           </View>
@@ -147,7 +157,7 @@ export default memo(({ componentId }: {
             name="available_updates"
             accessibilityLabel={t('search_hot_search_refresh')}
             iconSize={20}
-            iconColor={theme['c-600']}
+            iconColor={theme['q-text-secondary']}
             size={BAR_HEIGHT}
             variant="plain"
             expandHitSlop={false}
@@ -186,7 +196,7 @@ export default memo(({ componentId }: {
                   <Text>{t('comment_not support')}</Text>
                 </View>
                   )
-                : musicInfo.source == 'bi' ? <BilibiliComments musicInfo={musicInfo} /> : commentComponent
+                : !appeared ? <ContentState status="loading" /> : musicInfo.source == 'bi' ? <BilibiliComments musicInfo={musicInfo} /> : commentComponent
             }
         </>
       }
@@ -195,30 +205,47 @@ export default memo(({ componentId }: {
   )
 })
 
+// 评论页从播放详情进入，沿用播放页的局部主题：沉浸模式下保持深色，避免切出白底页面（#62）。
+export default memo(({ componentId }: { componentId: string }) => {
+  const baseTheme = useTheme()
+  const layout = useSettingValue('playDetail.style.layout')
+  const theme = useMemo(() => getPlayerTheme(baseTheme, layout), [baseTheme, layout])
+  return (
+    <ThemeContext.Provider value={theme}>
+      <CommentScreen componentId={componentId} />
+    </ThemeContext.Provider>
+  )
+})
+
 const styles = createStyle({
   container: {
     flex: 1,
   },
+  // 与发现页分段芯片一致：选中为浅主色底 + 主色描边，未选中仅细描边。
   tabHeader: {
     flexDirection: 'row',
-    // paddingLeft: 10,
-    paddingRight: 10,
-    // justifyContent: 'center',
-    borderBottomWidth: BorderWidths.normal,
+    alignItems: 'center',
+    paddingRight: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   left: {
     flex: 1,
     flexDirection: 'row',
-    paddingLeft: 5,
+    alignItems: 'center',
+    paddingLeft: 16,
+    gap: 8,
   },
   tabBtn: {
     minWidth: 64,
-    minHeight: Q_UI.touchSize,
-    paddingLeft: 12,
-    paddingRight: 12,
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 17,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderBottomWidth: 2,
+  },
+  tabTextActive: {
+    fontWeight: '600',
   },
   pagerView: {
     flex: 1,

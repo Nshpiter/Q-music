@@ -1,6 +1,5 @@
 import { memo, useState, useMemo, useCallback } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { BorderWidths } from '@/theme'
 import { Icon } from '@/components/common/Icon'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
@@ -35,7 +34,7 @@ const CommentFloor = memo(({ comment, isLast }: {
     if (!comment.reply?.length) return null
     const endIndex = comment.reply.length - 1
     return (
-      <View style={{ ...styles.replyFloor, backgroundColor: theme['c-primary-alpha-900'] }}>
+      <View style={{ ...styles.replyFloor, backgroundColor: theme['q-surface-tint'] }}>
         {
           comment.reply.map((c, index) => (
             <CommentFloor comment={c} isLast={index === endIndex} key={`${comment.id}_${c.id}`} />
@@ -50,16 +49,16 @@ const CommentFloor = memo(({ comment, isLast }: {
   const likedCount = useMemo(() => {
     if (comment.likedCount == null) return null
     return (
-      <View style={styles.like}>
-        <Icon name="thumbs-up" style={{ color: theme['c-450'] }} size={12} />
-        <Text style={styles.likedCount} size={12} color={ theme['c-450'] }>{comment.likedCount}</Text>
+      <View style={[styles.like, { backgroundColor: theme['q-surface-base'] }]}>
+        <Icon name="thumbs-up" color={theme['q-text-secondary']} size={12} />
+        <Text style={styles.likedCount} size={12} color={theme['q-text-secondary']}>{comment.likedCount}</Text>
       </View>
     )
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return (
-    <View style={{ ...styles.container, borderBottomColor: theme['c-list-header-border-bottom'], borderBottomWidth: isLast ? 0 : BorderWidths.normal, paddingBottom: isLast ? 0 : GAP }}>
+    <View style={{ ...styles.container, borderBottomColor: theme['q-outline'], borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth, paddingBottom: isLast ? 0 : GAP }}>
       <View style={styles.comment}>
         <View>
           <Image
@@ -70,12 +69,12 @@ const CommentFloor = memo(({ comment, isLast }: {
         <View style={styles.right}>
           <View style={styles.info}>
             <View>
-              <Text selectable numberOfLines={1} size={14}>
+              <Text selectable numberOfLines={1} size={14} style={styles.userName} color={theme['q-text-primary']}>
                 {comment.userName}
               </Text>
               <View style={styles.metaInfo}>
-                <Text numberOfLines={1} size={12} color={theme['c-450']}>{comment.timeStr}</Text>
-                { comment.location ? <Text numberOfLines={1} style={styles.location} size={12} color={theme['c-450']}>{t('location', { location: comment.location })}</Text> : null }
+                <Text numberOfLines={1} size={12} color={theme['q-text-secondary']}>{comment.timeStr}</Text>
+                { comment.location ? <Text numberOfLines={1} style={styles.location} size={12} color={theme['q-text-secondary']}>{t('location', { location: comment.location })}</Text> : null }
               </View>
             </View>
             {likedCount}
@@ -105,8 +104,6 @@ const styles = createStyle({
     // backgroundColor: 'rgba(0,0,0,0.1)',
     marginTop: GAP,
     paddingBottom: GAP,
-    borderBottomWidth: BorderWidths.normal,
-    borderStyle: 'dashed',
   },
   comment: {
     flex: 1,
@@ -119,6 +116,7 @@ const styles = createStyle({
   },
   info: {
     flex: 1,
+    marginBottom: 6,
     flexDirection: 'row',
     // backgroundColor: 'rgba(0,0,0,0.1)',
     justifyContent: 'space-between',
@@ -128,15 +126,23 @@ const styles = createStyle({
     marginTop: 2,
     flexDirection: 'row',
   },
+  userName: {
+    fontWeight: '600',
+  },
   location: {
     marginLeft: 10,
   },
+  // 点赞数做成小胶囊，与列表里的音质标签同一视觉语言。
   like: {
     flexDirection: 'row',
     alignItems: 'center',
+    height: 24,
+    paddingHorizontal: 9,
+    borderRadius: 12,
   },
   likedCount: {
-    marginLeft: 2,
+    marginLeft: 4,
+    fontVariant: ['tabular-nums'],
   },
   images: {
     paddingTop: 5,
@@ -145,11 +151,11 @@ const styles = createStyle({
   },
   replyFloor: {
     marginTop: GAP,
-    marginLeft: 20,
-    borderTopWidth: BorderWidths.normal,
-    borderRadius: 10,
+    marginLeft: avatarWidth + 10,
+    borderRadius: 14,
     paddingTop: 2,
-    paddingHorizontal: 10,
+    paddingBottom: GAP,
+    paddingHorizontal: 12,
   },
 })
 
@@ -157,7 +163,7 @@ const stylesRaw = StyleSheet.create({
   avatar: {
     height: avatarWidth,
     width: avatarWidth,
-    borderRadius: 10,
+    borderRadius: avatarWidth / 2,
   },
 })
 

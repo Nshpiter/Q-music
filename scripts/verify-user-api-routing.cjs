@@ -49,6 +49,7 @@ function harness({ primaryFails = true, officialAvailable = true, backups = ['us
     '@/utils': { toNewMusicInfo: info => info }, '@/utils/tools': {}, '@/store/setting/state': { setting },
     '@/utils/message': { requestMsg }, 'react-native-background-timer': { setTimeout, clearTimeout }, '@/utils/musicSdk/api-source': {},
     './official': { getOfficialMusicUrl: official },
+    './sourceMemory': load('src/core/music/sourceMemory.ts'),
   } : {
     '@common/utils/playbackPolicy': policy,
     './userApiFallback': { resolveCustomMusicUrl }, '@renderer/store': { apiSource: { value: 'user_api_primary' } },
@@ -159,6 +160,27 @@ test('优先音质允许逐档回退，但每档仍先主源、官方、备用',
   assert.equal(h.calls.filter(call => call === 'search').length, 1)
 })
 
+test('自动换源成功后本次运行内记住命中的歌曲：再次播放直接试它，不再逐个尝试排在前面的失败平台', async() => {
+  const alternatives = [
+    { id: 'wy_1', source: 'wy', name: 'test', singer: 'artist', meta: {} },
+    { id: 'kg_1', source: 'kg', name: 'test', singer: 'artist', meta: {} },
+  ]
+  let kgAvailable = true
+  const h = harness({ allowToggleSource: true, officialAvailable: false, backups: [], alternatives,
+    requestUrl: async source => { if (source === 'kg' && kgAvailable) return 'https://audio.test/kg.mp3'; throw Error('failed') },
+  })
+  assert.equal((await h.run()).musicInfo.source, 'kg')
+  assert.ok(h.routes.some(route => route.startsWith('wy:')), '首次需要按顺序尝试网易云')
+  h.routes.length = 0
+  assert.equal((await h.run()).musicInfo.source, 'kg')
+  assert.deepEqual(h.routes.filter(route => !route.startsWith('tx:')), ['kg:user_api_primary:128k'], '再次播放直接命中上次成功的酷狗')
+
+  kgAvailable = false
+  h.routes.length = 0
+  await assert.rejects(h.run())
+  assert.ok(h.routes.some(route => route.startsWith('wy:')), '记忆失效后回到正常换源顺序')
+})
+
 test('平台优先级包含该平台的官方兜底，不能被较低优先级的平台抢占', async() => {
   const h = harness({ alternatives: other, backups: [], settings: { 'player.fallbackPlatforms': 'wy,kg' },
     requestUrl: async source => { if (source === 'kg') return 'https://audio.test/kg.mp3'; throw Error('failed') },
@@ -216,6 +238,7 @@ test('getPlayQualityCandidates 对缺少 24-bit 元数据的歌屏蔽 24-bit，�
     '@/utils': { toNewMusicInfo: i => i }, '@/utils/tools': {}, '@/store/setting/state': { setting },
     '@/utils/message': { requestMsg: {} }, 'react-native-background-timer': { setTimeout, clearTimeout }, '@/utils/musicSdk/api-source': {},
     './official': { getOfficialMusicUrl: async() => null },
+    './sourceMemory': load('src/core/music/sourceMemory.ts'),
   }
   const api = load('src/core/music/utils.ts', deps, { global: { i18n: { t: k => k }, lx: { qualityList: { tx: ['128k', '320k', 'flac', 'flac24bit'] } } } })
   const sqOnly = { id: 'tx_1', source: 'tx', meta: { _qualitys: { '128k': {}, '320k': {}, flac: {} } } }

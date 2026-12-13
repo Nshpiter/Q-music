@@ -69,7 +69,7 @@ test('安卓插队替换待预载曲目，旧请求迟到不会阻塞新队首�
   const { EventEmitter } = require('node:events')
   const state = { tempPlayList: [], musicInfo: { id: 'current' }, progress: { nowPlayTime: 92, maxPlayTime: 100 } }
   const events = new EventEmitter()
-  let next = { musicInfo: { id: 'original' } }
+  let next = { musicInfo: { id: 'original', source: 'kw', meta: {} } }
   let finishOriginal
   const urls = []
   const init = loadAndroid('src/core/init/player/preloadNextMusic.ts', {
@@ -89,7 +89,7 @@ test('安卓插队替换待预载曲目，旧请求迟到不会阻塞新队首�
     await new Promise(resolve => setImmediate(resolve))
   }
   await tick()
-  next = { tempId: 1, musicInfo: { id: 'inserted' } }
+  next = { tempId: 1, musicInfo: { id: 'inserted', source: 'kw', meta: {} } }
   events.emit('playTempPlayListChanged', [next])
   await tick()
   finishOriginal()

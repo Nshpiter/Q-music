@@ -5,7 +5,7 @@ import { useI18n } from '@/lang'
 import { useNavActiveId } from '@/store/common/hook'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
-import GlassSurface from '@/components/common/GlassSurface'
+import GlassSurface, { type SelectionMotion } from '@/components/common/GlassSurface'
 import { useTheme } from '@/store/theme/hook'
 import { useMotion } from '@/utils/useMotion'
 import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
@@ -26,6 +26,7 @@ interface NavItemProps {
   id: typeof MOBILE_NAV[number]['id']
   icon: typeof MOBILE_NAV[number]['icon']
   label: typeof MOBILE_NAV[number]['label']
+  selected: boolean
   active: boolean
   itemIndex: number
   cellWidth: number
@@ -33,7 +34,7 @@ interface NavItemProps {
   onSelectTab: (id: typeof MOBILE_NAV[number]['id']) => void
 }
 
-const NavItem = memo(({ id, icon, label, active, itemIndex, cellWidth, onTouchAnchor, onSelectTab }: NavItemProps) => {
+const NavItem = memo(({ id, icon, label, selected, active, itemIndex, cellWidth, onTouchAnchor, onSelectTab }: NavItemProps) => {
   const { isCar } = useAdaptiveLayout()
   const theme = useTheme()
   const t = useI18n()
@@ -44,7 +45,7 @@ const NavItem = memo(({ id, icon, label, active, itemIndex, cellWidth, onTouchAn
     <Pressable
       accessibilityRole="tab"
       accessibilityLabel={t(label)}
-      accessibilityState={{ selected: active }}
+      accessibilityState={{ selected }}
       style={[styles.touchTarget, isCar && { minHeight: 64 }]}
       onTouchStart={(event) => {
         if (cellWidth > 0) {
@@ -93,7 +94,10 @@ export default memo(() => {
 
   const draggingRef = useRef(false)
   const settlingRef = useRef(false)
+  const [selectionMotion, setSelectionMotion] = useState<SelectionMotion>('idle')
+  const settleAnimation = useRef<Animated.CompositeAnimation | null>(null)
   const draggedInGestureRef = useRef(false)
+  const [previewSlot, setPreviewSlot] = useState<number | null>(null)
   const activeDragSlotRef = useRef(-1)
   const originLocalXRef = useRef(0)
   const originPageXRef = useRef(0)
@@ -122,14 +126,12 @@ export default memo(() => {
     const { width: w, pillWidth: pw } = metricsRef.current
     if (w <= 0 || pw <= 0) return
     const clampedLeft = clampBottomNavLensLeft(localX, w, pw, BAR_INSET)
-    pillX.stopAnimation()
     pillX.setValue(clampedLeft)
 
     const slot = resolveBottomNavSlot(localX, w, MOBILE_NAV.length, BAR_INSET)
     if (slot != activeDragSlotRef.current) {
       activeDragSlotRef.current = slot
-      Keyboard.dismiss()
-      setNavActiveId(MOBILE_NAV[slot].id)
+      setPreviewSlot(slot)
     }
   }, [pillX])
 
@@ -139,7 +141,9 @@ export default memo(() => {
     clearLongPressTimer()
     if (!draggingRef.current) {
       draggingRef.current = true
+      settleAnimation.current?.stop()
       settlingRef.current = false
+      setSelectionMotion('dragging')
       draggedInGestureRef.current = true
       activeDragSlotRef.current = -1
       dragBoost.stopAnimation()
@@ -150,6 +154,7 @@ export default memo(() => {
           damping: 35,
           mass: 0.72,
           overshootClamping: true,
+          isInteraction: false,
           useNativeDriver: true,
         }).start()
       } else {
@@ -167,27 +172,45 @@ export default memo(() => {
     dragBoost.stopAnimation()
     if (!allowMotion) {
       settlingRef.current = false
+      setSelectionMotion('idle')
       pillX.setValue(target)
       dragBoost.setValue(0)
       return
     }
     settlingRef.current = true
-    Animated.parallel([
-      Animated.spring(pillX, { toValue: target, stiffness: 360, damping: 36, mass: 0.78, overshootClamping: true, useNativeDriver: true }),
-      Animated.spring(dragBoost, { toValue: 0, stiffness: 380, damping: 36, mass: 0.72, overshootClamping: true, useNativeDriver: true }),
-    ]).start(() => {
+    setSelectionMotion('settling')
+    const spring = { stiffness: 420, damping: 32, mass: 0.72, overshootClamping: true, useNativeDriver: true, isInteraction: false }
+    const animation = Animated.parallel([
+      Animated.spring(pillX, { ...spring, toValue: target, restDisplacementThreshold: 0.3, restSpeedThreshold: 3 }),
+      Animated.spring(dragBoost, { ...spring, toValue: 0, restDisplacementThreshold: 0.01, restSpeedThreshold: 0.1 }),
+    ])
+    settleAnimation.current = animation
+    animation.start(({ finished }) => {
+      if (!finished || settleAnimation.current !== animation) return
+      settleAnimation.current = null
       settlingRef.current = false
+      setSelectionMotion('idle')
     })
   }, [dragBoost, pillX])
 
-  const finishTouch = useCallback(() => {
+  const finishTouch = useCallback((commit: boolean, event?: GestureResponderEvent) => {
     clearLongPressTimer()
     anchorSyncedRef.current = false
     if (!draggingRef.current) return
     draggingRef.current = false
-    const finalSlot = activeDragSlotRef.current >= 0 ? activeDragSlotRef.current : indexRef.current
+    // 只拦截本次抬手派发的 press，后续无触摸的键盘和读屏激活仍可切页。
+    setTimeout(() => { if (!draggingRef.current) draggedInGestureRef.current = false }, 0)
+    const { width: barWidth } = metricsRef.current
+    const pageX = event?.nativeEvent.pageX
+    const releaseSlot = pageX == null ? activeDragSlotRef.current : resolveBottomNavSlot(originLocalXRef.current + pageX - originPageXRef.current, barWidth, MOBILE_NAV.length, BAR_INSET)
+    const finalSlot = commit && releaseSlot >= 0 ? releaseSlot : indexRef.current
     activeDragSlotRef.current = -1
     settleToSlot(finalSlot)
+    setPreviewSlot(null)
+    if (commit && finalSlot != indexRef.current) {
+      Keyboard.dismiss()
+      setNavActiveId(MOBILE_NAV[finalSlot].id)
+    }
   }, [clearLongPressTimer, settleToSlot])
 
   const handleTouchAnchor = useCallback((itemIndex: number, locationX: number, pageX: number, pageY: number) => {
@@ -235,7 +258,10 @@ export default memo(() => {
   const handleSelectTab = useCallback((id: typeof MOBILE_NAV[number]['id']) => {
     if (draggedInGestureRef.current) return
     if (settlingRef.current) {
+      settleAnimation.current?.stop()
+      settleAnimation.current = null
       settlingRef.current = false
+      setSelectionMotion('idle')
       dragBoost.stopAnimation()
       dragBoost.setValue(0)
     }
@@ -250,11 +276,11 @@ export default memo(() => {
     onMoveShouldSetPanResponderCapture: (_, gesture) =>
       draggingRef.current || (Math.abs(gesture.dx) > 9 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.15),
     onPanResponderTerminationRequest: () => false,
-    onPanResponderRelease: finishTouch,
-    onPanResponderTerminate: finishTouch,
+    onPanResponderRelease: event => { finishTouch(true, event) },
+    onPanResponderTerminate: () => { finishTouch(false) },
   }), [finishTouch])
 
-  useEffect(() => () => { clearLongPressTimer() }, [clearLongPressTimer])
+  useEffect(() => () => { clearLongPressTimer(); settleAnimation.current?.stop() }, [clearLongPressTimer])
 
   useEffect(() => {
     if (draggingRef.current || settlingRef.current) return
@@ -265,26 +291,22 @@ export default memo(() => {
     pillX.setValue(target)
   }, [cellWidth, index, pillX])
 
-  const boostScaleX = dragBoost.interpolate({
+  const boostScale = useMemo(() => dragBoost.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1.09],
+    outputRange: [1, 1.14],
     extrapolate: 'clamp',
-  })
-  const boostScaleY = dragBoost.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 1.09],
-    extrapolate: 'clamp',
-  })
+  }), [dragBoost])
 
   return (
     <GlassSurface
       {...dragCapture.panHandlers}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
-      onTouchEnd={finishTouch}
-      onTouchCancel={finishTouch}
+      onTouchEnd={event => { finishTouch(true, event) }}
+      onTouchCancel={() => { finishTouch(false) }}
       selection
       activeIndex={index}
+      selectionMotion={selectionMotion}
       tabCount={MOBILE_NAV.length}
       radius={31}
       onLayout={event => { setWidth(event.nativeEvent.layout.width) }}
@@ -294,15 +316,16 @@ export default memo(() => {
         width: pillWidth,
         transform: [
           { translateX: pillX },
-          { scaleX: boostScaleX },
-          { scaleY: boostScaleY },
+          { scaleX: boostScale },
+          { scaleY: boostScale },
         ],
       }]} /> : null}
       {MOBILE_NAV.map((item, itemIndex) => (
         <NavItem
           key={item.id}
           {...item}
-          active={itemIndex == index}
+          active={itemIndex == (previewSlot ?? index)}
+          selected={itemIndex == index}
           itemIndex={itemIndex}
           cellWidth={cellWidth}
           onTouchAnchor={handleTouchAnchor}

@@ -1,5 +1,5 @@
 import { useRef, useEffect, useState, useCallback } from 'react'
-import { type LayoutChangeEvent, Keyboard, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { Keyboard, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 
 // import music from '@/utils/musicSdk'
 // import InsetShadow from 'react-native-inset-shadow'
@@ -12,7 +12,7 @@ import searchMusicState from '@/store/search/music/state'
 import searchSonglistState from '@/store/search/songlist/state'
 import { getSearchSetting, saveSearchSetting } from '@/utils/data'
 import { createStyle } from '@/utils/tools'
-import TipList, { type TipListType } from './TipList'
+import TipList from './TipList'
 import List, { type ListType } from './List'
 import { addHistoryWord } from '@/core/search/search'
 import SearchTypeSelector from './SearchTypeSelector'
@@ -41,7 +41,6 @@ import { useDockInset } from '@/components/common/DockInset'
 
 
 interface SearchInfo {
-  temp_source: LX.OnlineSource
   source: LX.OnlineSource | 'all'
   searchType: SearchType
 }
@@ -76,13 +75,13 @@ export default () => {
   const headerBarRef = useRef<HeaderBarType>(null)
   const historyRef = useRef<HistorySearchType>(null)
   const focusedRef = useRef(false)
-  const searchTipListRef = useRef<TipListType>(null)
+  const [tipKeyword, setTipKeyword] = useState('')
+  const [inputHasText, setInputHasText] = useState(!!searchState.searchText.trim())
   const listRef = useRef<ListType>(null)
-  const layoutHeightRef = useRef<number>(0)
-  const searchInfo = useRef<SearchInfo>({ temp_source: 'kw', source: 'kw', searchType: 'music' })
-  const showTipTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const searchInfo = useRef<SearchInfo>({ source: 'kw', searchType: 'music' })
   const revision = useRef(0)
   const externalTypeChange = useRef(false)
+  const editedInput = useRef(false)
 
   useEffect(() => {
     let mounted = true
@@ -90,13 +89,12 @@ export default () => {
     void getSearchSetting().then(info => {
       // 自动搜索或用户操作优先，迟到的偏好读取不能把来源和关键词覆盖回去。
       if (!mounted || revision.current != initialRevision) return
-      searchInfo.current.temp_source = info.temp_source
       searchInfo.current.source = normalizeSource(info.type, info.source)
       setSelectedSource(searchInfo.current.source)
       searchInfo.current.searchType = info.type
       setSearchType(info.type)
       headerBarRef.current?.setSourceList(getAvailableSources(info.type), searchInfo.current.source)
-      headerBarRef.current?.setText(searchState.searchText)
+      if (!editedInput.current) headerBarRef.current?.setText(searchState.searchText)
       listRef.current?.loadList(searchState.searchText, searchInfo.current.source, searchInfo.current.searchType)
     })
 
@@ -133,14 +131,9 @@ export default () => {
       mounted = false
       offExternalSource()
       global.app_event.off('searchTypeChanged', handleTypeChange)
-      if (showTipTimeoutRef.current) clearTimeout(showTipTimeoutRef.current)
     }
   }, [])
 
-
-  const handleLayout = (e: LayoutChangeEvent) => {
-    layoutHeightRef.current = e.nativeEvent.layout.height
-  }
 
   const handleSourceChange: HeaderBarProps['onSourceChange'] = (source) => {
     revision.current++
@@ -154,25 +147,27 @@ export default () => {
     listRef.current?.loadList(searchState.searchText, source, searchInfo.current.searchType)
   }
   const handleTipSearch: HeaderBarProps['onTipSearch'] = (text) => {
+    editedInput.current = true
+    setInputHasText(!!text.trim())
     setHasDraft(!!text.trim())
     setHistoryVisible(showSuggestions && focusedRef.current && !text.trim())
-    if (text.trim()) searchTipListRef.current?.search(text.trim(), layoutHeightRef.current)
-    else searchTipListRef.current?.hide()
+    setTipKeyword(text.trim())
+  }
+  const handleFillTip = (text: string) => {
+    headerBarRef.current?.setText(text)
+    handleTipSearch(text)
   }
   const handleHideTipList = () => {
     focusedRef.current = false
     setHistoryVisible(false)
-    if (showTipTimeoutRef.current) {
-      clearTimeout(showTipTimeoutRef.current)
-      showTipTimeoutRef.current = null
-    }
-    searchTipListRef.current?.hide()
+    setTipKeyword('')
   }
   const handleSearch = (text: string, load = true) => {
     revision.current++
     setRelated(undefined)
     const keyword = text.trim()
     setHasQuery(!!keyword)
+    setInputHasText(!!keyword)
     setHasDraft(false)
     searchActions.setSearchText(keyword)
     handleHideTipList()
@@ -208,13 +203,8 @@ export default () => {
   }, [])
   const handleShowTipList: HeaderBarProps['onShowTipList'] = (text) => {
     focusedRef.current = true
-    if (showTipTimeoutRef.current) clearTimeout(showTipTimeoutRef.current)
-    showTipTimeoutRef.current = setTimeout(() => {
-      showTipTimeoutRef.current = null
-      if (!focusedRef.current) return
-      if (text.trim()) searchTipListRef.current?.search(text.trim(), layoutHeightRef.current)
-      else setHistoryVisible(showSuggestions)
-    }, 100)
+    setTipKeyword(text.trim())
+    setHistoryVisible(showSuggestions && !text.trim())
   }
 
   useEffect(() => {
@@ -281,9 +271,9 @@ export default () => {
         onHideTipList={handleHideTipList}
         onShowTipList={handleShowTipList}
       />
-      <View style={{ ...styles.typeTabs, borderBottomColor: theme['q-outline'] }}>
+      {hasQuery && inputHasText && !hasDraft ? <View style={{ ...styles.typeTabs, borderBottomColor: theme['q-outline'] }}>
         <SearchTypeSelector selectedType={searchType} musicOnly={selectedSource == 'bi'} />
-      </View>
+      </View> : null}
       {selectedAlbum ? <View style={styles.albumHeading}>
         <Text size={18} numberOfLines={2} style={{ fontWeight: '600' }}>{selectedAlbum.name}</Text>
         <Text size={12} numberOfLines={1} color={theme['q-text-secondary']}>{[selectedAlbum.singer, t(`source_real_${selectedAlbum.source}`)].filter(Boolean).join(' · ')}</Text>
@@ -291,8 +281,8 @@ export default () => {
         <Text size={12} color={theme['q-text-secondary']} style={{ flex: 1 }}>{t('song_browse_album_hint')}</Text>
         <Button accessibilityLabel={t('song_browse_search_keyword')} style={styles.keywordSearch} onPress={() => { handleSearch(searchState.searchText) }}><Text size={12} color={theme['q-accent-text']}>{t('song_browse_search_keyword')}</Text></Button>
       </View> : null}
-      <View style={styles.content} onLayout={handleLayout}>
-        <TipList ref={searchTipListRef} source={selectedSource} onSearch={handleSearch} />
+      <View style={styles.content}>
+        <TipList keyword={tipKeyword} source={selectedSource} onDismiss={() => { handleHideTipList(); headerBarRef.current?.blur(); Keyboard.dismiss() }} onSearch={handleSearch} onFill={handleFillTip} />
         <View style={{ flex: 1, display: related ? 'none' : 'flex' }}><List ref={listRef} onSearch={handleSearch} onOpenAlbum={setRelated} /></View>
         {related ? <RelatedList info={related} /> : null}
         {showOverlaySuggestions ? <View style={[styles.historyOverlay, { bottom: dockInset }]}>

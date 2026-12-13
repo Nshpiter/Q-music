@@ -39,8 +39,6 @@ import Control33 from './settings/Basic/IsAllowProgressBarSeek'
 import Control34 from './settings/Basic/IsUseSystemFileSelector'
 import Control35 from './settings/Basic/IsAlwaysKeepStatusbarHeight'
 import Control36 from './settings/Basic/ShareType'
-import Control37 from './settings/Search/IsShowHistorySearch'
-import Control38 from './settings/Search/IsShowHotSearch'
 import Control39 from './settings/List/SinglePlayMode'
 import HistoryLimit from './settings/List/HistoryLimit'
 import FavoriteTarget from './settings/List/FavoriteTarget'
@@ -121,8 +119,6 @@ export const SETTINGS_SEARCH_ITEMS: SettingSearchItem[] = [
   { id: 'Basic/IsUseSystemFileSelector', title: 'setting_basic_use_system_file_selector', section: 'basic', keywords: '选择文件 選擇檔案 picker', component: Control34 },
   { id: 'Basic/IsAlwaysKeepStatusbarHeight', title: 'setting_basic_always_keep_statusbar_height', section: 'basic', keywords: '状态栏 狀態欄 statusbar', component: Control35 },
   { id: 'Basic/ShareType', title: 'setting_basic_share_type', section: 'basic', keywords: '分享 share', component: Control36 },
-  { id: 'Search/IsShowHistorySearch', title: 'setting_search_show_history_search', section: 'search', keywords: '历史 历史记录 歷史 記錄 history', component: Control37 },
-  { id: 'Search/IsShowHotSearch', title: 'setting_search_show_hot_search', section: 'search', keywords: '热搜 熱搜 hot', component: Control38 },
   { id: 'List/HistoryLimit', title: 'play_history_limit', section: 'list', keywords: '历史 上限 清理 history limit', component: HistoryLimit },
   { id: 'List/FavoriteTarget', title: 'favorite_default_target', section: 'list', keywords: '爱心 收藏 目录 favorite heart', component: FavoriteTarget },
   { id: 'List/SinglePlayMode', title: 'setting_single_play', section: 'list', keywords: '队列 替换 本地优先 隊列 替換 本地優先 queue local', component: Control39 },

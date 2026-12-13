@@ -400,7 +400,7 @@ public class View {
   writeStub('com/facebook/react/uimanager/ThemedReactContext.java', 'package com.facebook.react.uimanager; import android.content.Context; public class ThemedReactContext extends Context {}')
   writeStub('com/facebook/react/uimanager/PixelUtil.java', 'package com.facebook.react.uimanager; public class PixelUtil { public static float toPixelFromDIP(float v) { return v * 3f; } }')
   writeStub('com/facebook/react/uimanager/annotations/ReactProp.java', 'package com.facebook.react.uimanager.annotations; public @interface ReactProp { String name(); int defaultInt() default 0; boolean defaultBoolean() default false; float defaultFloat() default 0f; }')
-  writeStub('com/facebook/react/uimanager/util/ReactFindViewUtil.java', 'package com.facebook.react.uimanager.util; import android.view.View; public class ReactFindViewUtil { public static View findView(View r, String id) { return null; } }')
+  writeStub('com/facebook/react/uimanager/util/ReactFindViewUtil.java', 'package com.facebook.react.uimanager.util; import android.view.View; public class ReactFindViewUtil { public static View marker; public static View findView(View r, String id) { return marker; } }')
   writeStub('cn/toside/music/mobile/utils/GlassFlickerProbe.java', `package cn.toside.music.mobile.utils;
 import android.animation.ValueAnimator; import android.graphics.*; import android.os.SystemClock; import android.view.*;
 import com.facebook.react.uimanager.ThemedReactContext; import java.util.*;
@@ -497,11 +497,44 @@ public class GlassFlickerProbe {
     SystemClock.nowMs += 16;
     renderFrame(bar, dock);
 
+    // 抬手时缩放和位移独立收敛，缩放先到 1 后仍需逐帧跟随 marker，不能跳到目标标签。
+    View marker = new View(ctx);
+    marker.width = Math.round(restW); marker.height = Math.round(restH); marker.y = restRect[1];
+    marker.x = 360f; marker.scaleX = marker.scaleY = 1.12f;
+    com.facebook.react.uimanager.util.ReactFindViewUtil.marker = marker;
+    mgr.setGlassSelectionMotion(dock, "dragging");
+    SystemClock.nowMs += 16; renderFrame(bar, dock);
+    mgr.setGlassActiveIndex(dock, 1);
+    mgr.setGlassSelectionMotion(dock, "settling");
+    root.rootDrawCount = 0;
+    for (int i = 0; i < 12; i++) {
+      marker.scaleX = marker.scaleY = 1f; marker.x = 360f - i * 7f;
+      SystemClock.nowMs += 16;
+      float[] r = renderFrame(bar, dock).recordedDropletRects.get(0);
+      check(Math.abs(r[0] - marker.x) < .5f, "release must follow finger position even after size settles");
+    }
+    check(root.rootDrawCount == 0, "the dock and mini-player should reuse the captured background during release");
+    mgr.setGlassSelectionMotion(dock, "idle");
+    SystemClock.nowMs += 16; renderFrame(bar, dock);
+    check(root.rootDrawCount == 1, "the new tab background must refresh once after the release");
+
     SystemClock.nowMs += 64; renderFrame(bar, dock);
     dock.invalidateCount = 0; bar.invalidateCount = 0;
     for (int i = 0; i < 10; i++) { SystemClock.nowMs += 32; dock.onPreDraw(); bar.onPreDraw(); }
     check(dock.invalidateCount == 0 && bar.invalidateCount == 0, "idle views must not self-invalidate");
     check(Bitmap.gpuRaceViolations == 0, "zero GPU in-flight buffer mutations");
+    mgr.setGlassSamplingPaused(dock, true);
+    mgr.setGlassSamplingPaused(bar, true);
+    root.rootDrawCount = 0;
+    for (int i = 0; i < 30; i++) {
+      SystemClock.nowMs += 32;
+      dock.onPreDraw(); bar.onPreDraw();
+    }
+    check(root.rootDrawCount == 0, "pushing or popping the detail must not recapture the transitioning screen");
+    mgr.setGlassSamplingPaused(dock, false);
+    mgr.setGlassSamplingPaused(bar, false);
+    renderFrame(bar, dock);
+    check(root.rootDrawCount == 1, "returning home must resume one shared capture");
     dock.triggerDetach(); bar.triggerDetach();
     System.out.println("PASS: GlassView LSPosed/Kyant0 liquid spring + swell + triple-buffer anti-flicker verified");
   }

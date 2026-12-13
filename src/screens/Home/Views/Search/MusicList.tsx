@@ -41,22 +41,19 @@ export default forwardRef<MusicListType, { initialSource?: Source }>(({ initialS
       searchInfoRef.current = { text, source }
       const isAll = source == 'all'
       setAggregate(isAll)
-      if (searchMusicState.searchText == text && searchMusicState.source == source && searchMusicState.listInfos[searchMusicState.source]!.list.length) {
-        showResults(searchMusicState.listInfos[searchMusicState.source]!.list, false, isAll)
-        listRef.current?.setStatus(searchMusicState.listInfos[source]!.maxPage <= searchMusicState.listInfos[source]!.page ? 'end' : 'idle')
-      } else {
+      const info = searchMusicState.listInfos[source]!
+      if (!info.list.length || info.key != `${info.page}__${text}`) {
         listRef.current?.setStatus('loading')
         showResults([], false, isAll)
-        const page = 1
-        return search(text, page, source).then((list) => {
-          if (isUnmountedRef.current || requestId != requestIdRef.current) return
-          showResults(list, false, isAll)
-          listRef.current?.setStatus(searchMusicState.listInfos[source]!.maxPage <= page ? 'end' : 'idle')
-        }).catch(() => {
-          if (isUnmountedRef.current || requestId != requestIdRef.current) return
-          listRef.current?.setStatus('error')
-        })
       }
+      return search(text, 1, source).then((list) => {
+        if (isUnmountedRef.current || requestId != requestIdRef.current) return
+        showResults(list, false, isAll)
+        listRef.current?.setStatus(info.maxPage <= info.page ? 'end' : 'idle')
+      }).catch(() => {
+        if (isUnmountedRef.current || requestId != requestIdRef.current) return
+        listRef.current?.setStatus('error')
+      })
     },
   }), [])
 
@@ -73,7 +70,7 @@ export default forwardRef<MusicListType, { initialSource?: Source }>(({ initialS
     const page = 1
     const { text, source } = searchInfoRef.current
     listRef.current?.setStatus('refreshing')
-    search(text, page, source).then((list) => {
+    search(text, page, source, true).then((list) => {
       // const result = setListInfo(listDetail, searchMusicState.listDetailInfo.id, page)
       if (isUnmountedRef.current || requestId != requestIdRef.current) return
       showResults(list, false, source == 'all')

@@ -25,7 +25,6 @@ const NAV_ICONS: Record<typeof SETTING_SCREENS[number], string> = {
   player: 'play-outline',
   lyrics: 'lyric-on',
   background: 'shield',
-  search: 'search-2',
   list: 'album',
   download: 'download-2',
   cloud: 'cloud-library',

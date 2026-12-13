@@ -8,6 +8,7 @@ import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useMotion } from '@/utils/useMotion'
 import { Q_UI } from '@/theme/ui'
+import { useNavigationBarHeight } from '@/store/common/hook'
 import Text from './Text'
 
 const styles = createStyle({
@@ -92,6 +93,9 @@ export default forwardRef<PopupType, PopupProps>(({
   const theme = useTheme()
   const motion = useMotion()
   const { keyboardShown, keyboardHeight } = useKeyboard()
+  // 弹窗窗口已延伸到系统导航栏下方，底部面板自行避让手势条
+  const navBarHeight = useNavigationBarHeight()
+  const navBarInset = position == 'bottom' ? Math.max(0, navBarHeight - 4) : 0
 
   const modalRef = useRef<ModalType>(null)
   const reveal = useRef(new Animated.Value(1)).current
@@ -251,6 +255,7 @@ export default forwardRef<PopupType, PopupProps>(({
             backgroundColor: theme['c-content-background'],
             borderColor: theme['q-outline'],
             transform: panelTransform,
+            paddingBottom: keyboardShown ? 0 : navBarInset,
           }}
         >
           {position == 'bottom' ? <View style={styles.gripArea} pointerEvents="none">

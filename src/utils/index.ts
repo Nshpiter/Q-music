@@ -25,6 +25,16 @@ export function compareVer(currentVer: string, targetVer: string): -1 | 0 | 1 {
 }
 
 
+/**
+ * 合并平台返回的别名、译名（字符串或嵌套数组），去空去重后用“ / ”连接。
+ */
+export const joinAlias = (raw: unknown): string => {
+  const names = (Array.isArray(raw) ? raw.flat(2) : [raw])
+    .map(name => typeof name == 'string' ? name.trim() : '')
+    .filter(Boolean)
+  return [...new Set(names)].join(' / ')
+}
+
 export const toNewMusicInfo = (oldMusicInfo: any): LX.Music.MusicInfo => {
   const meta: Record<string, any> = {
     songId: oldMusicInfo.songmid, // 歌曲ID，local为文件路径
@@ -47,6 +57,9 @@ export const toNewMusicInfo = (oldMusicInfo: any): LX.Music.MusicInfo => {
     meta.qualitys = oldMusicInfo.types
     meta._qualitys = oldMusicInfo._types
     meta.albumId = oldMusicInfo.albumId
+    // 平台别名/译名，歌单内搜索可用中文名匹配外语歌曲
+    const alias = joinAlias(oldMusicInfo.alias)
+    if (alias) meta.alias = alias
     if (meta._qualitys.flac32bit && !meta._qualitys.flac24bit) {
       meta._qualitys.flac24bit = meta._qualitys.flac32bit
       delete meta._qualitys.flac32bit

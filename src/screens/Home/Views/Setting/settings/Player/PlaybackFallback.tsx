@@ -31,7 +31,8 @@ export default memo(() => {
     <SubTitle title={t('playback_fallback_title')}>
       <CheckBoxItem label={t('playback_fallback_quality')} check={downgrade} onChange={value => { updateSetting({ 'player.autoQualityFallback': value }) }} />
       <CheckBoxItem label={t('playback_fallback_source')} check={crossPlatform} onChange={value => { updateSetting({ 'player.autoSourceFallback': value }) }} />
-      {crossPlatform ? (
+      {/* 先保音质还是先保平台：跨平台换源和备用音源降档都会用到，任一开启就显示，避免隐藏后仍在生效。 */}
+      {crossPlatform || downgrade ? (
         <View style={styles.subBlock}>
           <OptionGroup
             columns={2}
@@ -39,6 +40,10 @@ export default memo(() => {
             onChange={value => { updateSetting({ 'player.fallbackOrder': value }) }}
             items={(['source', 'quality'] as const).map(value => ({ value, label: t(`playback_fallback_${value}_first`) }))}
           />
+        </View>
+      ) : null}
+      {crossPlatform ? (
+        <View style={styles.subBlock}>
           <Text size={12} color={theme['q-text-secondary']} style={styles.subLabel}>{t('playback_fallback_platforms')}</Text>
           <View style={[styles.platformList, { borderColor: theme['q-outline'], backgroundColor: theme['q-surface-base'] }]}>
             {platforms.map((source, index) => (

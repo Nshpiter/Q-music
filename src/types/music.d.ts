@@ -29,6 +29,7 @@ declare namespace LX {
       qualitys: MusicQualityType[]
       _qualitys: _MusicQualityType
       albumId?: string | number // 歌曲专辑ID
+      alias?: string // 平台提供的别名/译名，多个以“ / ”分隔
     }
 
     interface MusicInfoMeta_local extends MusicInfoMetaBase {

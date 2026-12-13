@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Image, ScrollView, StyleSheet, View } from 'react-native'
+import { ScrollView, StyleSheet, View } from 'react-native'
 import Text from '@/components/common/Text'
 import Button from '@/components/common/Button'
 import BottomSheet from '@/components/common/BottomSheet'
@@ -10,6 +10,9 @@ import { useI18n } from '@/lang'
 import { pushMusicAccountScreen } from '@/navigation/navigation'
 import commonState from '@/store/common/state'
 import listState from '@/store/list/state'
+import { LIST_IDS } from '@/config/constant'
+import { getPlaylistSource } from '@/components/PlaylistIdentity'
+import type { ExternalImportSource } from '../importPlaylist'
 import { useMyList } from '@/store/list/hook'
 import { selectSettingSection } from '@/store/setting/navigation'
 import ExternalImportModal, { type ExternalImportModalType } from '../ExternalImportModal'
@@ -18,11 +21,15 @@ import PlaylistSyncModal, { type PlaylistSyncModalType } from '../PlaylistSyncMo
 import ListMenu, { type ListMenuType } from './ListMenu'
 import ListNameEdit, { type ListNameEditType } from './ListNameEdit'
 import List from './List'
+import GroupTabs from './GroupTabs'
 import ListImportExport, { type ListImportExportType } from './ListImportExport'
 import { handleRemove, handleSync } from './listAction'
 import ListMusicSort, { type ListMusicSortType } from './ListMusicSort'
 import DuplicateMusic, { type DuplicateMusicType } from './DuplicateMusic'
 
+
+// 记住歌单页上次选中的分组：切换外观会重建页面树，组件局部状态会被重置回默认分组。
+let lastCategory: string | null = null
 
 export default ({ embedded = false, catalog = false, onSelect }: { embedded?: boolean, catalog?: boolean, onSelect?: (id: string) => void }) => {
   const theme = useTheme()
@@ -30,6 +37,22 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
   const allLists = useMyList()
   const importRef = useRef<ExternalImportModalType>(null)
   const syncRef = useRef<PlaylistSyncModalType>(null)
+  // 默认打开“全部”，避免一进来就落在空分组。
+  const [category, setCategoryState] = useState<string>(() => lastCategory ?? 'all')
+  const setCategory = (next: string) => {
+    lastCategory = next
+    setCategoryState(next)
+  }
+  const platformGroups = new Set<string>(['tx', 'wy', 'kg', 'bi'])
+  for (const list of allLists) {
+    const source = getPlaylistSource(list)
+    if (source) platformGroups.add(source)
+  }
+  const activeGroup = category == 'all' || category == 'love' || category == 'local' || platformGroups.has(category) ? category : 'all'
+  const accountProvider = activeGroup == 'tx' || activeGroup == 'wy' || activeGroup == 'kg' ? activeGroup : undefined
+  const importProvider: ExternalImportSource | undefined = activeGroup == 'bi' ? 'bi' : accountProvider
+  // “全部”分组可一次同步所有平台歌单；平台分组只同步该平台。
+  const canSyncGroup = allLists.some(list => 'source' in list && !!list.sourceListId && (activeGroup == 'all' || list.source == activeGroup))
   const [sorting, setSorting] = useState(false)
   const [sourceSheetVisible, setSourceSheetVisible] = useState(false)
   const listMenuRef = useRef<ListMenuType>(null)
@@ -55,14 +78,15 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
   }
 
   const getDefaultImportTarget = () => {
-    const idx = allLists.findIndex(item => item.id == listState.activeListId)
+    // 试听列表在界面上隐藏，导入时不把它当作目标，回退到“我的收藏”。
+    const activeIdx = listState.activeListId == LIST_IDS.DEFAULT ? -1 : allLists.findIndex(item => item.id == listState.activeListId)
+    const idx = activeIdx >= 0 ? activeIdx : allLists.findIndex(item => item.id == LIST_IDS.LOVE)
     return {
-      listInfo: idx >= 0 ? allLists[idx] : allLists[0],
+      listInfo: allLists[Math.max(0, idx)],
       index: Math.max(0, idx),
     }
   }
 
-  // 竖屏主歌单栏使用固定单层页头（消除「歌单 + 我的歌单」双标题堆叠）；分栏/抽屉模式保持紧凑小标题
   const toolbarControls = (
     <>
       {!sorting ? (
@@ -95,25 +119,35 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
     </>
   )
 
-  const topBar = catalog ? (
-    <View style={[styles.catalogHeader, { backgroundColor: theme['q-surface-raised'], borderBottomColor: theme['q-outline'] }]}>
-      <View style={styles.catalogHeaderRow}>
-        <View style={styles.brand}>
-          <Image source={require('../../../../../resources/images/q-music.png')} style={styles.logo} />
-          <Text size={23} color={theme['q-text-primary']} style={styles.brandTitle} numberOfLines={1}>
-            {t('nav_songlist')}
-          </Text>
-          <View style={[styles.countBadge, { backgroundColor: theme['q-surface-tint'] }]}>
-            <Text size={11} color={theme['q-accent-text']} style={{ fontWeight: '700' }}>{allLists.length}</Text>
-          </View>
-        </View>
-        {toolbarControls}
-      </View>
-      {sorting ? (
-        <Text size={11} color={theme['q-text-secondary']} style={styles.sortHint}>{t('playlist_order_hint')}</Text>
-      ) : null}
+  const catalogHeader = catalog ? (
+    <GroupTabs groups={platformGroups} active={activeGroup} onChange={setCategory} onAdd={() => { setSourceSheetVisible(true) }} />
+  ) : undefined
+
+  const groupActions = catalog && (importProvider != null || canSyncGroup || activeGroup == 'local') ? (
+    <View style={styles.groupActions}>
+      {activeGroup == 'local' ? <Button style={[styles.groupAction, { backgroundColor: theme['q-surface-tint'] }]} onPress={() => { listNameEditRef.current?.showCreate(0) }}>
+        <Icon accessible={false} name="add" rawSize={16} color={theme['q-accent-text']} />
+        <Text size={13} style={styles.actionLabel} color={theme['q-accent-text']}>{t('list_create')}</Text>
+      </Button> : null}
+      {accountProvider ? <Button style={[styles.groupAction, { backgroundColor: theme['q-surface-tint'] }]} onPress={() => {
+        if (commonState.componentIds.home) pushMusicAccountScreen(commonState.componentIds.home, accountProvider)
+      }}>
+        <Icon accessible={false} name="user" rawSize={15} color={theme['q-accent-text']} />
+        <Text size={13} style={styles.actionLabel} color={theme['q-accent-text']}>{t('library_import_account')}</Text>
+      </Button> : null}
+      {importProvider ? <Button style={[styles.groupAction, { backgroundColor: theme[accountProvider ? 'q-surface-base' : 'q-surface-tint'] }]}
+        onPress={() => { importRef.current?.show(listState.activeListId, importProvider) }}>
+        <Icon accessible={false} name="add_folder" rawSize={16} color={theme[accountProvider ? 'q-text-secondary' : 'q-accent-text']} />
+        <Text size={13} style={styles.actionLabel} color={theme[accountProvider ? 'q-text-primary' : 'q-accent-text']}>{t('library_import_link')}</Text>
+      </Button> : null}
+      {canSyncGroup ? <Button style={styles.groupAction} onPress={() => { syncRef.current?.show(activeGroup == 'all' ? undefined : activeGroup) }}>
+        <Icon accessible={false} name="available_updates" rawSize={16} color={theme['q-text-secondary']} />
+        <Text size={13} style={styles.actionLabel}>{t('list_sync_entry')}</Text>
+      </Button> : null}
     </View>
-  ) : (
+  ) : undefined
+
+  const compactHeader = !catalog ? (
     <View style={{ paddingHorizontal: 14, paddingTop: embedded ? 12 : 10, paddingBottom: 8, gap: 8 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Text size={16} numberOfLines={1} style={{ flex: 1, minWidth: 0, fontWeight: '700' }}>{t('mobile_playlists')}</Text>
@@ -121,7 +155,7 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
       </View>
       {sorting ? <Text size={11} color={theme['q-text-secondary']}>{t('playlist_order_hint')}</Text> : null}
     </View>
-  )
+  ) : null
 
   const onlineSheetItems = [
     {
@@ -158,6 +192,17 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
   ]
 
   const localAndCloudItems = [
+    ...(catalog ? [{
+      key: 'create',
+      icon: 'add',
+      title: t('list_create'),
+      desc: t('playlist_local'),
+      onPress: () => {
+        setSourceSheetVisible(false)
+        setCategory('local')
+        listNameEditRef.current?.showCreate(0)
+      },
+    }] : []),
     {
       key: 'local_media',
       icon: 'music_time',
@@ -195,10 +240,10 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
 
   return (
     <View style={{ flex: 1 }}>
-      {topBar}
+      {compactHeader}
       <ExternalImportModal ref={importRef} />
       <PlaylistSyncModal ref={syncRef} />
-      <List catalog={catalog} onSelect={onSelect} sorting={sorting} onShowMenu={(info, position) => listMenuRef.current?.show(info, position)} />
+      <List header={catalogHeader} actions={groupActions} category={catalog && activeGroup != 'all' ? activeGroup : undefined} catalog={catalog} onSelect={onSelect} sorting={sorting} onShowMenu={(info, position) => listMenuRef.current?.show(info, position)} />
       <ListNameEdit ref={listNameEditRef} />
       <ListMusicSort ref={listMusicSortRef} />
       <DuplicateMusic ref={duplicateMusicRef} />
@@ -226,11 +271,11 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
             {t('mylist_import_sources')}
           </Text>
           <Text size={12} color={theme['q-text-secondary']}>
-            {t('mylist_import_sources_desc')}
+            {t(catalog ? 'mylist_import_group_local' : 'mylist_import_sources_desc')}
           </Text>
         </View>
         <ScrollView contentContainerStyle={styles.sheetList} showsVerticalScrollIndicator={false}>
-          <Text size={11} color={theme['q-text-secondary']} style={styles.sheetGroupLabel}>
+          {!catalog ? <><Text size={11} color={theme['q-text-secondary']} style={styles.sheetGroupLabel}>
             {t('mylist_import_group_online')}
           </Text>
           {onlineSheetItems.map(item => (
@@ -257,11 +302,11 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
               </View>
               <Icon accessible={false} name="chevron-right" rawSize={16} color={theme['q-text-secondary']} />
             </Button>
-          ))}
+          ))}</> : null}
 
-          <Text size={11} color={theme['q-text-secondary']} style={[styles.sheetGroupLabel, { marginTop: 8 }]}>
+          {!catalog ? <Text size={11} color={theme['q-text-secondary']} style={[styles.sheetGroupLabel, { marginTop: 8 }]}>
             {t('mylist_import_group_local')}
-          </Text>
+          </Text> : null}
           {localAndCloudItems.map(item => (
             <Button
               key={item.key}
@@ -294,45 +339,9 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
 }
 
 const styles = StyleSheet.create({
-  catalogHeader: {
-    zIndex: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  catalogHeaderRow: {
-    height: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    gap: 6,
-  },
-  brand: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  logo: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    marginRight: 10,
-  },
-  brandTitle: {
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  countBadge: {
-    marginLeft: 7,
-    paddingHorizontal: 7,
-    minHeight: 20,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sortHint: {
-    paddingHorizontal: 14,
-    paddingBottom: 8,
-  },
+  groupActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center', gap: 6 },
+  groupAction: { maxWidth: '100%', minHeight: 44, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5 },
+  actionLabel: { flexShrink: 1, textAlign: 'center' },
   sheetHeader: {
     paddingHorizontal: 20,
     paddingBottom: 10,

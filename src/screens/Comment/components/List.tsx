@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, forwardRef, useImperativeHandle } from 'react'
+import { useMemo } from 'react'
 import { FlatList, type FlatListProps, RefreshControl } from 'react-native'
 
 // import { useMusicList } from '@/store/list/hook'
@@ -12,39 +12,15 @@ import ContentState from '@/components/common/ContentState'
 type FlatListType = FlatListProps<Comment>
 
 export interface ListProps {
+  currentList: Comment[]
+  status: Status
   onRefresh: () => void
   onLoadMore: () => void
 }
-export interface ListType {
-  setList: (list: Comment[]) => void
-  getList: () => Comment[]
-  setStatus: (val: Status) => void
-}
 export type Status = 'loading' | 'refreshing' | 'end' | 'error' | 'idle'
 
-const List = forwardRef<ListType, ListProps>(({
-  onRefresh,
-  onLoadMore,
-}, ref) => {
-  // const t = useI18n()
+const List = ({ currentList, status, onRefresh, onLoadMore }: ListProps) => {
   const theme = useTheme()
-  const flatListRef = useRef<FlatList>(null)
-  const [currentList, setList] = useState<Comment[]>([])
-  const [status, setStatus] = useState<Status>('idle')
-  // const currentListIdRef = useRef('')
-  // console.log('render comment list')
-
-  useImperativeHandle(ref, () => ({
-    setList(list) {
-      setList(list)
-    },
-    getList() {
-      return currentList
-    },
-    setStatus(val) {
-      setStatus(val)
-    },
-  }))
 
   const handleLoadMore = () => {
     if (status != 'idle') return
@@ -99,7 +75,6 @@ const List = forwardRef<ListType, ListProps>(({
 
   return (
     <FlatList
-      ref={flatListRef}
       style={styles.list}
       data={currentList}
       onEndReachedThreshold={0.5}
@@ -118,7 +93,7 @@ const List = forwardRef<ListType, ListProps>(({
       ListEmptyComponent={emptyComponent}
     />
   )
-})
+}
 
 const styles = createStyle({
   container: {

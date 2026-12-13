@@ -52,8 +52,9 @@ export default ({ children }: Props) => {
   // console.log('render page content')
 
   const resizeMode = theme['bg-image-size'] == 'contain' ? 'contain' : 'cover'
+  // 图片主题叠 70% 主题底色：保留插画氛围，同时保证副标题等次要文字的可读性
   const themeOverlayColor = theme['bg-image']
-    ? theme['q-surface-base']
+    ? theme['c-primary-light-1000-alpha-300']
     : theme['c-main-background']
 
   const themeComponent = useMemo(() => (
@@ -85,13 +86,14 @@ export default ({ children }: Props) => {
           <View style={{ flex: 1, flexDirection: 'column', backgroundColor: overlayColor }}></View>
         </ImageBackground>
         <View style={styles.phoneFrameHost}>
-          <View style={{ ...styles.phoneFrame, backgroundColor: themeOverlayColor }}>
+          {/* 动态背景只叠半透明表面色，不透明的主背景会把模糊封面完全盖住 */}
+          <View style={{ ...styles.phoneFrame, backgroundColor: theme['q-surface-base'] }}>
             {children}
           </View>
         </View>
       </View>
     )
-  }, [blurRadius, children, overlayColor, pic, theme, themeOverlayColor, windowSize.height, windowSize.width])
+  }, [blurRadius, children, overlayColor, pic, theme, windowSize.height, windowSize.width])
 
   return (
     <>

@@ -220,6 +220,7 @@ export default {
       list: this.filterListDetail(cdlist.songlist),
       page,
       limit,
+      id,
       total,
       source: 'tx',
       info: {
@@ -247,6 +248,7 @@ export default {
       return {
         singer: formatSingerName(item.singer, 'name'),
         name: item.title,
+        alias: item.subtitle, // 副标题/译名，由 toNewMusicInfo 统一整理
         albumName: item.album.name,
         albumId: item.album.mid,
         source: 'tx',

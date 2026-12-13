@@ -117,6 +117,7 @@ export default {
       list,
       page,
       limit,
+      id,
       total: body.playlist.trackIds.length,
       source: 'wy',
       info: {
@@ -190,6 +191,7 @@ export default {
         list.push({
           singer: formatSingerName(item.ar, 'name'),
           name: item.name ?? '',
+          alias: [item.alia, item.tns], // 别名/译名，由 toNewMusicInfo 统一整理
           albumName: item.al?.name,
           albumId: item.al?.id,
           source: 'wy',

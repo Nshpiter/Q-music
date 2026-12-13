@@ -81,7 +81,7 @@ const fetchNativeList = async(
       if (error.message == 'incomplete') throw new ExternalImportError('playlist_incomplete')
       throw error
     })
-    return { listName: result.name, list: result.list.map(item => toNewMusicInfo(item as unknown as LX.Music.MusicInfoOnline)), unmatched: 0, sourceTotal: result.total }
+    return { sourceListId: params.text.trim(), listName: result.name, list: result.list.map(item => toNewMusicInfo(item as unknown as LX.Music.MusicInfoOnline)), unmatched: 0, sourceTotal: result.total }
   }
   const text = source == 'wy' ? getNeteaseInput(params.text, params.neteaseToken) : params.text
   const readPage = async(page: number) => getListDetail(text, source, page, page == 1).catch((error: unknown) => {
@@ -104,14 +104,8 @@ const fetchNativeList = async(
 
   for (let page = 2; page <= maxPage; page++) {
     assertNotCancelled(shouldCancel)
-    try {
-      const pageDetail = await readPage(page)
-      list.push(...pageDetail.list)
-    } catch (error) {
-      if (error instanceof ExternalImportError && ['login_required', 'verification_required', 'cancelled'].includes(error.code)) throw error
-      if (list.length) break
-      throw error
-    }
+    const pageDetail = await readPage(page)
+    list.push(...pageDetail.list)
     onProgress?.({
       stage: 'fetch',
       current: Math.min(list.length, total),
@@ -120,6 +114,7 @@ const fetchNativeList = async(
   }
 
   return {
+    sourceListId: detail.id || text.split('###')[0].trim(),
     listName: detail.info?.name ?? getDefaultImportListName(source),
     list: filterMusicList(list),
     unmatched: 0,
@@ -130,6 +125,7 @@ const fetchNativeList = async(
 const writeMusicList = async(
   params: ExternalImportParams,
   list: LX.Music.MusicInfo[],
+  sourceListId: string,
   onProgress?: (progress: ExternalImportProgress) => void,
 ) => {
   const musicInfos = filterMusicList(list)
@@ -146,7 +142,8 @@ const writeMusicList = async(
       await createList({
         name: params.listName || getDefaultImportListName(params.source),
         list: musicInfos,
-        ...(params.source == 'bi' ? { source: params.source, sourceListId: params.text.trim() } : {}),
+        source: params.source,
+        sourceListId,
       })
       break
     case 'love':
@@ -189,7 +186,7 @@ export const importExternalPlaylist = async(
   const imported = await writeMusicList({
     ...params,
     listName,
-  }, list, onProgress)
+  }, list, result.sourceListId, onProgress)
 
   return {
     total,

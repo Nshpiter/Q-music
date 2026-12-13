@@ -25,6 +25,7 @@ import PlayInfo from './Vertical/Player/components/PlayInfo'
 import PlayModeBtn from './Vertical/Player/components/MoreBtn/PlayModeBtn'
 import MusicAddBtn from './Vertical/Player/components/MoreBtn/MusicAddBtn'
 import CommentBtn from './Vertical/Player/components/MoreBtn/CommentBtn'
+import GridSlot, { PLAYER_GRID_COLUMNS } from './Vertical/Player/components/GridSlot'
 import ImmersivePlayBg from './Vertical/ImmersivePlayBg'
 import useKeepLyricsAwake from './useKeepLyricsAwake'
 import useLyricPager from './useLyricPager'
@@ -62,7 +63,7 @@ const PageDot = ({ active }: { active: boolean }) => {
 }
 
 const WideArtwork = ({ componentId }: { componentId: string }) => {
-  const { onLayout, width, height } = useLayout()
+  const { onLayout, width, height } = useLayout(true)
   const size = Math.max(0, Math.min(width - 8, height - 16, 400))
   return <View style={styles.wideArtworkStage} onLayout={onLayout}>
     <ArtworkFrame componentId={componentId} size={size} />
@@ -82,7 +83,7 @@ const TrackInfo = ({ compact }: { compact: boolean }) => {
 }
 
 const PhoneCoverPage = ({ componentId, compact, sidePadding }: { componentId: string, compact: boolean, sidePadding: number }) => {
-  const { onLayout, width, height } = useLayout()
+  const { onLayout, width, height } = useLayout(true)
   const contentWidth = Math.max(0, width - sidePadding * 2)
   const titleReserve = compact ? 74 : 98
   const size = width > 0 && height > 0 ? Math.max(112, Math.min(contentWidth, height - titleReserve, 400)) : 0
@@ -104,21 +105,26 @@ const Controls = ({ compact, tall }: { compact: boolean, tall: boolean }) => {
   const { isCar } = useAdaptiveLayout()
   const queue = useRef<PlayQueueType>(null)
   const [availableWidth, setAvailableWidth] = useState(240)
-  const size = Math.max(48, Math.min(isCar ? 64 : compact ? 56 : 68, (availableWidth - 96) / 3))
+  // 两行共用 5 列网格，按钮不能超过单列宽度，否则会挤偏中心线。
+  const slotWidth = availableWidth / PLAYER_GRID_COLUMNS
+  const size = Math.max(44, Math.min(isCar ? 64 : compact ? 56 : 68, slotWidth))
   const sideIconColor = 'rgba(255,255,255,0.86)'
   const toolIconColor = 'rgba(255,255,255,0.78)'
   return <>
     <View onLayout={event => { setAvailableWidth(event.nativeEvent.layout.width) }} style={[styles.transport, compact ? { paddingVertical: 2 } : tall && { paddingVertical: 14 }]} >
-      <PlayModeBtn iconSize={22} color={sideIconColor} surfaceTone="immersive" />
-      <TransportButton opticalAlign icon="prevMusic" label={global.i18n.t('play_prev')} size={size} iconSize={isCar ? 34 : compact ? 28 : 32} color={theme['q-text-primary']} onPress={() => { void playPrev() }} />
-      <TransportButton opticalAlign icon={playing ? 'pause' : 'play'} label={global.i18n.t(playing ? 'pause' : 'play')} size={size} iconSize={compact ? 38 : 44} color={theme['q-text-primary']} onPress={togglePlay} />
-      <TransportButton opticalAlign icon="nextMusic" label={global.i18n.t('play_next')} size={size} iconSize={isCar ? 34 : compact ? 28 : 32} color={theme['q-text-primary']} onPress={() => { void playNext() }} />
-      <TransportButton opticalAlign icon="menu" label={global.i18n.t('play_queue_title')} size={48} iconSize={23} color={sideIconColor} onPress={() => { queue.current?.show() }} />
+      <GridSlot><PlayModeBtn iconSize={22} color={sideIconColor} surfaceTone="immersive" /></GridSlot>
+      <GridSlot><TransportButton opticalAlign icon="prevMusic" label={global.i18n.t('play_prev')} size={size} iconSize={isCar ? 34 : compact ? 28 : 32} color={theme['q-text-primary']} onPress={() => { void playPrev() }} /></GridSlot>
+      <GridSlot><TransportButton opticalAlign icon={playing ? 'pause' : 'play'} label={global.i18n.t(playing ? 'pause' : 'play')} size={size} iconSize={compact ? 38 : 44} color={theme['q-text-primary']} onPress={togglePlay} /></GridSlot>
+      <GridSlot><TransportButton opticalAlign icon="nextMusic" label={global.i18n.t('play_next')} size={size} iconSize={isCar ? 34 : compact ? 28 : 32} color={theme['q-text-primary']} onPress={() => { void playNext() }} /></GridSlot>
+      <GridSlot><TransportButton opticalAlign icon="menu" label={global.i18n.t('play_queue_title')} size={48} iconSize={23} color={sideIconColor} onPress={() => { queue.current?.show() }} /></GridSlot>
     </View>
+    {/* 收藏、评论、更多分别落在循环、播放、列表的正下方 */}
     <View style={[styles.tools, tall && { marginTop: 2 }]}>
-      <MusicAddBtn iconOnly iconSize={21} color={toolIconColor} />
-      <CommentBtn iconOnly iconSize={21} color={toolIconColor} />
-      <SongMoreButton iconSize={22} color={toolIconColor} />
+      <GridSlot><MusicAddBtn iconOnly iconSize={21} color={toolIconColor} /></GridSlot>
+      <GridSlot />
+      <GridSlot><CommentBtn iconOnly iconSize={21} color={toolIconColor} /></GridSlot>
+      <GridSlot />
+      <GridSlot><SongMoreButton iconSize={22} color={toolIconColor} /></GridSlot>
     </View>
     <PlayQueue ref={queue} />
   </>
@@ -148,7 +154,7 @@ export default ({ componentId, page, onPageChange }: PagedPlayerProps) => {
       </View>
       <View style={styles.lyrics}><Lyric wide immersive /></View>
     </View> : <View style={styles.phone}>
-      <PagerView ref={pagerRef} style={styles.pages} initialPage={page} onPageSelected={({ nativeEvent }) => { onPageChange(nativeEvent.position) }} onPageScrollStateChanged={onPageScrollStateChanged}>
+      <PagerView ref={pagerRef} style={styles.pages} initialPage={page} offscreenPageLimit={1} onPageSelected={({ nativeEvent }) => { onPageChange(nativeEvent.position) }} onPageScrollStateChanged={onPageScrollStateChanged}>
         <View key="cover" collapsable={false} style={styles.pageCell}>
           <PhoneCoverPage componentId={componentId} compact={compact} sidePadding={sidePadding} />
         </View>
@@ -201,6 +207,6 @@ const styles = StyleSheet.create({
   trackText: { flex: 1, minWidth: 0 },
   title: { fontWeight: '700', letterSpacing: -0.4 },
   progress: { height: 44, marginTop: 2 },
-  transport: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 },
-  tools: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 4 },
+  transport: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 },
+  tools: { flexDirection: 'row', alignItems: 'center' },
 })

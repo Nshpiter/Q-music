@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import state, { type InitState } from './state'
 import { getListMusics } from '@/core/list'
+import { LIST_IDS } from '@/config/constant'
 
 export const useMyList = () => {
   const [lists, setList] = useState(state.allList)
@@ -25,6 +26,51 @@ export const useMyList = () => {
   }, [])
 
   return lists
+}
+
+/**
+ * 试听列表是否还有歌曲。
+ * 试听列表已被播放历史取代，界面默认隐藏；只有老用户里面仍有歌时才显示，方便把歌移走。
+ */
+// 缓存上一次的结果，后续挂载的页面和弹窗同步拿到，避免试听列表行晚一拍插入造成跳动。
+let cachedHasAuditionMusic = false
+
+export const useHasAuditionMusic = (): boolean => {
+  const [hasMusic, setHasMusic] = useState(cachedHasAuditionMusic)
+
+  useEffect(() => {
+    let active = true
+    const refresh = () => {
+      void getListMusics(LIST_IDS.DEFAULT).then(musics => {
+        cachedHasAuditionMusic = musics.length > 0
+        if (active) setHasMusic(cachedHasAuditionMusic)
+      }).catch(() => {
+        // 读取失败时保持显示，避免把仍有数据的列表藏起来。
+        cachedHasAuditionMusic = true
+        if (active) setHasMusic(true)
+      })
+    }
+    const handleUpdate = (ids: string[]) => { if (ids.includes(LIST_IDS.DEFAULT)) refresh() }
+    refresh()
+    global.app_event.on('myListMusicUpdate', handleUpdate)
+    return () => {
+      active = false
+      global.app_event.off('myListMusicUpdate', handleUpdate)
+    }
+  }, [])
+
+  return hasMusic
+}
+
+export const filterAuditionList = <T extends { id: string }>(lists: readonly T[], hasAuditionMusic: boolean): T[] => {
+  return hasAuditionMusic ? [...lists] : lists.filter(list => list.id != LIST_IDS.DEFAULT)
+}
+
+/** 界面上可见的歌单：空的试听列表不再展示。 */
+export const useVisibleMyList = () => {
+  const lists = useMyList()
+  const hasAuditionMusic = useHasAuditionMusic()
+  return useMemo(() => filterAuditionList(lists, hasAuditionMusic), [lists, hasAuditionMusic])
 }
 
 export const useActiveListId = () => {

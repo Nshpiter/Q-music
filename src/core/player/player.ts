@@ -27,7 +27,7 @@ import {
   clearTempPlayeList,
   removeTempPlayList,
 } from '@/core/player/tempPlayList'
-import { getMusicPlayUrlInfo, getPicPath, getLyricInfo } from '@/core/music'
+import { getMusicPlayUrlInfo, getPicPath, getLyricInfo, getRememberedSource } from '@/core/music'
 import { findMatchedTranslation } from '@/core/music/online'
 import { requestMsg } from '@/utils/message'
 import { getRandom } from '@/utils/common'
@@ -35,7 +35,7 @@ import { filterList } from './utils'
 import BackgroundTimer from 'react-native-background-timer'
 import { checkIgnoringBatteryOptimization, checkNotificationPermission, debounceBackgroundTimer, requestStoragePermission } from '@/utils/tools'
 import { needsSharedFileAccess } from '@/utils/nativeModules/utils'
-import { addListMusics, removeListMusics } from '@/core/list'
+import { addListMusics, removeListMusics, updateListMusics } from '@/core/list'
 import { addDislikeInfo } from '@/core/dislikeList'
 
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
@@ -251,6 +251,18 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   })
 }
 
+/**
+ * 播放页手动换平台与歌单内换源一致：写回所在歌单，重启后仍沿用；选回原平台时清除。
+ * 写入的是新对象，当前播放对象上的同名字段由调用方同步，供本次刷新地址使用。
+ */
+const savePlaybackSource = (track: LX.Music.MusicInfoOnline, target: LX.Music.MusicInfoOnline | null) => {
+  const listId = playerState.playMusicInfo.listId
+  if (!listId) return
+  // 新建歌曲与 meta 副本写回歌单；meta 是按平台区分的联合类型，用 Object.assign 保留原有类型。
+  const musicInfo: LX.Music.MusicInfoOnline = Object.assign({}, track, { meta: Object.assign({}, track.meta, { toggleMusicInfo: target }) })
+  void updateListMusics([{ id: listId, musicInfo }]).catch(() => {})
+}
+
 // 暂停时保留本曲的选择；播放时先准备新地址，再替换音频。
 export const setPlayQuality = (quality: LX.Quality, resume = false) => {
   const track = playerState.playMusicInfo.musicInfo
@@ -271,7 +283,8 @@ export const setPlayQuality = (quality: LX.Quality, resume = false) => {
   setIsPlayPending(true)
   setStatusText(global.i18n.t('player__switching_quality'))
   const signal = musicUrlAbortController.signal
-  void getMusicPlayUrlInfo({ musicInfo: track.meta.toggleMusicInfo ?? track, quality, isRefresh: true, signal }).then(async result => {
+  // 按实际在播的平台请求：手动换过的平台优先，其次是本次运行中自动换源命中的歌曲。
+  void getMusicPlayUrlInfo({ musicInfo: track.meta.toggleMusicInfo ?? getRememberedSource(track) ?? track, quality, isRefresh: true, signal }).then(async result => {
     if (!isCurrent()) return
     const position = isEmpty() ? playerState.progress.nowPlayTime : await getPosition().catch(() => playerState.progress.nowPlayTime)
     if (!isCurrent()) return
@@ -335,6 +348,7 @@ export const setPlaybackSource = (selected: LX.Music.MusicInfoOnline | null, res
     const position = isEmpty() ? playerState.progress.nowPlayTime : await getPosition().catch(() => playerState.progress.nowPlayTime)
     if (!isCurrent()) return
     track.meta.toggleMusicInfo = target
+    savePlaybackSource(track, target)
     setMusicInfo({
       quality: result.quality,
       requestedQuality: null,
@@ -869,6 +883,7 @@ export const play = () => {
     if (pending.track === playerState.playMusicInfo.musicInfo) {
       if (isInitialized()) { setPlaybackSource(pending.target, true); return }
       pending.track.meta.toggleMusicInfo = pending.target
+      savePlaybackSource(pending.track, pending.target)
     }
   }
   if (!isInitialized()) { void handlePlay(); return }

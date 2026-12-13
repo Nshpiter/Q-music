@@ -3,7 +3,6 @@ import { Animated, BackHandler, PanResponder, ScrollView, StyleSheet, View } fro
 import Button from '@/components/common/Button'
 import GlassSurface from '@/components/common/GlassSurface'
 import { Icon } from '@/components/common/Icon'
-import Text from '@/components/common/Text'
 import { setNavActiveId, updateSetting } from '@/core/common'
 import { useI18n } from '@/lang'
 import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
@@ -15,6 +14,7 @@ import { useInteractionMotion } from '@/utils/useMotion'
 import { clamp, floatingBounds, floatingPosition, snapFloatingPosition } from '@/utils/floatingNavigation'
 import { useStandaloneSettingReturn } from '@/store/setting/navigation'
 import { MOBILE_NAV } from './BottomNav'
+import FloatingNavItems from './FloatingNavItems'
 
 export default ({ bottomInset }: { bottomInset: number }) => {
   const t = useI18n()
@@ -143,12 +143,8 @@ export default ({ bottomInset }: { bottomInset: number }) => {
         </View>
         <Animated.View pointerEvents={expanded ? 'auto' : 'none'} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? 'auto' : 'no-hide-descendants'}
           style={{ height: expandedHeight - handleHeight, opacity: reveal.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0, 0, 1], extrapolate: 'clamp' }), transform: [{ translateY: reveal.interpolate({ inputRange: [0, 1], outputRange: [-8, 0], extrapolate: 'clamp' }) }] }}>
-          <ScrollView bounces={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: 8 }}>
-          {MOBILE_NAV.map(item => <Button key={item.id} accessibilityRole="tab" accessibilityLabel={t(item.label)} accessibilityState={{ selected: active.id == item.id }} onPress={() => { setNavActiveId(item.id); restartCollapseTimer() }}
-            style={{ height: isCar ? 72 : 56, borderRadius: 17, alignItems: 'center', justifyContent: 'center', gap: 4, backgroundColor: active.id == item.id ? theme['q-surface-tint'] : 'transparent' }}>
-            <Icon accessible={false} selected={active.id == item.id} name={item.icon} rawSize={isCar ? 25 : 20} color={active.id == item.id ? theme['q-accent-text'] : theme['q-text-secondary']} />
-            <Text size={isCar ? 13 : 10} numberOfLines={1} color={active.id == item.id ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(item.label)}</Text>
-          </Button>)}
+          <ScrollView bounces={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 8 }}>
+          <FloatingNavItems activeId={active.id} itemHeight={isCar ? 72 : 56} isCar={isCar} visible={expanded} onSelect={id => { setNavActiveId(id); restartCollapseTimer() }} />
           </ScrollView>
         </Animated.View>
       </GlassSurface>

@@ -6,13 +6,7 @@ import Text from '@/components/common/Text'
 import StatusBar from '@/components/common/StatusBar'
 import { useSettingValue } from '@/store/setting/hook'
 import { scaleSizeH } from '@/utils/pixelRatio'
-import { type InitState as CommonState } from '@/store/common/state'
-import SearchTypeSelector from '@/screens/Home/Views/Search/SearchTypeSelector'
 import { useTheme } from '@/store/theme/hook'
-
-const headerComponents: Partial<Record<CommonState['navActiveId'], React.ReactNode>> = {
-  nav_search: <SearchTypeSelector />,
-}
 
 const HEADER_CONTENT_HEIGHT = Math.max(scaleSizeH(54), 54)
 
@@ -46,7 +40,6 @@ export default () => {
           >
             {t(id)}
           </Text>
-          {headerComponents[id] ?? null}
         </View>
       </View>
     </>

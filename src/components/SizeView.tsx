@@ -21,9 +21,7 @@ export default memo(() => {
   const dimensionsChangedRef = useRef(true)
   const syncNavigationBarInset = useCallback(() => {
     void getWindowSize().then(size => {
-      const navHeight = settingState.setting['theme.hideNavigationBar']
-        ? 0
-        : Math.max(0, Math.round(size.navigationBarHeight ?? 0))
+      const navHeight = Math.max(0, Math.round(size.navigationBarHeight ?? 0))
       if (currentNavHeightRef.current != navHeight) {
         currentNavHeightRef.current = navHeight
         setNavigationBarHeight(navHeight)
@@ -43,9 +41,7 @@ export default memo(() => {
         currentHeightRef.current = height
         setStatusbarHeight(height)
       }
-      const navHeight = settingState.setting['theme.hideNavigationBar']
-        ? 0
-        : Math.max(0, Math.round(size.navigationBarHeight ?? 0))
+      const navHeight = Math.max(0, Math.round(size.navigationBarHeight ?? 0))
       if (currentNavHeightRef.current != navHeight) {
         currentNavHeightRef.current = navHeight
         setNavigationBarHeight(navHeight)

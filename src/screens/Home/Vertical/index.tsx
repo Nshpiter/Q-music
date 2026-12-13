@@ -9,14 +9,14 @@ import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 import FloatingNav from './FloatingNav'
 import { useKeyboard } from '@/utils/hooks'
 import { useTheme } from '@/store/theme/hook'
-import { useNavigationBarHeight } from '@/store/common/hook'
+import { useStableNavigationBarHeight } from '@/store/common/hook'
 
 export default () => {
   const [dockHeight, setDockHeight] = useState(0)
   const [restingMain, setRestingMain] = useState({ width: 0, height: 0 })
   const { wide, navigationPosition } = useAdaptiveLayout()
   const { keyboardShown } = useKeyboard()
-  const navBarHeight = useNavigationBarHeight()
+  const navBarHeight = useStableNavigationBarHeight()
   const theme = useTheme()
   // 窗口随键盘缩放时，贴底的播放条和导航会被顶到键盘上方遮住搜索结果。
   const hideDock = !wide && keyboardShown

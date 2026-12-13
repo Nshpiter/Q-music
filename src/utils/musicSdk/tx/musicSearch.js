@@ -106,6 +106,7 @@ export default {
         singer: formatSingerName(item.singer, 'name'),
         // name: item.name + (item.title_extra ?? ''),
         name: item.title,
+        alias: item.subtitle, // 副标题/译名，由 toNewMusicInfo 统一整理
         albumName,
         albumId,
         source: 'tx',

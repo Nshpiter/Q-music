@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Image, View } from 'react-native'
 import { getListMusics } from '@/core/list'
-import SourceLogo, { SOURCE_LOGOS } from '@/components/SourceLogo'
+import SourceLogo from '@/components/SourceLogo'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import { useTheme } from '@/store/theme/hook'
@@ -13,7 +13,7 @@ export default ({ list }: { list: LX.List.MyListInfo }) => {
   const theme = useTheme()
   const t = useI18n()
   const source = getPlaylistSource(list)
-  const [summary, setSummary] = useState<{ count: number, cover?: string }>({ count: 0 })
+  const [summary, setSummary] = useState<{ count: number, cover?: string }>()
   const [failedCover, setFailedCover] = useState('')
   useEffect(() => {
     let generation = 0
@@ -31,16 +31,13 @@ export default ({ list }: { list: LX.List.MyListInfo }) => {
   }, [list.id])
   return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13 }}>
     <View style={{ width: 54, height: 54, borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: theme['q-surface-tint'] }}>
-      {summary.cover && summary.cover != failedCover
-        ? <Image source={{ uri: summary.cover }} onError={() => { setFailedCover(summary.cover ?? '') }} fadeDuration={0} style={{ width: 54, height: 54 }} />
-        : <Icon name={list.id == 'love' ? 'love' : 'album'} size={25} color={theme['q-accent-text']} />}
+      {summary?.cover && summary?.cover != failedCover
+        ? <Image source={{ uri: summary?.cover }} onError={() => { setFailedCover(summary?.cover ?? '') }} fadeDuration={0} style={{ width: 54, height: 54 }} />
+        : source ? <SourceLogo source={source} size={26} /> : <Icon name={list.id == 'love' ? 'love' : 'album'} size={25} color={theme['q-accent-text']} />}
     </View>
-    <View style={{ flex: 1, minWidth: 0, gap: 7 }}>
+    <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
       <Text size={15} numberOfLines={1} style={{ fontWeight: '600' }}>{list.name}</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-        {source ? <SourceLogo source={source} size={14} /> : null}
-        <Text size={11} numberOfLines={1} color={theme['q-text-secondary']} style={{ flexShrink: 1 }}>{t('library_track_count', { count: summary.count })} · {source ? SOURCE_LOGOS[source]?.label ?? source : t('playlist_local')}</Text>
-      </View>
+      {summary ? <Text size={12} numberOfLines={1} color={theme['q-text-secondary']}>{t('library_track_count', { count: summary.count })}</Text> : null}
     </View>
   </View>
 }

@@ -52,6 +52,11 @@ const decrypt = (value, key) => {
 const decodeForm = body => JSON.parse(decrypt(decrypt(new URLSearchParams(body).get('params'), secret), Buffer.from('0CoJUm6Qyw8W8jud')))
 assert.equal(decodeForm(new URLSearchParams(encryption.weapi({ test: '中文' })).toString()).test, '中文')
 const utils = load('utils/index.ts', { './common': {}, he: {}, '@/utils/simplify-chinese-main': {} })
+// #63：平台别名/译名统一整理进 meta.alias，供歌单内用中文名搜到外语歌
+assert.equal(utils.joinAlias([['柠檬', ' '], ['柠檬', '檸檬']]), '柠檬 / 檸檬')
+assert.equal(utils.joinAlias(undefined), '')
+assert.equal(utils.toNewMusicInfo({ source: 'wy', songmid: 41, name: 'Lemon', singer: '', alias: [['柠檬'], ['檸檬']], types: [], _types: {} }).meta.alias, '柠檬 / 檸檬')
+assert.equal('alias' in utils.toNewMusicInfo({ source: 'tx', songmid: 'm', name: 'x', singer: '', alias: '', types: [], _types: {} }).meta, false)
 const sdkDeps = { '../../request': {}, '../../index': { formatPlayTime: value => String(value), sizeFormate: value => String(value) }, '../utils': { formatSingerName: rows => rows.map(row => row.name).join('、') } }
 const qq = load('utils/musicSdk/tx/songList.js', sdkDeps)
 const wy = load('utils/musicSdk/wy/songList.js', { ...sdkDeps, './utils/crypto': {}, './musicDetail': {}, './utils/index': {} })

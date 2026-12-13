@@ -69,11 +69,15 @@ export default memo(({ isHome = false, onOpenDetail }: { isHome?: boolean, onOpe
     </GlassSurface>
   ), [artworkUri, glassActive, isHome, compact, onOpenDetail, isCar, wide, theme.isDark])
 
-  return !musicInfo.id || (autoHidePlayBar && keyboardShown) ? null : playerComponent
+  if (!musicInfo.id) return null
+  // 键盘弹出时只收起不卸载：播放队列弹窗挂在控制按钮内，卸载会连带关闭正在搜索的队列。
+  const hidden = autoHidePlayBar && keyboardShown
+  return <View pointerEvents={hidden ? 'none' : 'box-none'} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} style={hidden ? styles.collapsed : null}>{playerComponent}</View>
 })
 
 
 const styles = StyleSheet.create({
+  collapsed: { height: 0, opacity: 0, overflow: 'hidden' },
   wideContainer: { marginHorizontal: 20, marginBottom: 12, paddingHorizontal: 12 },
   ambientArt: {
     ...StyleSheet.absoluteFillObject,

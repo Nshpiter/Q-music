@@ -12,6 +12,20 @@ function patch(relative, before, after) {
   fs.writeFileSync(file, source.includes('\r\n') ? result.replace(/\n/g, '\r\n') : result)
 }
 
+// Activity 统一管理底部手势条。RNN 在切页时只处理页面显式指定的显隐。
+const navigationJava = 'react-native-navigation/lib/android/app/src/main/java/com/reactnativenavigation/'
+patch(navigationJava + 'viewcontrollers/viewcontroller/Presenter.java',
+  'private void applyNavigationBarVisibility(NavigationBarOptions options) {',
+  'private void applyNavigationBarVisibility(NavigationBarOptions options) {\n        if (!options.isVisible.hasValue()) return;')
+
+// 显示状态栏或导航栏时保留 Activity 安装的 edge-to-edge，避免转场中改变内容边界。
+for (const bar of ['statusBars', 'navigationBars']) {
+  const showBar = `WindowInsetsControllerCompat(window, view).show(WindowInsetsCompat.Type.${bar}())`
+  patch(navigationJava + 'utils/SystemUiUtils.kt',
+    'WindowCompat.setDecorFitsSystemWindows(window, true)\n            ' + showBar,
+    '// Q-music keeps edge-to-edge when showing system bars.\n            ' + showBar)
+}
+
 // 递归扫描普通路径时识别目录软链接。SAF 文档使用提供方返回的 URI 去重。
 patch('react-native-file-system/android/src/main/java/com/filesystem/Utils.java',
   'fileMap.putString("path", file.getAbsolutePath());',

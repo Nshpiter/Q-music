@@ -73,6 +73,7 @@ export default {
         list.push({
           singer: this.getSinger(item.ar),
           name: item.name ?? '',
+          alias: [item.alia, item.tns], // 别名/译名，由 toNewMusicInfo 统一整理
           albumName: item.al?.name,
           albumId: item.al?.id,
           source: 'wy',

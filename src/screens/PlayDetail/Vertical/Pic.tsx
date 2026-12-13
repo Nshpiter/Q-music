@@ -22,7 +22,7 @@ export default ({ componentId, wide = false }: { componentId: string, wide?: boo
   const { width: winWidth, height: winHeight } = useWindowSize()
   const statusBarHeight = useStatusbarHeight()
   const theme = useTheme()
-  const { onLayout, height: availableHeight, width: availableWidth } = useLayout()
+  const { onLayout, height: availableHeight, width: availableWidth } = useLayout(true)
 
   const [animated, setAnimated] = useState(!!commonState.componentIds.playDetail)
   const [pic, setPic] = useState(musicInfo.pic)

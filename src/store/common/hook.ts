@@ -1,6 +1,7 @@
 import { type COMPONENT_IDS } from '@/config/constant'
 import { useEffect, useState } from 'react'
 import state, { type InitState } from './state'
+import { useSettingValue } from '@/store/setting/hook'
 
 export const useFontSize = () => {
   const [value, update] = useState(state.fontSize)
@@ -28,7 +29,7 @@ export const useStatusbarHeight = () => {
   return value
 }
 
-export const useNavigationBarHeight = () => {
+export const useStableNavigationBarHeight = () => {
   const [value, update] = useState(state.navigationBarHeight)
 
   useEffect(() => {
@@ -39,6 +40,12 @@ export const useNavigationBarHeight = () => {
   }, [])
 
   return value
+}
+
+export const useNavigationBarHeight = () => {
+  const height = useStableNavigationBarHeight()
+  const hidden = useSettingValue('theme.hideNavigationBar')
+  return hidden ? 0 : height
 }
 
 export const useComponentIds = () => {

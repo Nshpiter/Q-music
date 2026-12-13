@@ -47,14 +47,14 @@ const QueueItem = ({ index, name, singer, source, isActive, isPlaying, busy, dis
       accessibilityLabel={`${t(isPlaying ? 'pause' : 'play')} · ${name} · ${singer}`}
       accessibilityState={{ selected: isActive, busy, disabled }}
       disabled={disabled}
-      style={{ ...styles.item, flex: 1, backgroundColor: isActive ? theme['q-surface-tint'] : 'transparent', borderRadius: Q_UI.radius.item }}
+      style={{ ...styles.item, flex: 1, borderRadius: Q_UI.radius.item }}
       onPress={onPress}
       onLongPress={onLongPress}
     >
       <View style={styles.index}>
         {busy ? <ActivityIndicator size="small" color={theme['q-accent-text']} /> : isActive
           ? <PlayingWave playing={isPlaying} size={14} color={theme['q-accent-text']} />
-          : <Text size={13} color={theme['q-text-secondary']}>{index + 1}</Text>}
+          : <Text size={12} style={styles.indexText} color={theme['q-text-secondary']}>{index + 1}</Text>}
       </View>
       <View style={styles.info}>
         <Text numberOfLines={1} size={14} style={isActive ? styles.activeName : undefined} color={isActive ? theme['q-accent-text'] : theme['c-font']}>{name}</Text>
@@ -191,7 +191,7 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
       <View style={styles.actionRow}>
         <Button
           onPress={() => { setSorting(!sorting) }}
-          style={[styles.actionPill, { backgroundColor: sorting ? theme['q-surface-tint'] : theme['q-surface-raised'], borderColor: sorting ? theme['q-accent'] : theme['q-outline'] }]}
+          style={[styles.actionPill, { backgroundColor: theme[sorting ? 'q-surface-tint' : 'q-surface-base'] }]}
         >
           <Icon accessible={false} name="menu" rawSize={14} color={sorting ? theme['q-accent-text'] : theme['q-text-secondary']} />
           <Text size={12} style={sorting ? styles.actionActiveText : undefined} color={sorting ? theme['q-accent-text'] : theme['q-text-primary']}>{t(sorting ? 'playlist_order_done' : 'playlist_order_title')}</Text>
@@ -199,21 +199,23 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
         <Button
           hitSlop={Q_TOUCH_HIT_SLOP}
           onPress={scrollToCurrent}
-          style={[styles.actionPill, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}
+          style={[styles.actionPill, { backgroundColor: theme['q-surface-base'] }]}
         >
-          <Text size={12} style={styles.actionActiveText} color={theme['q-accent-text']}>{t('queue_locate')}</Text>
+          <Icon accessible={false} name="music_time" rawSize={14} color={theme['q-text-secondary']} />
+          <Text size={12} color={theme['q-text-primary']}>{t('queue_locate')}</Text>
         </Button>
         <Button
           disabled={!!busyKey}
           hitSlop={Q_TOUCH_HIT_SLOP}
           onPress={() => { void editQueue() }}
-          style={[styles.actionPill, styles.clearPill, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}
+          style={[styles.actionPill, styles.clearPill, { backgroundColor: theme['q-surface-base'] }]}
         >
+          <Icon accessible={false} name="close" rawSize={13} color={theme['q-text-secondary']} />
           <Text size={12} color={theme['q-text-secondary']}>{t('queue_clear')}</Text>
         </Button>
       </View>
     </View>}
-    <FlatList ref={listRef} style={styles.list} data={results} keyboardShouldPersistTaps="handled" removeClippedSubviews={false} extraData={`${isPlay}:${sorting}:${busyKey}`} keyExtractor={row => row.key}
+    <FlatList ref={listRef} style={styles.list} contentContainerStyle={styles.listContent} data={results} keyboardShouldPersistTaps="handled" removeClippedSubviews={false} extraData={`${isPlay}:${sorting}:${busyKey}`} keyExtractor={row => row.key}
       onContentSizeChange={locateOnOpen}
       ListEmptyComponent={<View style={styles.emptyWrap}>
         <Icon name={rows.length && query.trim() ? 'search-2' : 'menu'} rawSize={26} color={theme['q-text-secondary']} />
@@ -223,9 +225,9 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
       renderItem={({ item: row }) => {
         const music = queueTrack(row.music)
         const count = row.kind == 'later' ? upcoming.length : sourceList.length
-        return <DragRow height={ITEM_HEIGHT} enabled={sorting && !busyKey && (row.kind == 'list' || row.kind == 'later')} index={row.index} count={count} onMove={steps => { move(row, steps) }}>
+        return <DragRow height={ITEM_HEIGHT} highlight={active(row) ? theme['q-surface-tint'] : undefined} enabled={sorting && !busyKey && (row.kind == 'list' || row.kind == 'later')} index={row.index} count={count} onMove={steps => { move(row, steps) }}>
           <QueueItem index={row.position} source={music.source} name={music.name} singer={row.kind == 'later' ? `${t('queue_session_next')} · ${music.singer}` : music.singer} isActive={active(row)} isPlaying={active(row) && isPlay} busy={busyKey == row.key} disabled={!!busyKey} onPress={() => { void handlePress(row) }} onLongPress={() => { if (!searching) setSorting(true) }} />
-          {!sorting && (row.kind == 'later' || row.kind == 'list') ? <Button disabled={!!busyKey} accessibilityLabel={t('queue_session_remove')} onPress={() => { void editQueue(row) }} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 }}><Text size={18} color={theme['q-text-secondary']}>×</Text></Button> : null}
+          {!sorting && (row.kind == 'later' || row.kind == 'list') ? <Button disabled={!!busyKey} accessibilityLabel={t('queue_session_remove')} onPress={() => { void editQueue(row) }} style={styles.removeButton}><Icon accessible={false} name="close" rawSize={16} color={theme['q-text-secondary']} /></Button> : null}
         </DragRow>
       }} />
   </BottomSheet>
@@ -245,7 +247,7 @@ const styles = createStyle({
   toolbarWrap: { paddingHorizontal: 16, paddingBottom: 10, gap: 8, borderBottomWidth: 0.5 },
   hintText: { lineHeight: 16 },
   actionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  actionPill: { minHeight: 36, paddingHorizontal: 12, borderRadius: 12, borderWidth: 0.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  actionPill: { minHeight: 34, paddingHorizontal: 12, borderRadius: 17, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   actionActiveText: { fontWeight: '600' },
   clearPill: { marginLeft: 'auto' },
   emptyWrap: { paddingVertical: 36, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center', gap: 10 },
@@ -253,17 +255,23 @@ const styles = createStyle({
   list: {
     flex: 1,
   },
+  listContent: { paddingHorizontal: 8 },
   item: {
     height: ITEM_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 20,
+    paddingLeft: 8,
+    paddingRight: 4,
   },
+  // 三位数序号也留足间距，不再贴住歌名
   index: {
-    width: 30,
+    width: 40,
+    marginRight: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  indexText: { fontVariant: ['tabular-nums'] },
+  removeButton: { width: 44, height: 44, marginRight: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
   activeName: {
     fontWeight: '600',
   },

@@ -6,7 +6,7 @@ import StatusBar from '@/components/common/StatusBar'
 import { setComponentId } from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
 import { type ListInfoItem } from '@/store/songlist/state'
-import PlayerBar from '@/components/player/PlayerBar'
+import FloatingPlayerDock from '@/components/player/FloatingPlayerDock'
 import { ListInfoContext } from './state'
 import { FixedHeader } from './Header'
 
@@ -34,11 +34,12 @@ export default ({ componentId, info }: { componentId: string, info: ListInfoItem
   return (
     <PageContent>
       <StatusBar />
-      <ListInfoContext.Provider value={info}>
-        <FixedHeader titleCollapsed={titleCollapsed} />
-        <MusicList ref={musicListRef} componentId={componentId} onTitleCollapse={setTitleCollapsed} />
-      </ListInfoContext.Provider>
-      <PlayerBar />
+      <FloatingPlayerDock>
+        <ListInfoContext.Provider value={info}>
+          <FixedHeader titleCollapsed={titleCollapsed} />
+          <MusicList ref={musicListRef} componentId={componentId} onTitleCollapse={setTitleCollapsed} />
+        </ListInfoContext.Provider>
+      </FloatingPlayerDock>
     </PageContent>
   )
 }

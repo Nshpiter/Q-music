@@ -1,16 +1,21 @@
 import { memo } from 'react'
 import { Platform, requireNativeComponent, StyleSheet, View, type ViewProps } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
+import { useComponentIds } from '@/store/common/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useMotion } from '@/utils/useMotion'
 import { Q_BLUR_PRESETS } from '@/theme/ui'
 
+export type SelectionMotion = 'idle' | 'dragging' | 'settling'
+
 interface NativeGlassProps extends ViewProps {
   glassSelection: boolean
   glassActiveIndex: number
+  glassSelectionMotion: SelectionMotion
   glassTabCount: number
   glassFrosted: boolean
   glassEnabled: boolean
+  glassSamplingPaused: boolean
   glassDark: boolean
   glassMotion: boolean
   glassRadius: number
@@ -37,15 +42,16 @@ export const useGlassColors = () => {
 }
 
 // 导航与迷你播放器共用真实背景采样和材质，文字作为原生玻璃的子节点保持清晰。
-export default memo(({ children, style, radius = 24, selection = false, activeIndex = -1, tabCount = 4, frosted = false, ...props }: ViewProps & { radius?: number, selection?: boolean, activeIndex?: number, tabCount?: number, frosted?: boolean }) => {
+export default memo(({ children, style, radius = 24, selection = false, selectionMotion = 'idle', activeIndex = -1, tabCount = 4, frosted = false, ...props }: ViewProps & { radius?: number, selection?: boolean, selectionMotion?: SelectionMotion, activeIndex?: number, tabCount?: number, frosted?: boolean }) => {
   const theme = useTheme()
   const performanceMode = useSettingValue('theme.performanceMode')
   const liquidGlass = useSettingValue('theme.liquidGlass')
   const blurLevel = useSettingValue('theme.blurLevel')
+  const screens = useComponentIds()
   const motion = useMotion()
   const panelStyle = [styles.panel, { borderRadius: radius }, style]
   return NativeGlass
-    ? <NativeGlass {...props} glassSelection={selection} glassActiveIndex={activeIndex} glassTabCount={tabCount} glassFrosted={frosted} glassEnabled={liquidGlass && !performanceMode} glassDark={theme.isDark} glassMotion={motion} glassRadius={radius} glassBlur={Q_BLUR_PRESETS[blurLevel].radius} style={panelStyle}>{children}</NativeGlass>
+    ? <NativeGlass {...props} glassSelection={selection} glassSelectionMotion={selectionMotion} glassActiveIndex={activeIndex} glassTabCount={tabCount} glassFrosted={frosted} glassEnabled={liquidGlass && !performanceMode} glassSamplingPaused={!!screens.playDetail || !!screens.comment} glassDark={theme.isDark} glassMotion={motion} glassRadius={radius} glassBlur={Q_BLUR_PRESETS[blurLevel].radius} style={panelStyle}>{children}</NativeGlass>
     : <View {...props} style={[panelStyle, { backgroundColor: theme['c-content-background'], borderWidth: StyleSheet.hairlineWidth, borderColor: theme['q-outline'] }]}>{children}</View>
 })
 

@@ -2,7 +2,7 @@ import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { ScrollView, View } from 'react-native'
-import { useMyList } from '@/store/list/hook'
+import { useVisibleMyList } from '@/store/list/hook'
 import ListItem from './ListItem'
 import CreateUserList from './CreateUserList'
 import { createStyle } from '@/utils/tools'
@@ -19,7 +19,7 @@ export default ({ musicInfo, onPress, disabled = false, onCreating, children, is
   children?: React.ReactNode
   isMove?: boolean
 }) => {
-  const allList = useMyList()
+  const allList = useVisibleMyList()
   const theme = useTheme()
   const t = useI18n()
   return (

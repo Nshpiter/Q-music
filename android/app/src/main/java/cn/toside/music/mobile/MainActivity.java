@@ -94,6 +94,7 @@ public class MainActivity extends NavigationActivity {
 
   @Override public void onWindowFocusChanged(boolean hasFocus) {
     super.onWindowFocusChanged(hasFocus);
+    if (hasFocus) GestureBarColor.refresh(this);
     updateSettingsBackEnabled();
   }
 

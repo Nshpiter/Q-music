@@ -53,6 +53,7 @@ export default memo(({ componentId, page: pageIndex, onPageChange }: PagedPlayer
         <PagerView
           ref={pagerViewRef}
           initialPage={pageIndex}
+          offscreenPageLimit={1}
           onPageSelected={({ nativeEvent }) => { onPageChange(nativeEvent.position) }}
           onPageScrollStateChanged={onPageScrollStateChanged}
           style={styles.pagerView}

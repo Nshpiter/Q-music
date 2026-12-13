@@ -52,6 +52,7 @@ const outlineIcons: Record<string, string> = {
   folder: 'folder',
   add: 'plus',
   'thumbs-up': 'thumbs-up',
+  'fill-in': 'arrow-up-left',
 }
 // 导航的两种状态用同一家族的轮廓与实心版本，形状在切换时保持稳定。
 const stateIcons: Record<string, string> = {

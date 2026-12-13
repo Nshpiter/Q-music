@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { Animated, Image, ScrollView, StyleSheet, View } from 'react-native'
+import { Animated, ScrollView, StyleSheet, View } from 'react-native'
 import Button from '@/components/common/Button'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
@@ -273,10 +273,8 @@ export default memo(() => {
             },
           ]}
         >
+          {/* 与其他页面顶栏统一，不放应用图标 */}
           <View style={styles.headerTopRow}>
-            <View style={styles.leadingSlot}>
-              <Image source={require('../../../../resources/images/q-music.png')} style={styles.logo} />
-            </View>
             {renderSearchControl(false)}
           </View>
           {renderChannelTabs()}
@@ -330,18 +328,6 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 14,
     paddingVertical: 7,
-  },
-  leadingSlot: {
-    width: 34,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  logo: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
   },
   searchControl: {
     flex: 1,

@@ -4,12 +4,11 @@ import Button from '@/components/common/Button'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
 import SourceLogo from '@/components/SourceLogo'
+import TrackArtwork from '@/components/TrackArtwork'
 import DownloadEntry from '@/components/DownloadEntry'
 import TimeoutExitEditModal, { type TimeoutExitEditModalType, useTimeInfo } from '@/components/TimeoutExitEditModal'
 import { useDockInset } from '@/components/common/DockInset'
-import { LIST_IDS } from '@/config/constant'
 import { setNavActiveId } from '@/core/common'
-import { getListMusics } from '@/core/list'
 import {
   getMusicAccountProfile,
   peekMusicAccountProfile,
@@ -18,6 +17,8 @@ import {
   type MusicAccountProvider,
 } from '@/core/musicAccount'
 import { useTimeoutExitTimeInfo } from '@/core/player/timeoutExit'
+import { playHistory } from '@/core/playHistory'
+import { playFromPage } from '@/core/player/selection'
 import { useI18n } from '@/lang'
 import { useNavigationComponentDidAppear } from '@/navigation'
 import { pushMusicAccountScreen, pushPlayHistoryScreen } from '@/navigation/navigation'
@@ -26,7 +27,7 @@ import { useNavActiveId } from '@/store/common/hook'
 import { selectSettingSection } from '@/store/setting/navigation'
 import { useTheme } from '@/store/theme/hook'
 import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
-import { openPlaylistInTab } from '../Mylist/openPlaylist'
+import { toast } from '@/utils/tools'
 
 const ACCOUNT_PROVIDERS: readonly MusicAccountProvider[] = ['tx', 'wy', 'kg']
 
@@ -104,7 +105,7 @@ const EntryRow = ({ icon, title, subtitle, accentSubtitle = false, onPress, isLa
         <Text size={14} color={theme['q-text-primary']} style={{ fontWeight: '600' }} numberOfLines={1}>
           {title}
         </Text>
-        <Text size={11} color={accentSubtitle ? theme['q-accent-text'] : theme['q-text-secondary']} numberOfLines={1}>
+        <Text size={12} color={accentSubtitle ? theme['q-accent-text'] : theme['q-text-secondary']} numberOfLines={2}>
           {subtitle}
         </Text>
       </View>
@@ -113,18 +114,93 @@ const EntryRow = ({ icon, title, subtitle, accentSubtitle = false, onPress, isLa
   )
 }
 
+const SleepTimerRow = () => {
+  const t = useI18n()
+  const modal = useRef<TimeoutExitEditModalType>(null)
+  const timeInfo = useTimeInfo()
+  const countdown = useTimeoutExitTimeInfo()
+  const subtitle = timeInfo.isPlayedStop
+    ? t('timeout_exit_btn_wait_tip')
+    : timeInfo.active
+      ? t('timeout_exit_tip_on', { time: formatCompactCountdown(countdown.time) })
+      : t('me_sleep_timer_off')
+  return <>
+    <EntryRow icon="music_time" title={t('timeout_exit_tip_off')} subtitle={subtitle}
+      accentSubtitle={timeInfo.active || timeInfo.isPlayedStop} onPress={() => { modal.current?.show() }} />
+    <TimeoutExitEditModal ref={modal} timeInfo={timeInfo} />
+  </>
+}
+
+const RECENT_PREVIEW_COUNT = 3
+
+// 同一首歌可能来自不同平台（id 不同），预览区按“歌名 + 歌手”去重，并保留原始下标用于播放。
+const pickRecentPreview = <T extends { track: { name: string, singer: string } }>(entries: readonly T[]) => {
+  const seen = new Set<string>()
+  const picked: Array<{ entry: T, index: number }> = []
+  for (let index = 0; index < entries.length && picked.length < RECENT_PREVIEW_COUNT; index++) {
+    const entry = entries[index]
+    const key = `${entry.track.name.trim().toLowerCase()}|${entry.track.singer.trim().toLowerCase()}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    picked.push({ entry, index })
+  }
+  return picked
+}
+
+const RecentPlayback = memo(({ active }: { active: boolean }) => {
+  const t = useI18n()
+  const theme = useTheme()
+  const [entries, setEntries] = useState(() => playHistory.snapshot().entries)
+  const [unavailable, setUnavailable] = useState(false)
+  useEffect(() => {
+    if (!active) return
+    let current = true
+    const refresh = () => { setEntries(playHistory.snapshot().entries) }
+    const unsubscribe = playHistory.subscribe(refresh)
+    refresh()
+    void playHistory.load().then(() => {
+      if (current) setUnavailable(false)
+    }).catch(() => { if (current) setUnavailable(true) })
+    return () => { current = false; unsubscribe() }
+  }, [active])
+  const openHistory = () => {
+    if (commonState.componentIds.home) pushPlayHistoryScreen(commonState.componentIds.home)
+  }
+  const play = (index: number) => {
+    void playFromPage('play-history', entries.map(entry => entry.track), index).catch(() => { toast(t('play_history_failed')) })
+  }
+  return <View style={styles.sectionBlock}>
+    <View style={styles.sectionHead}>
+      <Text accessibilityRole="header" size={18} style={styles.sectionTitle}>{t('play_history_recent')}</Text>
+      <Button onPress={openHistory} accessibilityLabel={t('play_history_title')} style={styles.historyLink}>
+        <Text size={13} color={theme['q-accent-text']}>{t('play_history_title')}</Text>
+        <Icon accessible={false} name="chevron-right" rawSize={15} color={theme['q-accent-text']} />
+      </Button>
+    </View>
+    {entries.length ? <View style={[styles.groupCard, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
+      {pickRecentPreview(entries).map(({ entry: { track }, index }) => <Button key={`${track.source}:${track.id}`} onPress={() => { play(index) }}
+        accessibilityLabel={`${t('play')} ${track.name} ${track.singer}`} style={styles.trackRow}>
+        <TrackArtwork item={track} style={styles.trackCover} />
+        <View style={styles.rowText}>
+          <Text size={15} numberOfLines={1} style={styles.trackName}>{track.name}</Text>
+          {track.singer ? <Text size={12} numberOfLines={1} color={theme['q-text-secondary']}>{track.singer}</Text> : null}
+        </View>
+        <Icon accessible={false} name="play-outline" rawSize={17} color={theme['q-text-secondary']} />
+      </Button>)}
+    </View> : <View style={[styles.emptyRecent, { backgroundColor: theme['q-surface-base'] }]}>
+      <Icon accessible={false} name="music_time" rawSize={24} color={theme['q-text-secondary']} />
+      <Text size={13} color={theme['q-text-secondary']} style={styles.rowText}>{t(unavailable ? 'play_history_failed' : 'play_history_empty')}</Text>
+    </View>}
+  </View>
+})
+
 export default memo(() => {
   const theme = useTheme()
   const t = useI18n()
   const dockInset = useDockInset()
   const activeId = useNavActiveId()
-  const { wide } = useAdaptiveLayout()
-  const [loveCount, setLoveCount] = useState(0)
-  const [defaultCount, setDefaultCount] = useState(0)
+  const { wide, splitLibrary } = useAdaptiveLayout()
   const [profiles, setProfiles] = useState<Record<MusicAccountProvider, MusicAccountProfile | null>>({ tx: null, wy: null, kg: null })
-  const sleepModalRef = useRef<TimeoutExitEditModalType>(null)
-  const timeInfo = useTimeInfo()
-  const countdown = useTimeoutExitTimeInfo()
   const mountedRef = useRef(true)
   const refreshSeqRef = useRef(0)
 
@@ -154,49 +230,26 @@ export default memo(() => {
 
   useEffect(() => {
     mountedRef.current = true
-    const refreshCounts = () => {
-      void getListMusics(LIST_IDS.LOVE).then(musics => {
-        if (mountedRef.current) setLoveCount(musics.length)
-      }).catch(() => {})
-      void getListMusics(LIST_IDS.DEFAULT).then(musics => {
-        if (mountedRef.current) setDefaultCount(musics.length)
-      }).catch(() => {})
-    }
-    refreshCounts()
-    refreshAccounts(false)
-    const handleMusicUpdate = (ids: string[]) => {
-      if (ids.includes(LIST_IDS.LOVE) || ids.includes(LIST_IDS.DEFAULT)) refreshCounts()
-    }
     const appSub = AppState.addEventListener('change', state => {
-      if (state == 'active') refreshAccounts(true)
+      if (state == 'active' && commonState.navActiveId == 'nav_love') refreshAccounts()
     })
     const accountSub = subscribeMusicAccountChange(() => { refreshAccounts(true) })
-    global.app_event.on('myListMusicUpdate', handleMusicUpdate)
     return () => {
       mountedRef.current = false
       appSub.remove()
       accountSub()
-      global.app_event.off('myListMusicUpdate', handleMusicUpdate)
     }
   }, [refreshAccounts])
 
   useEffect(() => {
-    if (activeId == 'nav_love') refreshAccounts(true)
+    if (activeId == 'nav_love') refreshAccounts()
   }, [activeId, refreshAccounts])
 
-  const handleScreenAppear = useCallback(() => { refreshAccounts(true) }, [refreshAccounts])
+  const handleScreenAppear = useCallback(() => { if (commonState.navActiveId == 'nav_love') refreshAccounts() }, [refreshAccounts])
   useNavigationComponentDidAppear(commonState.componentIds.home ?? '', handleScreenAppear)
 
-  const openLove = () => { openPlaylistInTab(LIST_IDS.LOVE) }
-  const openDefaultList = () => { openPlaylistInTab(LIST_IDS.DEFAULT) }
-  const openHistory = () => {
-    if (commonState.componentIds.home) pushPlayHistoryScreen(commonState.componentIds.home)
-  }
-  const openAccount = (provider?: MusicAccountProvider) => {
+  const openAccount = (provider: MusicAccountProvider) => {
     if (commonState.componentIds.home) pushMusicAccountScreen(commonState.componentIds.home, provider)
-  }
-  const openSleepTimer = () => {
-    sleepModalRef.current?.show()
   }
   const openBackup = () => {
     selectSettingSection('backup', '', 'nav_love')
@@ -207,268 +260,76 @@ export default memo(() => {
     setNavActiveId('nav_setting')
   }
 
-  const sleepActive = timeInfo.active || timeInfo.isPlayedStop
-  const sleepSubtitle = timeInfo.isPlayedStop
-    ? t('timeout_exit_btn_wait_tip')
-    : timeInfo.active
-      ? t('timeout_exit_tip_on', { time: formatCompactCountdown(countdown.time) })
-      : t('me_sleep_timer_off')
-
+  const panel = { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }
   return (
-    <>
-      <ScrollView
-        contentContainerStyle={[
-          styles.scroll,
-          wide && styles.wideScroll,
-          { paddingBottom: 32 + dockInset },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.sectionBlock}>
-          <View style={styles.sectionHead}>
-            <Text size={12} color={theme['q-text-secondary']} style={styles.sectionTitle}>
-              {t('setting_music_account_title')}
-            </Text>
-            <Button pressScale={0.96} onPress={() => { openAccount() }} style={styles.manageAllBtn}>
-              <Text size={12} color={theme['q-accent-text']} style={{ fontWeight: '600' }}>
-                管理账号 ›
-              </Text>
-            </Button>
-          </View>
-          <View style={styles.platformRow}>
-            {ACCOUNT_PROVIDERS.map(provider => {
-              const profile = profiles[provider]
-              const ok = Boolean(profile?.connected)
-              const isVip = Boolean(ok && profile?.isVip && profile.vipLabel)
-              const label = t(
-                provider == 'tx'
-                  ? 'setting_music_account_qq'
-                  : provider == 'kg'
-                    ? 'setting_music_account_kugou'
-                    : 'setting_music_account_netease',
-              )
-              const displayName = ok && profile?.displayName ? profile.displayName : label
-              const vipBg = theme.isDark ? 'rgba(245, 184, 65, 0.20)' : 'rgba(217, 138, 18, 0.14)'
-              const vipColor = theme.isDark ? '#fbbf24' : '#b45309'
-              const vipBorder = theme.isDark ? 'rgba(245, 184, 65, 0.45)' : 'rgba(217, 138, 18, 0.40)'
-              const badgeText = isVip ? profile!.vipLabel : ok ? t('setting_music_account_connected') : '去登录 ›'
-              return (
-                <Button
-                  key={provider}
-                  pressScale={0.97}
-                  accessibilityLabel={`${displayName}，${isVip ? profile!.vipLabel : t(ok ? 'setting_music_account_connected' : 'setting_music_account_disconnected')}`}
-                  onPress={() => { openAccount(provider) }}
-                  style={[
-                    styles.platformCard,
-                    {
-                      backgroundColor: theme['q-surface-raised'],
-                      borderColor: isVip ? vipBorder : ok ? theme['q-accent'] : theme['q-outline'],
-                    },
-                  ]}
-                >
-                  <AccountAvatar provider={provider} avatar={profile?.avatar ?? ''} connected={ok} />
-                  <Text size={13} color={theme['q-text-primary']} style={styles.platformName} numberOfLines={1}>
-                    {displayName}
-                  </Text>
-                  <View
-                    style={[
-                      styles.platformBadge,
-                      { backgroundColor: isVip ? vipBg : ok ? theme['q-surface-tint'] : theme['q-surface-base'] },
-                    ]}
+    <ScrollView
+      contentContainerStyle={[styles.scroll, wide && styles.wideScroll, { paddingBottom: dockInset + 16 }]}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={splitLibrary && styles.columns}>
+        <View style={[styles.column, splitLibrary && styles.wideColumn]}>
+          <RecentPlayback active={activeId == 'nav_love'} />
+          <DownloadEntry />
+        </View>
+        <View style={[styles.column, splitLibrary ? styles.wideColumn : styles.nextSection]}>
+          <View style={styles.sectionBlock}>
+            <Text accessibilityRole="header" size={16} style={styles.sectionTitle}>{t('setting_music_account_title')}</Text>
+            <View style={[styles.groupCard, panel]}>
+              {ACCOUNT_PROVIDERS.map((provider, index) => {
+                const profile = profiles[provider]
+                const label = t(`source_real_${provider}`)
+                const name = profile?.connected ? profile.displayName : ''
+                const stateLabel = profile
+                  ? profile.vipLabel || t(profile.connected ? 'setting_music_account_connected' : 'favorite_action_login')
+                  : ''
+                return (
+                  <Button key={provider} pressScale={0.985}
+                    accessibilityLabel={[label, name, stateLabel].filter(Boolean).join('，')}
+                    onPress={() => { openAccount(provider) }}
+                    style={[styles.row, index < ACCOUNT_PROVIDERS.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme['q-outline'] }]}
                   >
-                    <Text
-                      size={10.5}
-                      color={isVip ? vipColor : ok ? theme['q-accent-text'] : theme['q-text-secondary']}
-                      style={{ fontWeight: ok ? '700' : '500' }}
-                      numberOfLines={1}
-                    >
-                      {badgeText}
-                    </Text>
-                  </View>
-                </Button>
-              )
-            })}
-          </View>
-        </View>
-
-        <View style={styles.sectionBlock}>
-          <Text size={12} color={theme['q-text-secondary']} style={styles.sectionTitle}>
-            {t('setting_group_library')}
-          </Text>
-          <View style={styles.gridStack}>
-            <View style={styles.quickGrid}>
-              <Button
-                pressScale={0.97}
-                accessibilityLabel={`${t('list_name_love')}，${t('library_track_count', { count: loveCount })}`}
-                onPress={openLove}
-                style={[
-                  styles.quickCard,
-                  { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] },
-                ]}
-              >
-                <View style={[styles.quickIcon, { backgroundColor: theme['q-surface-tint'] }]}>
-                  <Icon accessible={false} name="love" rawSize={20} color={theme['q-accent-text']} />
-                </View>
-                <Text size={15} color={theme['q-text-primary']} style={styles.quickTitle} numberOfLines={1}>
-                  {t('list_name_love')}
-                </Text>
-                <Text size={11} color={theme['q-text-secondary']} numberOfLines={1}>
-                  {t('library_track_count', { count: loveCount })}
-                </Text>
-              </Button>
-
-              <Button
-                pressScale={0.97}
-                accessibilityLabel={`${t('play_history_title')}，${t('play_history_rank')}`}
-                onPress={openHistory}
-                style={[
-                  styles.quickCard,
-                  { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] },
-                ]}
-              >
-                <View style={[styles.quickIcon, { backgroundColor: theme['q-surface-tint'] }]}>
-                  <Icon accessible={false} name="music_time" rawSize={20} color={theme['q-accent-text']} />
-                </View>
-                <Text size={15} color={theme['q-text-primary']} style={styles.quickTitle} numberOfLines={1}>
-                  {t('play_history_title')}
-                </Text>
-                <Text size={11} color={theme['q-text-secondary']} numberOfLines={1}>
-                  {`${t('play_history_recent')} · ${t('play_history_rank')}`}
-                </Text>
-              </Button>
+                    <AccountAvatar provider={provider} avatar={profile?.avatar ?? ''} connected={!!profile?.connected} />
+                    <View style={styles.rowText}>
+                      <Text size={15} style={styles.trackName}>{label}</Text>
+                      {name && name != label ? <Text size={12} numberOfLines={1} color={theme['q-text-secondary']}>{name}</Text> : null}
+                    </View>
+                    <Text size={12} numberOfLines={2} color={theme[profile?.connected ? 'q-text-secondary' : 'q-accent-text']} style={styles.accountStatus}>{stateLabel}</Text>
+                    <Icon accessible={false} name="chevron-right" rawSize={16} color={theme['q-text-secondary']} />
+                  </Button>
+                )
+              })}
             </View>
-
-            <View style={styles.quickGrid}>
-              <Button
-                pressScale={0.97}
-                accessibilityLabel={`${t('list_name_default')}，${t('library_track_count', { count: defaultCount })}`}
-                onPress={openDefaultList}
-                style={[
-                  styles.quickCard,
-                  { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] },
-                ]}
-              >
-                <View style={[styles.quickIcon, { backgroundColor: theme['q-surface-tint'] }]}>
-                  <Icon accessible={false} name="album" rawSize={20} color={theme['q-accent-text']} />
-                </View>
-                <Text size={15} color={theme['q-text-primary']} style={styles.quickTitle} numberOfLines={1}>
-                  {t('list_name_default')}
-                </Text>
-                <Text size={11} color={theme['q-text-secondary']} numberOfLines={1}>
-                  {t('library_track_count', { count: defaultCount })}
-                </Text>
-              </Button>
-
-              <DownloadEntry gridCard />
+          </View>
+          <View style={styles.sectionBlock}>
+            <Text accessibilityRole="header" size={16} style={styles.sectionTitle}>{t('me_section_tools')}</Text>
+            <View style={[styles.groupCard, panel]}>
+              <SleepTimerRow />
+              <EntryRow icon="save" title={t('setting_backup')} subtitle={t('setting_summary_backup')} onPress={openBackup} />
+              <EntryRow icon="setting" title={t('nav_setting')} subtitle={t('me_settings_summary')} onPress={openSettings} isLast />
             </View>
           </View>
         </View>
-
-        <View style={styles.sectionBlock}>
-          <Text size={12} color={theme['q-text-secondary']} style={styles.sectionTitle}>
-            {t('setting_group_app')}
-          </Text>
-          <View style={[styles.groupCard, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
-            <EntryRow
-              icon="music_time"
-              title={t('timeout_exit_tip_off')}
-              subtitle={sleepSubtitle}
-              accentSubtitle={sleepActive}
-              onPress={openSleepTimer}
-            />
-            <EntryRow
-              icon="save"
-              title={t('setting_backup')}
-              subtitle={t('setting_summary_backup')}
-              onPress={openBackup}
-            />
-            <EntryRow
-              icon="setting"
-              title={t('nav_setting')}
-              subtitle={t('me_settings_summary')}
-              onPress={openSettings}
-              isLast
-            />
-          </View>
-        </View>
-      </ScrollView>
-      <TimeoutExitEditModal ref={sleepModalRef} timeInfo={timeInfo} />
-    </>
+      </View>
+    </ScrollView>
   )
 })
 
 const styles = StyleSheet.create({
-  scroll: {
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    gap: 16,
-  },
-  wideScroll: {
-    width: '100%',
-    maxWidth: 860,
-    alignSelf: 'center',
-    paddingHorizontal: 24,
-  },
-  gridStack: {
-    gap: 10,
-  },
-  quickGrid: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  quickCard: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 102,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  quickIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 2,
-  },
-  quickTitle: {
-    fontWeight: '700',
-  },
-  sectionBlock: {
-    gap: 8,
-  },
-  sectionHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
-  },
-  sectionTitle: {
-    paddingHorizontal: 4,
-    fontWeight: '600',
-  },
-  manageAllBtn: {
-    paddingVertical: 2,
-    paddingHorizontal: 4,
-  },
-  platformRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  platformCard: {
-    flex: 1,
-    minWidth: 0,
-    paddingVertical: 13,
-    paddingHorizontal: 8,
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    gap: 6,
-  },
+  scroll: { paddingHorizontal: 16, paddingTop: 12 },
+  wideScroll: { width: '100%', maxWidth: 960, alignSelf: 'center', paddingHorizontal: 24 },
+  columns: { flexDirection: 'row', alignItems: 'flex-start', gap: 20 },
+  column: { gap: 16 },
+  wideColumn: { flex: 1, minWidth: 0 },
+  nextSection: { marginTop: 20 },
+  sectionBlock: { gap: 8 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  sectionTitle: { fontWeight: '700', flexShrink: 1 },
+  historyLink: { minHeight: 44, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 3 },
+  trackRow: { minHeight: 58, paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  trackCover: { width: 42, height: 42, borderRadius: 8 },
+  trackName: { fontWeight: '600' },
+  emptyRecent: { minHeight: 60, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  accountStatus: { flexShrink: 1, maxWidth: '32%', textAlign: 'right' },
   avatarSlot: {
     width: 34,
     height: 34,
@@ -496,14 +357,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  platformName: {
-    fontWeight: '600',
-  },
-  platformBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 10,
   },
   groupCard: {
     borderRadius: 18,

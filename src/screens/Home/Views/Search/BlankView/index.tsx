@@ -1,9 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import { useDockInset } from '@/components/common/DockInset'
-import Text from '@/components/common/Text'
-import { useI18n } from '@/lang'
-import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import type { InitState as CommonState } from '@/store/common/state'
 import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
@@ -24,11 +21,8 @@ export default forwardRef<BlankViewType, BlankViewProps>(({ onSearch }, ref) => 
   const [visible, setVisible] = useState(false)
   const [source, setSource] = useState<Source>('all')
   const theme = useTheme()
-  const t = useI18n()
   const dockInset = useDockInset()
   const { wide } = useAdaptiveLayout()
-  const isShowHistorySearch = useSettingValue('search.isShowHistorySearch')
-  const isShowHotSearch = useSettingValue('search.isShowHotSearch')
   const historyRef = useRef<HistorySearchType>(null)
   const hotSearchRef = useRef<HotSearchType>(null)
 
@@ -42,16 +36,16 @@ export default forwardRef<BlankViewType, BlankViewProps>(({ onSearch }, ref) => 
   useEffect(() => {
     if (!visible) return
     const frame = requestAnimationFrame(() => {
-      if (isShowHistorySearch) historyRef.current?.show()
-      if (isShowHotSearch) hotSearchRef.current?.show(source)
+      historyRef.current?.show()
+      hotSearchRef.current?.show(source)
     })
     return () => { cancelAnimationFrame(frame) }
-  }, [visible, source, isShowHistorySearch, isShowHotSearch])
+  }, [visible, source])
 
   useEffect(() => {
     if (!visible) return
     const handleNavUpdate = (id: CommonState['navActiveId']) => {
-      if (id == 'nav_search' && isShowHistorySearch) {
+      if (id == 'nav_search') {
         historyRef.current?.show()
       }
     }
@@ -59,7 +53,7 @@ export default forwardRef<BlankViewType, BlankViewProps>(({ onSearch }, ref) => 
     return () => {
       global.state_event.off('navActiveIdUpdated', handleNavUpdate)
     }
-  }, [visible, isShowHistorySearch])
+  }, [visible])
 
   if (!visible) return null
 
@@ -73,20 +67,11 @@ export default forwardRef<BlankViewType, BlankViewProps>(({ onSearch }, ref) => 
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
-      {isShowHistorySearch ? (
-        <HistorySearch ref={historyRef} onSearch={onSearch} hideWhenEmpty card />
-      ) : null}
-      {isShowHotSearch ? (
-        <View style={[styles.card, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
-          <HotSearch ref={hotSearchRef} onSearch={onSearch} />
-        </View>
-      ) : null}
-      {!isShowHistorySearch && !isShowHotSearch ? (
-        <View style={[styles.emptyCard, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
-          <Text size={14} color={theme['q-text-primary']} style={{ fontWeight: '600' }}>{t('mobile_search_hint')}</Text>
-          <Text size={12} color={theme['q-text-secondary']} style={{ lineHeight: 19 }}>{t('search_blank_disabled_hint')}</Text>
-        </View>
-      ) : null}
+      {/* 搜索历史与热搜固定开启，不再提供开关 */}
+      <HistorySearch ref={historyRef} onSearch={onSearch} hideWhenEmpty card />
+      <View style={[styles.card, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
+        <HotSearch ref={hotSearchRef} onSearch={onSearch} />
+      </View>
     </ScrollView>
   )
 })

@@ -3,7 +3,7 @@ import { Animated, PanResponder, View } from 'react-native'
 import { Icon } from '@/components/common/Icon'
 import { useTheme } from '@/store/theme/hook'
 
-export default ({ children, enabled, index, count, onMove, height, longPress = false, onDragChange }: { children: ReactNode, enabled: boolean, index: number, count: number, height: number, longPress?: boolean, onDragChange?: (value: boolean) => void, onMove: (steps: number) => void }) => {
+export default ({ children, enabled, index, count, onMove, height, longPress = false, onDragChange, highlight }: { children: ReactNode, enabled: boolean, index: number, count: number, height: number, longPress?: boolean, onDragChange?: (value: boolean) => void, onMove: (steps: number) => void, /** 整行高亮底色（当前播放），覆盖到行尾按钮 */ highlight?: string }) => {
   const theme = useTheme()
   const translation = useRef(new Animated.Value(0)).current
   const [dragging, setDragging] = useState(false)
@@ -48,7 +48,7 @@ export default ({ children, enabled, index, count, onMove, height, longPress = f
       onPanResponderTerminationRequest: () => !armed.current,
     })
   }, [translation, height, longPress, onDragChange])
-  return <Animated.View style={{ height, flexDirection: 'row', alignItems: 'center', borderRadius: 14, backgroundColor: dragging ? theme['q-surface-raised'] : 'transparent', transform: [{ translateY: translation }], zIndex: dragging ? 20 : 0, elevation: dragging ? 6 : 0 }}>
+  return <Animated.View style={{ height, flexDirection: 'row', alignItems: 'center', borderRadius: 14, backgroundColor: dragging ? theme['q-surface-raised'] : (highlight ?? 'transparent'), transform: [{ translateY: translation }], zIndex: dragging ? 20 : 0, elevation: dragging ? 6 : 0 }}>
     {children}
     {enabled ? <View {...responder.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel={global.i18n.t('playlist_order_title')} accessibilityActions={[{ name: 'increment', label: global.i18n.t('playlist_order_down') }, { name: 'decrement', label: global.i18n.t('playlist_order_up') }]} onAccessibilityAction={event => {
       const steps = event.nativeEvent.actionName == 'increment' ? 1 : -1

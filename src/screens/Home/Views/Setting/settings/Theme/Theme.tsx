@@ -9,7 +9,6 @@ import SubTitle from '../../components/SubTitle'
 import { BG_IMAGES, getAllThemes, type LocalTheme } from '@/theme/themes'
 import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
-import { scaleSizeH } from '@/utils/pixelRatio'
 import { Icon } from '@/components/common/Icon'
 import ImageBackground from '@/components/common/ImageBackground'
 import Button from '@/components/common/Button'
@@ -21,7 +20,8 @@ const useActive = (id: string) => {
   return isActive
 }
 
-const ThemeItem = ({ id, name, color, image, setTheme, showAll }: {
+const ThemeItem = ({ id, name, color, image, setTheme, showAll, width }: {
+  width: number
   id: string
   name: string
   color: string
@@ -39,7 +39,7 @@ const ThemeItem = ({ id, name, color, image, setTheme, showAll }: {
   const preview = image
     ? (
         <ImageBackground
-          style={{ ...styles.imageContent, width: scaleSizeH(IMAGE_WIDTH), backgroundColor: color }}
+          style={{ ...styles.imageContent, backgroundColor: color }}
           imageStyle={{ borderRadius: 9 }}
           source={image}
         >
@@ -49,7 +49,7 @@ const ThemeItem = ({ id, name, color, image, setTheme, showAll }: {
         </ImageBackground>
       )
     : (
-        <View style={{ ...styles.imageContent, width: scaleSizeH(IMAGE_WIDTH), backgroundColor: color }}>
+        <View style={{ ...styles.imageContent, backgroundColor: color }}>
           <View style={glassPanelStyle}>
             <View style={{ ...styles.glassAccent, backgroundColor: color }} />
           </View>
@@ -62,14 +62,13 @@ const ThemeItem = ({ id, name, color, image, setTheme, showAll }: {
         accessibilityRole="button"
         accessibilityLabel={name}
         accessibilityState={{ selected: isActive }}
-        style={{ ...styles.item, width: scaleSizeH(ITEM_WIDTH) }}
+        style={{ ...styles.item, width }}
         onPress={() => { setTheme(id) }}
       >
         <View
           style={{
             ...styles.colorContent,
             ...qSurfaceShadow,
-            width: scaleSizeH(PREVIEW_WIDTH),
             borderColor: isActive ? theme['q-accent'] : theme['q-outline'],
             backgroundColor: theme['q-surface-base'],
           }}
@@ -113,6 +112,8 @@ interface ThemeInfo {
 const initInfo: ThemeInfo = { themes: [], userThemes: [], dataPath: '' }
 export default memo(() => {
   const [showAll, setShowAll] = useState(false)
+  // 按容器宽度均分 4 列，避免固定宽度在右侧留出大块空白
+  const [itemWidth, setItemWidth] = useState(0)
   const t = useI18n()
   const [themeInfo, setThemeInfo] = useState(initInfo)
   const setThemeId = useCallback((id: string) => {
@@ -127,7 +128,7 @@ export default memo(() => {
 
   return (
     <SubTitle title={t('setting_basic_theme')}>
-      <View style={styles.list}>
+      <View style={styles.list} onLayout={({ nativeEvent }) => { setItemWidth(Math.floor((nativeEvent.layout.width - GRID_GAP * (GRID_COLUMNS - 1)) / GRID_COLUMNS)) }}>
         {
           themeInfo.themes.map(({ id, config }) => {
             return <ThemeItem
@@ -137,6 +138,7 @@ export default memo(() => {
               showAll={showAll}
               id={id}
               name={t(`theme_${id}`)}
+              width={itemWidth}
               setTheme={setThemeId} />
           })
         }
@@ -149,6 +151,7 @@ export default memo(() => {
               showAll={showAll}
               id={id}
               name={name}
+              width={itemWidth}
               setTheme={setThemeId} />
           })
         }
@@ -158,16 +161,15 @@ export default memo(() => {
   )
 })
 
-const ITEM_WIDTH = 88
-const PREVIEW_WIDTH = 88
+const GRID_COLUMNS = 4
+const GRID_GAP = 10
 const PREVIEW_HEIGHT = 54
-const IMAGE_WIDTH = 78
 const IMAGE_HEIGHT = 44
 const styles = createStyle({
   list: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    gap: GRID_GAP,
     marginTop: 4,
     paddingBottom: 2,
   },
@@ -178,6 +180,7 @@ const styles = createStyle({
     overflow: 'hidden',
   },
   colorContent: {
+    width: '100%',
     height: PREVIEW_HEIGHT,
     padding: 3,
     borderRadius: 12,
@@ -186,6 +189,7 @@ const styles = createStyle({
     justifyContent: 'center',
   },
   imageContent: {
+    width: '100%',
     height: IMAGE_HEIGHT,
     borderRadius: 9,
     overflow: 'hidden',

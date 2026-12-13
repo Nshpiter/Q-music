@@ -8,13 +8,10 @@ import SinglePlayMode from './SinglePlayMode'
 import HistoryLimit from './HistoryLimit'
 import FavoriteTarget from './FavoriteTarget'
 
-import { useI18n } from '@/lang'
 
 export default memo(() => {
-  const t = useI18n()
-
   return (
-    <Section title={t('setting_list')}>
+    <Section>
       <SinglePlayMode />
       <HistoryLimit />
       <FavoriteTarget />

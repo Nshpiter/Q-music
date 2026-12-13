@@ -1,13 +1,13 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { StyleSheet, View, ScrollView, FlatList, type NativeScrollEvent, type NativeSyntheticEvent, type FlatListProps } from 'react-native'
+import { View, FlatList, type NativeScrollEvent, type NativeSyntheticEvent, type FlatListProps } from 'react-native'
 
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
 
 import { useTheme } from '@/store/theme/hook'
-import { useActiveListId, useListFetching, useMyList } from '@/store/list/hook'
+import { filterAuditionList, useActiveListId, useHasAuditionMusic, useListFetching, useMyList } from '@/store/list/hook'
 import { createStyle, toast } from '@/utils/tools'
-import { LIST_SCROLL_POSITION_KEY } from '@/config/constant'
+import { LIST_IDS, LIST_SCROLL_POSITION_KEY } from '@/config/constant'
 import { getListPosition, saveListPosition } from '@/utils/data'
 import { setActiveList, updateUserListPosition } from '@/core/list'
 import listState from '@/store/list/state'
@@ -19,7 +19,6 @@ import { scaleSizeH } from '@/utils/pixelRatio'
 import Loading from '@/components/common/Loading'
 import Button, { type BtnType } from '@/components/common/Button'
 import PlaylistSummary from './PlaylistSummary'
-import { SOURCE_LOGOS } from '@/components/SourceLogo'
 import { useDockInset } from '@/components/common/DockInset'
 
 type FlatListType = FlatListProps<LX.List.MyListInfo>
@@ -64,13 +63,11 @@ const ListItem = memo(({ catalog, item, index, activeId, onPress, onShowMenu, so
       style={[
         styles.listItem,
         {
-          minHeight: catalog ? 76 : ITEM_HEIGHT,
-          backgroundColor: catalog ? theme['q-surface-raised'] : (active ? theme['q-surface-tint'] : 'transparent'),
-          borderRadius: catalog ? 16 : 14,
-          marginHorizontal: catalog ? 14 : 8,
-          marginBottom: catalog ? 8 : 0,
-          borderWidth: catalog ? StyleSheet.hairlineWidth : 0,
-          borderColor: theme['q-outline'],
+          minHeight: catalog ? 72 : ITEM_HEIGHT,
+          backgroundColor: active ? theme['q-surface-tint'] : 'transparent',
+          borderRadius: 14,
+          marginHorizontal: catalog ? 12 : 8,
+          paddingHorizontal: catalog ? 0 : 5,
         },
       ]}
     >
@@ -79,7 +76,7 @@ const ListItem = memo(({ catalog, item, index, activeId, onPress, onShowMenu, so
         accessibilityLabel={getPlaylistLabel(item)}
         accessibilityState={{ selected: active }}
         pressScale={0.985}
-        style={[styles.listName, { height: catalog ? undefined : ITEM_HEIGHT, minHeight: catalog ? 80 : ITEM_HEIGHT, paddingVertical: catalog ? 12 : 0, borderRadius: 12, overflow: 'hidden' }]}
+        style={[styles.listName, { height: catalog ? undefined : ITEM_HEIGHT, minHeight: catalog ? 72 : ITEM_HEIGHT, paddingLeft: catalog ? 4 : 10, paddingVertical: catalog ? 9 : 0, borderRadius: 12, overflow: 'hidden' }]}
         disabled={sorting}
         onPress={handlePress}
       >
@@ -95,13 +92,12 @@ const ListItem = memo(({ catalog, item, index, activeId, onPress, onShowMenu, so
           </Button>
         ))}
       </View> : <Button
-        accessibilityLabel={`${getPlaylistLabel(item)} menu`}
-        accessibilityHint="Show list actions"
+        accessibilityLabel={`${getPlaylistLabel(item)}，${t('more_actions')}`}
         onPress={handleShowMenu}
         ref={moreButtonRef}
         style={styles.listMoreBtn}
       >
-        <Icon accessible={false} name="dots-vertical" color={theme['c-350']} size={17} />
+        <Icon accessible={false} name="dots-vertical" color={theme['q-text-secondary']} size={17} />
       </Button>}
     </View>
   )
@@ -117,9 +113,11 @@ const ListItem = memo(({ catalog, item, index, activeId, onPress, onShowMenu, so
 })
 
 
-export default ({ onShowMenu, sorting = false, catalog = false, header, onSelect }: {
+export default ({ onShowMenu, sorting = false, catalog = false, category, header, actions, onSelect }: {
   catalog?: boolean
+  category?: string
   header?: React.ReactElement
+  actions?: React.ReactElement
   onSelect?: (id: string) => void
   sorting?: boolean
   onShowMenu: (info: { listInfo: LX.List.MyListInfo, index: number }, position: Position) => void
@@ -128,11 +126,12 @@ export default ({ onShowMenu, sorting = false, catalog = false, header, onSelect
   const theme = useTheme()
   const dockInset = useDockInset()
   const allList = useMyList()
-  const [category, setCategory] = useState('all')
-  const hasBili = allList.some(item => getPlaylistSource(item) == 'bi')
-  const categories = hasBili ? ['all', 'local', 'tx', 'wy', 'kg', 'bi'] : ['all', 'local', 'tx', 'wy', 'kg']
-  const visibleList = sorting || category == 'all' ? allList : allList.filter(item => (getPlaylistSource(item) ?? 'local') == category)
-  const data = catalog ? visibleList : allList
+  const hasAuditionMusic = useHasAuditionMusic()
+  const visibleList = filterAuditionList(allList, hasAuditionMusic)
+  const data = category ? visibleList.filter(item => {
+    if (item.id == LIST_IDS.LOVE) return category == 'love'
+    return (getPlaylistSource(item) ?? 'local') == category
+  }) : visibleList
   const activeListId = useActiveListId()
   const t = useI18n()
   const [moving, setMoving] = useState(false)
@@ -172,27 +171,29 @@ export default ({ onShowMenu, sorting = false, catalog = false, header, onSelect
   }
 
   useEffect(() => {
+    if (catalog) return
     void getListPosition(LIST_SCROLL_POSITION_KEY).then((offset) => {
       flatListRef.current?.scrollToOffset({ offset, animated: false })
     })
-  }, [])
+  }, [catalog])
 
-  const renderItem: FlatListType['renderItem'] = ({ item }) => (
-    <ListItem
+  const renderItem: FlatListType['renderItem'] = ({ item, index }) => {
+    const originalIndex = allList.indexOf(item)
+    return <ListItem
       key={item.id}
       catalog={catalog}
       item={item}
-      index={allList.indexOf(item)}
+      index={originalIndex}
       activeId={activeListId}
       onPress={handleToggleList}
       onShowMenu={showMenu}
       sorting={sorting}
       moving={moving}
-      canMoveUp={allList.indexOf(item) > 2}
-      canMoveDown={allList.indexOf(item) >= 2 && allList.indexOf(item) < allList.length - 1}
+      canMoveUp={originalIndex > 2}
+      canMoveDown={originalIndex >= 2 && originalIndex < allList.length - 1}
       onMove={moveList}
     />
-  )
+  }
   const getkey: FlatListType['keyExtractor'] = item => item.id
   const getItemLayout: FlatListType['getItemLayout'] = (data, index) => {
     return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * index, index }
@@ -200,17 +201,25 @@ export default ({ onShowMenu, sorting = false, catalog = false, header, onSelect
 
   return (
     <FlatList
-      contentContainerStyle={{ paddingBottom: dockInset }}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: dockInset }}
       ref={flatListRef}
-      onScroll={handleScroll}
+      onScroll={catalog ? undefined : handleScroll}
       style={styles.container}
       data={data}
-      ListHeaderComponent={<>{header}{catalog && !sorting ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, gap: 8, paddingTop: 12, paddingBottom: 12 }}>
-        {categories.map(id => <Button key={id} pressScale={0.96} accessibilityRole="tab" accessibilityState={{ selected: category == id }} onPress={() => { setCategory(id) }} style={{ minHeight: 34, paddingHorizontal: 14, borderRadius: 17, borderWidth: StyleSheet.hairlineWidth, borderColor: category == id ? theme['q-accent'] : theme['q-outline'], overflow: 'hidden', justifyContent: 'center', backgroundColor: theme[category == id ? 'q-surface-tint' : 'q-surface-raised'] }}>
-          <Text size={12} color={theme[category == id ? 'q-accent-text' : 'q-text-secondary']} style={{ fontWeight: category == id ? '700' : '500' }}>{id == 'all' ? t('library_all') : id == 'local' ? t('playlist_local') : (SOURCE_LOGOS[id]?.label ?? t('source_real_bi'))}</Text>
-        </Button>)}
-      </ScrollView> : null}</>}
-      ListEmptyComponent={<Text size={13} color={theme['q-text-secondary']} style={{ padding: 28, textAlign: 'center' }}>{t('library_category_empty')}</Text>}
+      ListHeaderComponent={catalog ? <>
+        {header}
+        {data.length > 0 && <View style={styles.groupHeading}>
+          <Text size={13} style={styles.groupCount} color={theme['q-text-secondary']}>{t('library_playlist_count', { count: data.length })}</Text>
+          {actions}
+        </View>}
+      </> : undefined}
+      ListEmptyComponent={<View style={styles.empty}>
+        <View style={[styles.emptyIcon, { backgroundColor: theme['q-surface-tint'] }]}>
+          <Icon accessible={false} name="album" rawSize={29} color={theme['q-accent-text']} />
+        </View>
+        <Text size={15} style={styles.emptyLabel} color={theme['q-text-secondary']}>{t('library_category_empty')}</Text>
+        {actions}
+      </View>}
       extraData={`${sorting}:${moving}:${activeListId}`}
       maxToRenderPerBatch={9}
       // updateCellsBatchingPeriod={80}
@@ -230,6 +239,11 @@ const styles = createStyle({
   container: {
     flex: 1,
   },
+  groupHeading: { paddingHorizontal: 16, marginTop: 10, marginBottom: 2, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  groupCount: { paddingVertical: 6, fontWeight: '600' },
+  empty: { alignItems: 'center', justifyContent: 'center', flexGrow: 1, minHeight: 180, paddingVertical: 28, paddingHorizontal: 18, gap: 14 },
+  emptyIcon: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center', borderRadius: 18 },
+  emptyLabel: { textAlign: 'center' },
   // listContainer: {
   //   // borderBottomWidth: BorderWidths.normal2,
   // },

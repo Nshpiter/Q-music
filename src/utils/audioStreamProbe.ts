@@ -40,6 +40,25 @@ const lossyTierFromKbps = (kbps?: number, fallback: LX.Quality = '320k'): LX.Qua
   return '128k'
 }
 
+const QUALITY_TIER_RANK: Record<LX.Quality, number> = {
+  '128k': 0,
+  '192k': 1,
+  '320k': 2,
+  flac: 3,
+  ape: 3,
+  wav: 3,
+  flac24bit: 4,
+}
+
+/**
+ * 合并实测音质与线路给出的档位：实测只用来揭露虚标（降级），不抬高平台档位。
+ * 例如 QQ 的 SQ（F000）文件本身可能是 24-bit，仍按 SQ 展示，规格行另行显示实测参数。
+ */
+export const reconcileProbedQuality = (probed: LX.Quality, resolved?: LX.Quality | null): LX.Quality => {
+  if (!resolved) return probed
+  return QUALITY_TIER_RANK[probed] > QUALITY_TIER_RANK[resolved] ? resolved : probed
+}
+
 const estimateKbps = (totalBytes?: number, durationSec?: number): number | undefined => {
   if (!totalBytes || !durationSec || totalBytes <= 0 || durationSec <= 1) return undefined
   const kbps = Math.round((totalBytes * 8) / durationSec / 1000)

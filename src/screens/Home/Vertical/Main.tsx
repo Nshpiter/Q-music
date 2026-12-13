@@ -191,7 +191,6 @@ const Main = () => {
         <MylistPage />
       </View>
       <View collapsable={false} key="nav_love" style={styles.pageStyle}>
-        <Header />
         <MePage />
       </View>
     </PagerView>

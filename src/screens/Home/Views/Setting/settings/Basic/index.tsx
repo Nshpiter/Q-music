@@ -16,15 +16,10 @@ export default memo(() => {
 
 
   return (
-    <Section title={t('setting_basic')}>
-      <Language />
-      <StartupPage />
-      <IsAutoHidePlayBar />
-      <IsHomePageScroll />
-      <IsAllowProgressBarSeek />
-      <IsUseSystemFileSelector />
-      <IsAlwaysKeepStatusbarHeight />
-      <ShareType />
-    </Section>
+    <>
+      <Section title={t('setting_group_language')}><Language /><StartupPage /></Section>
+      <Section title={t('setting_group_interaction')}><IsAutoHidePlayBar /><IsHomePageScroll /><IsAllowProgressBarSeek /><ShareType /></Section>
+      <Section title={t('setting_group_system')}><IsUseSystemFileSelector /><IsAlwaysKeepStatusbarHeight /></Section>
+    </>
   )
 })

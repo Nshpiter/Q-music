@@ -3,7 +3,6 @@ import { forwardRef, memo, useImperativeHandle, useMemo } from 'react'
 import Basic from './settings/Basic'
 import Cloud from './settings/Cloud'
 import Player from './settings/Player'
-import Search from './settings/Search'
 import List from './settings/List'
 import Sync from './settings/Sync'
 import Backup from './settings/Backup'
@@ -27,7 +26,6 @@ export const SETTING_SCREENS = [
   'player',
   'lyrics',
   'background',
-  'search',
   'list',
   'download',
   'cloud',
@@ -60,7 +58,6 @@ export const SettingContent = memo(({ id, target = '' }: { id: SettingScreenIds,
       case 'cloud': return <Cloud />
       case 'player': return <Player />
       case 'lyric_desktop': return <Lyrics />
-      case 'search': return <Search />
       case 'list': return <List />
       case 'sync': return <Sync />
       case 'backup': return <Backup />

@@ -21,6 +21,8 @@ import {
 import { findLocalPlayback } from './preferLocal'
 import settingState from '@/store/setting/state'
 
+export { getRememberedSource } from './utils'
+
 
 export const getMusicUrl = async({
   musicInfo,

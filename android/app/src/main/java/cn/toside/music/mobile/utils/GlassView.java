@@ -79,6 +79,8 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
   private float slideLift;
   private float slideVelocityFlow;
   private ValueAnimator slotAnimator;
+  private boolean trackingSelection;
+  private boolean settlingSelection;
   private float lastDragX = Float.NaN;
   private float lastDragScaleY = 1f;
 
@@ -106,6 +108,7 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
   private int[] pixels;
   private int[] scratch;
   private boolean glassEnabled;
+  private boolean samplingPaused;
   private boolean frosted;
   private boolean dark;
   private boolean motionEnabled = true;
@@ -212,6 +215,23 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
     invalidate();
   }
 
+  public void setSelectionMotion(String phase) {
+    boolean tracking = "dragging".equals(phase) || "settling".equals(phase);
+    boolean settling = "settling".equals(phase);
+    if (trackingSelection == tracking && settlingSelection == settling) return;
+    if (slotAnimator != null) {
+      slotAnimator.cancel();
+      slotAnimator = null;
+    }
+    // 跟手到归位始终只读同一个位移动画，缩放先到 1 也不能提前切回标签座标。
+    animatedSlot = activeIndex;
+    slideLift = slideVelocityFlow = 0f;
+    if (settlingSelection && !settling) requestImmediateWindowBackdropRefresh();
+    trackingSelection = tracking;
+    settlingSelection = settling;
+    invalidate();
+  }
+
   public void setTabCount(int value) {
     int safe = Math.max(1, value);
     if (tabCount == safe) return;
@@ -268,15 +288,14 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
     activeIndex = nextIndex;
     if (selectionEnabled) {
       fgLayerDirty = true;
-      requestImmediateWindowBackdropRefresh();
+      if (!trackingSelection) requestImmediateWindowBackdropRefresh();
     }
 
     if (slotAnimator != null) {
       slotAnimator.cancel();
       slotAnimator = null;
     }
-    boolean isDragging = selectionView != null && selectionView.getScaleY() > 1.005f;
-    if (!motionEnabled || prevIndex < 0 || Float.isNaN(animatedSlot) || isDragging) {
+    if (!motionEnabled || prevIndex < 0 || Float.isNaN(animatedSlot) || trackingSelection) {
       animatedSlot = nextIndex;
       slideLift = 0f;
       slideVelocityFlow = 0f;
@@ -318,6 +337,15 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
   }
 
   public void setFrosted(boolean value) { if (frosted == value) return; frosted = value; softBackdropDirty = true; invalidate(); }
+  public void setSamplingPaused(boolean value) {
+    if (samplingPaused == value) return;
+    samplingPaused = value;
+    if (!value) {
+      lastCapture = sharedCaptureTime;
+      invalidate();
+    }
+  }
+
   public void setGlassEnabled(boolean value) {
     if (glassEnabled == value) return;
     glassEnabled = value;
@@ -495,7 +523,7 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
     int uRight = clampedReqR;
     int uBottom = clampedReqB;
     for (GlassView view : ACTIVE_VIEWS.keySet()) {
-      if (view == null || !view.glassEnabled || !view.isShown() || view.getWindowVisibility() != VISIBLE
+      if (view == null || view.samplingPaused || !view.glassEnabled || !view.isShown() || view.getWindowVisibility() != VISIBLE
           || view.getWidth() <= 0 || view.getHeight() <= 0 || view.getRootView() != root) {
         continue;
       }
@@ -571,6 +599,7 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
   }
 
   @Override public boolean onPreDraw() {
+    if (samplingPaused || sampling || !isShown() || getWindowVisibility() != VISIBLE || getWidth() == 0 || getHeight() == 0) return true;
     boolean dragMoved = false;
     boolean fgRefreshed = false;
     if (selectionEnabled) {
@@ -580,9 +609,8 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
       if (selectionView != null) {
         float curSY = selectionView.getScaleY();
         float curX = selectionView.getX();
-        boolean dragActive = curSY > 1.005f;
-        if (dragActive || lastDragScaleY > 1.005f) {
-          if (Float.isNaN(lastDragX) || Math.abs(lastDragX - curX) > 0.1f || Math.abs(lastDragScaleY - curSY) > 0.002f) {
+        if (trackingSelection) {
+          if (Float.isNaN(lastDragX) || Math.abs(lastDragX - curX) > 0.1f || Math.abs(lastDragScaleY - curSY) > 0.0005f) {
             lastDragX = curX;
             lastDragScaleY = curSY;
             dragMoved = true;
@@ -594,7 +622,7 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
       }
     }
 
-    if (!glassEnabled || sampling || !isShown() || getWindowVisibility() != VISIBLE || getWidth() == 0 || getHeight() == 0) {
+    if (!glassEnabled) {
       if (dragMoved || fgRefreshed) invalidate();
       return true;
     }
@@ -602,6 +630,15 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
     if (root == null || root.getWidth() == 0 || root.getHeight() == 0) {
       if (dragMoved || fgRefreshed) invalidate();
       return true;
+    }
+    // 切页与胶囊归位重合时复用上一张玻璃纹理，底栏和迷你播放器共用同一采样窗口。
+    if (getFrontBackdrop() != null) {
+      for (GlassView view : ACTIVE_VIEWS.keySet()) {
+        if (view != null && view.settlingSelection && view.isShown() && view.getRootView() == root) {
+          if (dragMoved || fgRefreshed) invalidate();
+          return true;
+        }
+      }
     }
     long now = SystemClock.uptimeMillis();
     long effectiveInterval = Math.max(captureInterval, sharedFrameIntervalMs);
@@ -732,7 +769,7 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
   private boolean updateSelectionBounds(float density) {
     if (!selectionEnabled || getWidth() <= 0 || getHeight() <= 0) return false;
     float minInset = 1.0f * density;
-    boolean dragActive = selectionView != null && selectionView.getWidth() > 0 && selectionView.getScaleY() > 1.005f;
+    boolean dragActive = trackingSelection && selectionView != null && selectionView.getWidth() > 0;
     if (dragActive) {
       float w = selectionView.getWidth(), h = selectionView.getHeight();
       float sx = selectionView.getScaleX(), sy = selectionView.getScaleY();

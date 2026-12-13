@@ -1,11 +1,10 @@
 const assert = require('node:assert/strict')
 const { load } = require('./verify-account-playlists.cjs')
 const state = { historyList: [] }
-const setting = { setting: { 'search.isShowHistorySearch': false } }
 let persisted = []
 const actions = load('store/search/action.ts', { './state': { default: state } })
 const history = load('core/search/search.ts', {
-  '@/store/search/state': { default: state }, '@/store/search/action': actions, '@/store/setting/state': { default: setting },
+  '@/store/search/state': { default: state }, '@/store/search/action': actions,
   '@/utils/data': { getSearchHistory: async () => persisted.slice(), saveSearchHistory: async list => { persisted = list.slice() } },
 })
 const hotState = { sources: ['tx', 'wy', 'all'], sourceList: {} }
@@ -19,9 +18,9 @@ const hot = load('core/hotSearch.ts', {
   } },
 }, { setTimeout: callback => setTimeout(callback, 10) })
 async function main() {
-  await history.addHistoryWord('不应记录')
+  // 搜索历史固定开启：空词不记录，其余都记录
+  await history.addHistoryWord('')
   assert.equal(persisted.length, 0)
-  setting.setting['search.isShowHistorySearch'] = true
   await history.addHistoryWord('晴天')
   await history.addHistoryWord('夜曲')
   await history.addHistoryWord('晴天')
@@ -37,6 +36,6 @@ async function main() {
   hotActions.default.clearList('all')
   assert.equal((await hot.getList('all')).join(','), '热门2', '聚合刷新同时清除子平台缓存')
   assert.equal((await hot.getList('kw')).length, 0, '不支持热搜的平台安全返回')
-  console.log('PASS: history recording preference, persistence, deduplication, deletion; hot-search timeout isolation and aggregate refresh')
+  console.log('PASS: history always recorded (empty ignored), persistence, deduplication, deletion; hot-search timeout isolation and aggregate refresh')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

@@ -16,15 +16,10 @@ export default memo(() => {
   const t = useI18n()
 
   return (
-    <Section title={t('setting_player')}>
-      <PlayerStyleSelector />
-      <PlayHighQuality />
-      <PlaybackFallback />
-      <IsStartupAutoPlay />
-      <IsStartupPushPlayDetailScreen />
-      <IsSavePlayTime />
-      <IsAutoCleanPlayedList />
-      <MaxCache />
-    </Section>
+    <>
+      <Section><PlayerStyleSelector /></Section>
+      <Section title={t('setting_group_quality')}><PlayHighQuality /><PlaybackFallback /><MaxCache /></Section>
+      <Section title={t('setting_group_startup')}><IsStartupAutoPlay /><IsStartupPushPlayDetailScreen /><IsSavePlayTime /><IsAutoCleanPlayedList /></Section>
+    </>
   )
 })

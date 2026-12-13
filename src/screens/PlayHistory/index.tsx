@@ -9,7 +9,7 @@ import Input from '@/components/common/Input'
 import { Icon } from '@/components/common/Icon'
 import TrackArtwork from '@/components/TrackArtwork'
 import SourceLogo from '@/components/SourceLogo'
-import PlayerBar from '@/components/player/PlayerBar'
+import FloatingPlayerDock, { DockSpacer } from '@/components/player/FloatingPlayerDock'
 import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
 import MusicAddModal, { type MusicAddModalType } from '@/components/MusicAddModal'
 import SongMenuSheet, { type SongMenuActionItem } from '@/components/SongMenuSheet'
@@ -134,7 +134,7 @@ export default ({ componentId }: { componentId: string }) => {
       </View>
     </View>
 
-    <View style={styles.contentWrap}>
+    <FloatingPlayerDock><View style={styles.contentWrap}>
       {entries.length > 0 ? <View style={styles.toolbar}>
         <View
           accessibilityRole="tablist"
@@ -184,6 +184,7 @@ export default ({ componentId }: { componentId: string }) => {
         key={ranked ? 'ranked' : 'recent'}
         keyExtractor={item => item.key}
         contentContainerStyle={[styles.listContent, !rows.length && styles.emptyContainer]}
+        ListFooterComponent={DockSpacer}
         ListEmptyComponent={<View style={styles.empty}>
           <View style={[styles.emptyIconWrap, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
             <Icon name={filtered && entries.length ? 'search-2' : 'music_time'} size={28} color={theme['q-accent-text']} />
@@ -244,8 +245,7 @@ export default ({ componentId }: { componentId: string }) => {
           </View>
         }}
       />
-    </View>
-    <PlayerBar />
+    </View></FloatingPlayerDock>
     <MusicAddModal ref={addRef} />
     <SongMenuSheet
       visible={menuVisible}

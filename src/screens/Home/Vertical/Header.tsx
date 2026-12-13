@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Animated, Easing, Image, StyleSheet, View } from 'react-native'
+import { Animated, Easing, StyleSheet, View } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
 import Button from '@/components/common/Button'
@@ -40,8 +40,7 @@ const HeaderContent = () => {
   const t = useI18n()
   const motion = useMotion()
   const section = useSettingSection()
-  const secondary = activeId == 'download' || activeId == 'nav_setting'
-  const titleText = t(activeId == 'nav_setting' && section != 'overview' ? `setting_${section}` : activeId == 'nav_love' ? 'mobile_library' : activeId)
+  const titleText = t(activeId == 'nav_setting' && section != 'overview' ? `setting_${section}` : activeId)
   const titleAnim = useRef(new Animated.Value(1)).current
   const mountedRef = useRef(false)
 
@@ -86,9 +85,7 @@ const HeaderContent = () => {
       }}
     >
       <View style={{ ...styles.container, height: HEADER_CONTENT_HEIGHT }}>
-        {secondary
-          ? <Button pressScale={0.92} accessibilityLabel={t('back')} style={styles.action} onPress={handleBack}><Icon name="chevron-left" rawSize={22} color={theme['q-text-primary']} /></Button>
-          : <Image source={require('../../../resources/images/q-music.png')} style={styles.logo} />}
+        <Button pressScale={0.92} accessibilityLabel={t('back')} style={styles.action} onPress={handleBack}><Icon name="chevron-left" rawSize={22} color={theme['q-text-primary']} /></Button>
         <Animated.View
           style={[
             styles.titleContainer,
@@ -107,7 +104,6 @@ const HeaderContent = () => {
             {titleText}
           </Text>
         </Animated.View>
-        {activeId == 'nav_love' && <Button pressScale={0.92} accessibilityLabel={t('nav_setting')} style={styles.action} onPress={() => { setNavActiveId('nav_setting') }}><Icon name="setting" rawSize={22} color={theme['q-text-primary']} /></Button>}
       </View>
     </View>
   )
@@ -127,12 +123,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-  },
-  logo: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    marginRight: 10,
   },
   titleContainer: {
     flex: 1,

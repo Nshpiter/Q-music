@@ -1,16 +1,12 @@
 import { useState } from 'react'
 
-import { View } from 'react-native'
-import { useTheme } from '@/store/theme/hook'
-import Text from '@/components/common/Text'
 import { useSettingValue } from '@/store/setting/hook'
-import Slider, { type SliderProps } from '@/components/common/Slider'
+import { type SliderProps } from '@/components/common/Slider'
+import SliderRow from './SliderRow'
 import { updateSetting } from '@/core/common'
 import { useI18n } from '@/lang'
-import styles from './style'
 import { setPlaybackRate, updateMetaData } from '@/plugins/player'
 import { setPlaybackRate as setLyricPlaybackRate } from '@/core/lyric'
-import ButtonPrimary from '@/components/common/ButtonPrimary'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 
@@ -18,7 +14,6 @@ const MIN_VALUE = 60
 const MAX_VALUE = 200
 
 export default () => {
-  const theme = useTheme()
   const playbackRate = Math.trunc(useSettingValue('player.playbackRate') * 100)
   const [sliderSize, setSliderSize] = useState(playbackRate)
   const [isSliding, setSliding] = useState(false)
@@ -52,22 +47,19 @@ export default () => {
   }
 
   return (
-    <View style={styles.container}>
-      <Text>{t('play_detail_setting_playback_rate')}</Text>
-      <View style={styles.content}>
-        <Text style={styles.label} color={theme['c-font-label']}>{`${((isSliding ? sliderSize : playbackRate) / 100).toFixed(2)}x`}</Text>
-        <Slider
-          minimumValue={MIN_VALUE}
-          maximumValue={MAX_VALUE}
-          onSlidingComplete={handleSlidingComplete}
-          onValueChange={handleValueChange}
-          onSlidingStart={handleSlidingStart}
-          step={1}
-          value={playbackRate}
-        />
-      </View>
-      <ButtonPrimary onPress={handleReset}>{t('play_detail_setting_playback_rate_reset')}</ButtonPrimary>
-    </View>
+    <SliderRow
+      label={t('play_detail_setting_playback_rate')}
+      display={`${((isSliding ? sliderSize : playbackRate) / 100).toFixed(2)}x`}
+      // 只有偏离 1.0x 时才给出重置，常态下不占位置
+      action={playbackRate == 100 && !isSliding ? undefined : { label: t('play_detail_setting_playback_rate_reset'), onPress: handleReset }}
+      minimumValue={MIN_VALUE}
+      maximumValue={MAX_VALUE}
+      onSlidingComplete={handleSlidingComplete}
+      onValueChange={handleValueChange}
+      onSlidingStart={handleSlidingStart}
+      step={1}
+      value={playbackRate}
+    />
   )
 }
 

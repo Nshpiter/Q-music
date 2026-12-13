@@ -62,6 +62,16 @@ test('跨平台回退优先尝试已登录音乐账号的平台，并保持多�
   )
 })
 
+test('实测音质只用于揭露虚标降级，不把平台 SQ 档位的 24-bit FLAC 抬成 Hi-Res（#61）', () => {
+  const { reconcileProbedQuality } = streamProbe
+  assert.equal(reconcileProbedQuality('flac24bit', 'flac'), 'flac')
+  assert.equal(reconcileProbedQuality('flac24bit', 'flac24bit'), 'flac24bit')
+  assert.equal(reconcileProbedQuality('128k', 'flac'), '128k')
+  assert.equal(reconcileProbedQuality('wav', 'flac'), 'wav')
+  assert.equal(reconcileProbedQuality('flac24bit', null), 'flac24bit')
+  assert.equal(reconcileProbedQuality('flac', '320k'), '320k')
+})
+
 test('二进制音频流嗅探可精确区分 16-bit/24-bit FLAC、WAV 与伪无损 MP3，且对忽略 Range 的大流立即中止下载', async() => {
   const flac16 = new Uint8Array(42)
   flac16.set([0x66, 0x4c, 0x61, 0x43, 0x00, 0x00, 0x00, 0x22], 0)

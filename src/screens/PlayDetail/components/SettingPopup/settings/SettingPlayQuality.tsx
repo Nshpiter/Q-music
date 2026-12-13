@@ -12,7 +12,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { useStatus, useUserApiList } from '@/store/userApi'
 import Button from '@/components/common/Button'
-import { QUALITY_SHORT_LABELS } from '../../PlaybackQualityBadge'
+import { getQualityLabel } from '../../PlaybackQualityBadge'
 
 const QUALITY_INFO: Partial<Record<LX.Quality, { name: 'standard' | 'high' | 'lossless' | 'hires', desc: string }>> = {
   '128k': { name: 'standard', desc: '128 kbps' },
@@ -35,7 +35,8 @@ export default memo(() => {
   const t = useI18n()
   const currentMusic = playMusicInfo.musicInfo
   const isCurrentTrack = Boolean(currentMusic && playerMusicInfo.id == currentMusic.id)
-  const reported = isCurrentTrack ? playerMusicInfo.requestedQuality ?? playerMusicInfo.quality : null
+  // 高亮以实际播放档位为准，与播放页音质徽标保持一致；未解析出实际档位时再回退到请求档位（#61）。
+  const reported = isCurrentTrack ? playerMusicInfo.quality ?? playerMusicInfo.requestedQuality : null
   const onlineMusic = currentMusic && !('progress' in currentMusic) && currentMusic.source != 'local'
     ? currentMusic
     : null
@@ -143,8 +144,8 @@ export default memo(() => {
     }
     if (initialRequested && actualQuality && initialRequested !== actualQuality) {
       lines.push(t('play_detail_quality_route_downgraded', {
-        requested: QUALITY_SHORT_LABELS[initialRequested] ?? initialRequested.toUpperCase(),
-        actual: QUALITY_SHORT_LABELS[actualQuality] ?? actualQuality.toUpperCase(),
+        requested: getQualityLabel(t, initialRequested),
+        actual: getQualityLabel(t, actualQuality),
       }))
     }
     if (streamSpec) {

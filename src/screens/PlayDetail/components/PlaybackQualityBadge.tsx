@@ -6,6 +6,7 @@ import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
 import { usePlayMusicInfo, usePlayerMusicInfo } from '@/store/player/hook'
 import { useTheme } from '@/store/theme/hook'
+import { useI18n } from '@/lang'
 
 const SOURCE_LABELS: Record<string, string> = {
   tx: 'TX',
@@ -16,19 +17,25 @@ const SOURCE_LABELS: Record<string, string> = {
   bi: 'B站',
 }
 
-export const QUALITY_SHORT_LABELS: Record<LX.Quality, string> = {
-  flac24bit: 'Hi-Res',
-  flac: 'SQ',
-  '320k': 'HQ',
-  '192k': '192K',
-  '128k': '128K',
-  ape: 'APE',
-  wav: 'WAV',
+// 徽标与音质面板使用同一套叫法（标准 / 高品质 / 无损 / Hi-Res），不再显示 SQ、HQ 等平台术语。
+const QUALITY_NAME_KEYS: Partial<Record<LX.Quality, 'standard' | 'high' | 'lossless' | 'hires'>> = {
+  '128k': 'standard',
+  '320k': 'high',
+  flac: 'lossless',
+  ape: 'lossless',
+  wav: 'lossless',
+  flac24bit: 'hires',
+}
+
+export const getQualityLabel = (t: ReturnType<typeof useI18n>, quality: LX.Quality): string => {
+  const key = QUALITY_NAME_KEYS[quality]
+  return key ? t(`play_detail_quality_${key}`) : quality.toUpperCase()
 }
 
 // 播放页展示当前实际音源与真实音质徽标（如 TX → WY SQ），支持点击直接查看线路与实测音频规格。
 export default memo(({ compact = false, onPress }: { compact?: boolean, onPress?: () => void }) => {
   const theme = useTheme()
+  const t = useI18n()
   const playMusicInfo = usePlayMusicInfo()
   const playerMusicInfo = usePlayerMusicInfo()
 
@@ -45,13 +52,14 @@ export default memo(({ compact = false, onPress }: { compact?: boolean, onPress?
   const reqLabel = SOURCE_LABELS[requestedSource] ?? requestedSource.toUpperCase()
   const resLabel = SOURCE_LABELS[resolvedSource] ?? resolvedSource.toUpperCase()
   const sourceLabel = resolvedSource != requestedSource ? `${reqLabel}→${resLabel}` : resLabel
+  const qualityLabel = quality ? getQualityLabel(t, quality) : ''
 
   const content = (
     <View style={compact ? styles.compact : styles.container}>
       <Text size={10} color={theme['q-accent-text']} style={styles.source}>
         {sourceLabel}
       </Text>
-      {quality ? <Badge type="normal">{QUALITY_SHORT_LABELS[quality]}</Badge> : null}
+      {qualityLabel ? <Badge type="normal">{qualityLabel}</Badge> : null}
     </View>
   )
 
@@ -59,7 +67,7 @@ export default memo(({ compact = false, onPress }: { compact?: boolean, onPress?
   return (
     <Button
       accessibilityRole="button"
-      accessibilityLabel={`${sourceLabel} ${quality ? QUALITY_SHORT_LABELS[quality] : ''}`.trim()}
+      accessibilityLabel={`${sourceLabel} ${qualityLabel}`.trim()}
       hitSlop={{ top: 8, bottom: 8, left: 4, right: 6 }}
       onPress={onPress}
       style={styles.touchWrap}

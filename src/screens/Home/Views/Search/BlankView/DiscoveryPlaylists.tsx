@@ -43,7 +43,9 @@ export default ({ provider }: { provider: DiscoveryProvider }) => {
     return () => { active = false }
   }, [provider, choice, page, retry])
   const cardWidth = width >= 560 ? 168 : 140
-  const prevDisabled = loading || (page == 1 && offset == 0)
+  // 第一批时不显示“上一批”，避免一个常驻的灰色按钮挤占标题空间。
+  const atFirstBatch = page == 1 && offset == 0
+  const prevDisabled = loading || atFirstBatch
   const nextDisabled = loading || (!hasNext && offset + 6 >= list.length)
   const open = (item: DiscoveryPlaylist) => {
     if (!commonState.componentIds.home || Date.now() - lastOpen.current < 800) return
@@ -58,7 +60,7 @@ export default ({ provider }: { provider: DiscoveryProvider }) => {
           <Text size={12} color={theme['q-text-secondary']} numberOfLines={1}>{t('discovery_collections_hint')}</Text>
         </View>
         <View style={[styles.paging, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
-          <Button
+          {atFirstBatch ? null : <><Button
             disabled={prevDisabled}
             accessibilityLabel={t('discovery_previous')}
             style={[styles.prevButton, prevDisabled && styles.pageButtonDisabled]}
@@ -66,7 +68,7 @@ export default ({ provider }: { provider: DiscoveryProvider }) => {
           >
             <Icon accessible={false} name="chevron-left" rawSize={14} color={theme['q-text-primary']} />
           </Button>
-          <View style={[styles.pageDivider, { backgroundColor: theme['q-outline'] }]} />
+          <View style={[styles.pageDivider, { backgroundColor: theme['q-outline'] }]} /></>}
           <Button
             disabled={nextDisabled}
             accessibilityLabel={`${t('daily_shuffle')} · ${t('discovery_next')}`}
@@ -142,6 +144,8 @@ export default ({ provider }: { provider: DiscoveryProvider }) => {
               <Button
                 key={`${item.source}:${item.id}`}
                 accessibilityLabel={`${t('discovery_playlist')} · ${item.name}`}
+                pressScale={0.97}
+                ripple={null}
                 style={[styles.card, { width: cardWidth }]}
                 onPress={() => { open(item) }}
               >
@@ -202,7 +206,8 @@ const styles = createStyle({
     borderWidth: StyleSheet.hairlineWidth,
   },
   carousel: { gap: 12, paddingTop: 2, paddingBottom: 4 },
-  card: { borderRadius: 16, paddingBottom: 2, overflow: 'hidden' },
+  // Button 恒定 overflow:hidden，卡片若带圆角会裁掉左下角作者行首字；圆角只交给封面，按压仅用缩放反馈
+  card: { borderRadius: 0, paddingBottom: 2 },
   coverFrame: {
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,

@@ -82,7 +82,7 @@ test('发现子栏目切换不广播全局切页通知，我的页不重复罗�
   assert.equal(discoverSrc.includes('navActiveIdUpdated'), false, 'Discover sub-tabs must not broadcast global navActiveIdUpdated')
 
   const meSrc = fs.readFileSync(path.join(__dirname, '../src/screens/Home/Views/Me/index.tsx'), 'utf8')
-  assert.equal(meSrc.includes('list_name_love'), true)
+  assert.equal(meSrc.includes('list_name_love'), false)
   assert.equal(meSrc.includes('play_history_title'), true)
   assert.equal(meSrc.includes('DownloadEntry'), true)
   assert.equal(meSrc.includes('nav_setting'), true)
@@ -101,8 +101,17 @@ test('发现子栏目切换不广播全局切页通知，我的页不重复罗�
   const pagerKeys = Array.from(mainSrc.matchAll(/key="(nav_[a-z]+)"/g), m => m[1])
   assert.deepEqual(pagerKeys, ['nav_discover', 'nav_search', 'nav_songlist', 'nav_love'], 'PagerView order must match BottomNav order')
 
-  assert.equal(discoverSrc.includes('requestSearchFocus'), true, 'Discover header must provide direct search entry that focuses Search')
-  assert.equal(discoverSrc.includes('SourceSelector'), true, 'Discover header search bar must include left platform SourceSelector aligned with Search')
+  // 发现页保留顶部搜索栏：音源选择 + 搜索入口 + 听歌识曲。
+  assert.equal(discoverSrc.includes('requestSearchFocus'), true)
+  assert.equal(discoverSrc.includes('SourceSelector'), true)
+  assert.equal(discoverSrc.includes('MusicRecognition'), true)
+  assert.match(discoverSrc, /requestSearch\(\{ keyword: trimmed/)
+  const dragMove = bottomNavSrc.slice(bottomNavSrc.indexOf('const applyDragPosition'), bottomNavSrc.indexOf('const activateDrag'))
+  assert.match(dragMove, /setPreviewSlot\(slot\)/)
+  assert.doesNotMatch(dragMove, /setNavActiveId/)
+  assert.match(bottomNavSrc, /if \(commit && finalSlot != indexRef.current\)/)
+  assert.match(bottomNavSrc, /onPanResponderTerminate: .*finishTouch\(false\)/)
+  assert.match(bottomNavSrc, /onPanResponderRelease: .*finishTouch\(true, event\)/)
   assert.equal(meSrc.includes('pushMusicAccountScreen'), true, 'Me tab must provide direct 3-platform account login cards')
   assert.equal(homeShellSrc.includes('restingMain.height - dockHeight'), true, 'Mobile dock must anchor to resting height to avoid adjustResize keyboard flash')
 
