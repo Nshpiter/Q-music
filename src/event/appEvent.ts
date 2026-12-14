@@ -90,8 +90,8 @@ export class AppEvent extends Event {
     this.emit('playerPlaying')
   }
 
-  playerPause() {
-    this.emit('playerPause')
+  playerPause(interrupted = false) {
+    this.emit('playerPause', interrupted)
   }
 
   // playerStop() {
@@ -110,8 +110,12 @@ export class AppEvent extends Event {
   //   this.emit('playerLoadeddata')
   // }
 
-  playerLoadstart() {
-    this.emit('playerLoadstart')
+  playerResourceRetained(isCurrent: () => boolean) {
+    this.emit('playerResourceRetained', isCurrent)
+  }
+
+  playerLoadstart(isCurrent?: () => boolean) {
+    this.emit('playerLoadstart', isCurrent)
   }
 
   // playerCanplay() {

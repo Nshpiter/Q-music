@@ -36,7 +36,9 @@ test('安卓多选下一首保持选择顺序，回听中先插播，再回到�
       '@/store/player/state': { default: state },
       '@/store/setting/state': { default: { setting: {} } },
       '@/utils/tools': { debounceBackgroundTimer: () => noop },
-      '@/plugins/player': { isInitialized: () => true, setStop: noop },
+      '@/utils/message': { requestMsg: { timeout: 'timeout' } },
+      '@/utils/musicRequest': { withMusicRequestTimeout: async promise => promise },
+      '@/plugins/player': { isInitialized: () => true, setStop: async() => {} },
     }, globals)
     const actions = loadAndroid(source, { '@/core/player/tempPlayList': queue })
     queue.addTempPlayList([{ musicInfo: song('later'), listId: 'mylist' }])

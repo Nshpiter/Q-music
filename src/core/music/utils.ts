@@ -1,5 +1,5 @@
 import { orderFallbackCandidates, resolveQualityFirst, resolveWithSlowBackup } from '@/utils/playbackPolicy'
-import { resolveCustomMusicUrl } from './userApiFallback'
+import { isFailedPlaybackUrl, resolveCustomMusicUrl } from './userApiFallback'
 import type { UserApiProviderScope } from '@/utils/userApiFallback'
 import musicSdk, { findMusic } from '@/utils/musicSdk'
 import {
@@ -12,14 +12,16 @@ import { langS2T, toNewMusicInfo, toOldMusicInfo } from '@/utils'
 import { assertApiSupport } from '@/utils/tools'
 import settingState from '@/store/setting/state'
 import { requestMsg } from '@/utils/message'
-import BackgroundTimer from 'react-native-background-timer'
+import { withMusicRequestTimeout as withTimeout } from '@/utils/musicRequest'
 import { apis } from '@/utils/musicSdk/api-source'
 import * as officialModule from './official'
 import { createSourceMemory, getSourceMemoryKey } from './sourceMemory'
 const { getOfficialMusicUrl } = officialModule
 
 
-const getOtherSourcePromises = new Map()
+const URL_TIMEOUT_MS = 12_000
+const METADATA_TIMEOUT_MS = 1_500
+const getOtherSourcePromises = new Map<string, Promise<LX.Music.MusicInfoOnline[]>>()
 export const existTimeExp = /\[\d{1,2}:.*\d{1,4}\]/
 // 换源搜索结果与自动换源命中的歌曲只在本次运行内记忆，不写入歌单（自动匹配的版本可能不准）。
 const OTHER_SOURCE_CACHE_LIMIT = 50
@@ -32,7 +34,8 @@ export const getRememberedSource = (musicInfo: LX.Music.MusicInfoOnline): LX.Mus
   return resolvedSourceMemory.get(getSourceMemoryKey(musicInfo))
 }
 
-export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false): Promise<LX.Music.MusicInfoOnline[]> => {
+export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false, signal?: AbortSignal): Promise<LX.Music.MusicInfoOnline[]> => {
+  if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
   // if (!isRefresh) {
   //   const cachedInfo = await getOtherSourceFromStore(musicInfo.id)
   //   if (cachedInfo.length) return cachedInfo
@@ -64,30 +67,21 @@ export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.
       interval: musicInfo.interval ?? '',
     }
   }
-  const cached = otherSourceCache.get(key)
+  key = JSON.stringify([key, searchMusicInfo.name, searchMusicInfo.singer, searchMusicInfo.albumName, searchMusicInfo.interval])
+  const cached = !isRefresh && otherSourceCache.get(key)
   if (cached) return cached
-  if (getOtherSourcePromises.has(key)) return getOtherSourcePromises.get(key)
-
-  const promise = new Promise<LX.Music.MusicInfoOnline[]>((resolve, reject) => {
-    let timeout: null | number = BackgroundTimer.setTimeout(() => {
-      timeout = null
-      reject(new Error('find music timeout'))
-    }, 12_000)
-    findMusic(searchMusicInfo).then((otherSource) => {
-      const source = otherSource.map(toNewMusicInfo) as LX.Music.MusicInfoOnline[]
-      otherSourceCache.set(key, source)
-      resolve(source)
-    }).catch(reject).finally(() => {
-      if (timeout) BackgroundTimer.clearTimeout(timeout)
-    })
-  }).then((otherSource) => {
-    // if (otherSource.length) void saveOtherSourceFromStore(musicInfo.id, otherSource)
-    return otherSource
-  }).finally(() => {
-    if (getOtherSourcePromises.has(key)) getOtherSourcePromises.delete(key)
-  })
-  getOtherSourcePromises.set(key, promise)
-  return promise
+  let pending = getOtherSourcePromises.get(key)
+  if (!pending) {
+    pending = withTimeout(findMusic(searchMusicInfo), URL_TIMEOUT_MS, 'find music timeout').then(items => {
+      const source = items.map(toNewMusicInfo) as LX.Music.MusicInfoOnline[]
+      if (source.length) otherSourceCache.set(key, source)
+      else otherSourceCache.delete(key)
+      return source
+    }).finally(() => { getOtherSourcePromises.delete(key) })
+    getOtherSourcePromises.set(key, pending)
+  }
+  // 封面和播放可能共享搜索，只取消当前调用者的等待。
+  return signal ? withTimeout(pending, URL_TIMEOUT_MS, requestMsg.timeout, { signal }) : pending
 }
 
 
@@ -168,30 +162,27 @@ export const getCachedLyricInfo = async(musicInfo: LX.Music.MusicInfo): Promise<
   return null
 }
 
-export const getOnlineOtherSourceMusicUrlByLocal = async(musicInfo: LX.Music.MusicInfoLocal, isRefresh: boolean): Promise<{
+export const getOnlineOtherSourceMusicUrlByLocal = async(musicInfo: LX.Music.MusicInfoLocal, isRefresh: boolean, signal?: AbortSignal): Promise<{
   url: string
   quality: LX.Quality
   isFromCache: boolean
   providerId?: string
 }> => {
-  if (isCustomApiSource()) return resolveCustomMusicUrl(musicInfo, '128k', isRefresh)
-  if (!await global.lx.apiInitPromise[0]) throw new Error('source init failed')
-
+  if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
   const quality = '128k'
-
-  const cachedUrl = await getStoreMusicUrl(musicInfo, quality)
-  if (cachedUrl && !isRefresh) return { url: cachedUrl, quality, isFromCache: true }
-
-  let reqPromise
-  try {
-    reqPromise = apis('local').getMusicUrl(toOldMusicInfo(musicInfo), null).promise
-  } catch (err: any) {
-    reqPromise = Promise.reject(err)
+  if (isCustomApiSource()) return resolveCustomMusicUrl(musicInfo, quality, isRefresh, signal)
+  if (!await withTimeout(global.lx.apiInitPromise[0], URL_TIMEOUT_MS, requestMsg.timeout, { signal })) throw new Error('source init failed')
+  if (!isRefresh) {
+    const cachedUrl = await withTimeout(getStoreMusicUrl(musicInfo, quality), METADATA_TIMEOUT_MS, requestMsg.timeout, { signal }).catch(() => '')
+    if (cachedUrl && !isFailedPlaybackUrl(cachedUrl)) return { url: cachedUrl, quality, isFromCache: true }
   }
-
-  return reqPromise.then(({ url }: { url: string }) => {
-    return { url, quality, isFromCache: false }
+  if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
+  const request = apis('local').getMusicUrl(toOldMusicInfo(musicInfo), null)
+  const { url } = await withTimeout(request.promise as Promise<{ url: string }>, URL_TIMEOUT_MS, requestMsg.timeout, {
+    signal, onCancel: () => { request.canceleFn?.() },
   })
+  if (!url?.trim() || isFailedPlaybackUrl(url)) throw new Error(requestMsg.unachievable)
+  return { url, quality, isFromCache: false }
 }
 
 export const getOnlineOtherSourceLyricByLocal = async(musicInfo: LX.Music.MusicInfoLocal, isRefresh: boolean): Promise<{
@@ -275,26 +266,32 @@ export const getPlayQuality = (highQuality: LX.Quality, musicInfo: LX.Music.Musi
 const getApiMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, isRefresh: boolean, signal?: AbortSignal, providerScope: UserApiProviderScope = 'all', allowQualityFallback = settingState.setting['player.autoQualityFallback']) => {
   if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
   if (isCustomApiSource()) return resolveCustomMusicUrl(musicInfo, quality, isRefresh, signal, providerScope, allowQualityFallback)
-  if (!await global.lx.apiInitPromise[0]) throw new Error('source init failed')
+  if (!await withTimeout(global.lx.apiInitPromise[0], URL_TIMEOUT_MS, requestMsg.timeout, { signal })) throw new Error('source init failed')
   if (!assertApiSupport(musicInfo.source)) throw new Error('source not supported by current API')
 
   let lastError: unknown
   for (const targetQuality of (allowQualityFallback ? getPlayQualityCandidates(quality, musicInfo) : [quality])) {
-    if (!isCustomApiSource()) {
-      const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
-      if (cachedUrl && !isRefresh) {
+    if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
+    if (!isRefresh) {
+      const cachedUrl = await withTimeout(getStoreMusicUrl(musicInfo, targetQuality), METADATA_TIMEOUT_MS, requestMsg.timeout, { signal }).catch(() => '')
+      if (cachedUrl && !isFailedPlaybackUrl(cachedUrl)) {
         return { url: cachedUrl, quality: targetQuality, isFromCache: true }
       }
     }
 
     try {
-      const { url, type } = await musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality).promise as { url: string, type: LX.Quality }
+      if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
+      const request = musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality)
+      const { url, type } = await withTimeout(request.promise as Promise<{ url: string, type: LX.Quality }>, URL_TIMEOUT_MS, requestMsg.timeout, {
+        signal, onCancel: () => { request.canceleFn?.() },
+      })
       if (!allowQualityFallback && type != quality) throw new Error('requested quality unavailable')
-      if (!url?.trim()) throw new Error('empty music URL')
+      if (!url?.trim() || isFailedPlaybackUrl(url)) throw new Error(requestMsg.unachievable)
       return { url, quality: type, isFromCache: false }
     } catch (error: any) {
       if (error.message == requestMsg.tooManyRequests) throw error
-      lastError = error
+      if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
+      lastError = error.message == requestMsg.cancelRequest ? new Error(requestMsg.unachievable) : error
       console.warn('[music] API quality unavailable', musicInfo.source, targetQuality, error)
     }
   }
@@ -303,17 +300,12 @@ const getApiMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Qu
 
 const getOfficialMusicUrlWithSignal = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, isRefresh: boolean, signal?: AbortSignal, allowQualityFallback = settingState.setting['player.autoQualityFallback']) => {
   if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
-  if (!signal) return getOfficialMusicUrl(musicInfo, quality, isRefresh, allowQualityFallback)
-  let cancel!: () => void
-  const cancelled = new Promise<never>((resolve, reject) => {
-    cancel = () => { reject(new Error(requestMsg.cancelRequest)) }
-    signal.addEventListener('abort', cancel, { once: true })
-  })
   try {
-    // 官方接口可能仍在返回；取消播放后不能采用旧结果，也不能继续启动备用源。
-    return await Promise.race([getOfficialMusicUrl(musicInfo, quality, isRefresh, allowQualityFallback), cancelled])
-  } finally {
-    signal.removeEventListener('abort', cancel)
+    const result = await withTimeout(getOfficialMusicUrl(musicInfo, quality, isRefresh, allowQualityFallback), URL_TIMEOUT_MS, requestMsg.timeout, { signal })
+    return result?.url && !isFailedPlaybackUrl(result.url) ? result : null
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return null
   }
 }
 
@@ -367,7 +359,7 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
   let lastError: unknown
   let musicInfo: LX.Music.MusicInfoOnline | undefined
   const connectedSources = !isCustomApiSource() && typeof officialModule.getConnectedOfficialSources === 'function'
-    ? await officialModule.getConnectedOfficialSources().catch(() => [])
+    ? await withTimeout(officialModule.getConnectedOfficialSources(), METADATA_TIMEOUT_MS, requestMsg.timeout, { signal }).catch(() => [])
     : []
   musicInfos = orderFallbackCandidates(musicInfos, settingState.setting['player.fallbackPlatforms'] ?? '', connectedSources)
   while ((musicInfo = musicInfos.shift())) {
@@ -419,7 +411,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
       signal,
       cancelledMessage: requestMsg.cancelRequest,
       original: async target => handleGetOnlineMusicUrl({ musicInfo, quality: target, isRefresh, onToggleSource, onSwitchBackup, allowToggleSource: false, signal, allowQualityFallback: false, exact: true }),
-      alternatives: allowToggleSource ? async() => { onToggleSource(); return getOtherSource(musicInfo) } : async() => [],
+      alternatives: allowToggleSource ? async() => { onToggleSource(); return getOtherSource(musicInfo, isRefresh, signal) } : async() => [],
       fallback: async(items, target) => getOnlineOtherSourceMusicUrl({ musicInfos: items, quality: target, isRefresh, onToggleSource, onSwitchBackup, retryedSource: [musicInfo.source], signal, allowQualityFallback: false }),
     })
   }
@@ -445,7 +437,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
     }
   }
   onToggleSource()
-  const otherSource = await getOtherSource(musicInfo)
+  const otherSource = await getOtherSource(musicInfo, isRefresh, signal)
   if (!otherSource.length) throw routeError
   const toggled = await getOnlineOtherSourceMusicUrl({
     musicInfos: [...otherSource],

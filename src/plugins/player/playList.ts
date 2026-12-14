@@ -160,9 +160,7 @@ export const initTrackInfo = async(musicInfo: LX.Player.PlayMusic, mInfo: LX.Pla
 }
 
 
-const handlePlayMusic = async(musicInfo: LX.Player.PlayMusic, url: string, time: number, isCurrent: () => boolean) => {
-// console.log(tracks, time)
-  const tracks = buildTracks(musicInfo, url)
+const handlePlayMusic = async(tracks: LX.Player.Track[], time: number, isCurrent: () => boolean) => {
   const track = tracks[0]
   // await updateMusicInfo(track)
   const currentTrackIndex = await TrackPlayer.getCurrentTrack()
@@ -209,13 +207,17 @@ const handlePlayMusic = async(musicInfo: LX.Player.PlayMusic, url: string, time:
 }
 let playPromise = Promise.resolve()
 let actionId = Math.random()
+let expectedTrackId: LX.Player.Track['id'] | undefined
+export const isExpectedTrack = (trackId: LX.Player.Track['id'] | undefined) => trackId != null && trackId === expectedTrackId
 export const cancelPlayMusic = () => { actionId = Math.random() }
 export const playMusic = (musicInfo: LX.Player.PlayMusic, url: string, time: number, shouldPlay: () => boolean = () => true) => {
   const id = actionId = Math.random()
+  const tracks = buildTracks(musicInfo, url)
+  expectedTrackId = tracks[0].id
   const isCurrent = () => id == actionId && shouldPlay()
   playPromise = playPromise.catch(() => {}).then(async() => {
     if (!isCurrent()) return
-    await handlePlayMusic(musicInfo, url, time, isCurrent)
+    await handlePlayMusic(tracks, time, isCurrent)
   }).catch(() => {
     if (isCurrent()) global.app_event.playerError()
   })

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const h = require('./verify-account-playlists.cjs')
 
 const alignment = h.load('utils/musicSdk/alignLyricExtras.js', {})
-const load = (file, deps) => h.load(file, { '../alignLyricExtras': alignment, '@/utils/musicSdk/alignLyricExtras': alignment, ...deps })
+const load = (file, deps) => h.load(file, { './userApiFallback': {}, '@/utils/musicRequest': {}, '@/utils/message': {}, '../alignLyricExtras': alignment, '@/utils/musicSdk/alignLyricExtras': alignment, ...deps })
 
 const lines = (text, shift = 0) => Array.from({ length: 5 }, (_, index) => `[00:${String(index * 5 + shift).padStart(2, '0')}.00]${text}`).join('\n')
 let saved

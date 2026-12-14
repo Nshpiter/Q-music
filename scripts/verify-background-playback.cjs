@@ -348,13 +348,15 @@ async function notificationCases() {
   const eventNames = new Proxy({}, { get: (_, key) => key })
   const lyricSync = []
   const appEvents = []
-  let temporaryTrack = false
-  const lx = { playerStatus: {}, gettingUrlId: '' }
+  let currentTrackId = 'real'
+  let nativeState = 'Playing'
+  const lx = { playerStatus: {}, gettingUrlId: '', playerTrackId: 'real' }
   const service = load('plugins/player/service.ts', {
     'react-native-track-player': { default: {
+      getState: async () => nativeState,
       registerPlaybackService: callback => { factory = callback }, addEventListener: (key, callback) => events.set(key, callback),
     }, Event: eventNames, State: eventNames },
-    './utils': { isTempId: () => temporaryTrack }, './playList': { getCurrentTrackId: async () => 'tx_2__//real' }, '@/core/common': { exitApp: () => { exited++ } },
+    './utils': { isTempId: () => lx.playerTrackId === 'temp' }, './playList': { getCurrentTrackId: async () => currentTrackId, isExpectedTrack: id => id === 'real' }, '@/core/common': { exitApp: () => { exited++ } },
     '@/core/player/player': { pause: async () => { paused++ } },
     '@/core/statusBarLyric': { syncStatusBarLyricPlayback: async () => { lyricSync.push('refresh') } },
   }, { global: { lx, app_event: new Proxy({}, { get: (_, key) => () => appEvents.push(key) }) }, console: { log() {} } })
@@ -374,10 +376,19 @@ async function notificationCases() {
   const syncCount = lyricSync.length
   await events.get('PlaybackState')({ state: 'Connecting' })
   equal(lyricSync.length, syncCount + 1, '连接中也复查状态，不沿用旧播放状态')
-  temporaryTrack = true
+  lx.playerTrackId = 'temp'
+  currentTrackId = 'temp'
+  await events.get('PlaybackState')({ state: 'Playing' })
+  equal(appEvents.includes('play'), false, '占位曲目不触发应用播放')
+  currentTrackId = 'real'
+  nativeState = 'Paused'
+  await events.get('PlaybackState')({ state: 'Playing' })
+  equal(appEvents.includes('play'), false, '消息迟到时不会覆盖已暂停的原生状态')
+  nativeState = 'Playing'
   const beforeSwitch = lyricSync.length
   await events.get('PlaybackState')({ state: 'Playing' })
   await events.get('PlaybackTrackChanged')({ track: null })
+  equal(appEvents.includes('playerPlaying'), true, '真实音乐先开始播放时也能清除加载监控')
   equal(lyricSync.length > beforeSwitch, true, 'Playing 先于曲目缓存更新到达时，必须补回词幕状态')
 }
 

@@ -13,7 +13,7 @@ const file = {
   remove: mobile ? 'src/utils/removeLocalMusic.ts' : 'src/renderer/utils/removeLocalMusic.ts',
 }
 function load(file, dependencies = {}) {
-  const context = { exports: {}, require: id => {
+  const context = { AbortController, exports: {}, require: id => {
     if (!(id in dependencies)) throw Error(id)
     return dependencies[id]
   } }
@@ -157,4 +157,99 @@ test('存储权限被拒绝时不删除音频或歌词文件', async() => {
   const f = removalFixture('', false)
   await assert.rejects(f.remove(track('local', { source: 'local', meta: { filePath: '/music/song.mp3' } })))
   assert.deepEqual(f.removed, [])
+})
+
+function playbackFixture(cachedUrl) {
+  const timers = new Map()
+  const calls = []
+  const requestMsg = { timeout: 'timeout', cancelRequest: 'cancelled' }
+  const musicRequest = load('src/utils/musicRequest.ts', {
+    './message': { requestMsg },
+    'react-native-background-timer': {
+      setTimeout: (callback, ms) => { const id = Symbol(); timers.set(id, { ms, callback }); return id },
+      clearTimeout: id => timers.delete(id),
+    },
+  })
+  const never = () => new Promise(() => {})
+  const common = {
+    '@/utils/message': { requestMsg }, '@/utils/musicRequest': musicRequest,
+    '@/store/setting/state': { setting: { 'player.playQuality': 'flac', 'player.preferLocal': true, 'player.autoSourceFallback': true } },
+  }
+  const online = load('src/core/music/online.ts', {
+    ...common, '@/utils/musicSdk/alignLyricExtras': {}, '@/utils/musicSdk/bi': {}, '@/utils/musicSdk': {}, '@/utils': {}, '@/core/list': {},
+    './userApiFallback': { isFailedPlaybackUrl: url => url === 'broken-stream' },
+    '@/utils/data': { getMusicUrl: () => { calls.push('cache'); return cachedUrl ? Promise.resolve(cachedUrl) : never() } },
+    './utils': {
+      isCustomApiSource: () => false,
+      handleGetOnlineMusicUrl: async({ musicInfo, signal }) => {
+        calls.push(['resolve', signal])
+        return { url: 'online-audio', musicInfo, quality: 'flac', providerId: 'backup' }
+      },
+    },
+  })
+  const download = load('src/core/music/download.ts', { './online': online })
+  const local = load('src/core/music/local.ts', {
+    ...common, '@/utils/data': {}, '@/core/list': {}, '@/utils/localMediaMetadata': {},
+    '@/utils/fs': { stat: never }, '@/utils/music': { getLocalFilePath: () => { calls.push('local'); return never() } },
+    './utils': {
+      getOnlineOtherSourceMusicUrlByLocal: async(music, refresh, signal) => {
+        calls.push(['resolve-local', signal]); return { url: 'local-fallback', providerId: 'backup' }
+      },
+    },
+  })
+  const music = load('src/core/music/index.ts', {
+    ...common, './online': online, './download': download, './local': local, './utils': {},
+    './preferLocal': { findLocalPlayback: (info, quality, signal) => {
+      calls.push(['scan', signal]); return never()
+    } },
+  })
+  const expire = async ms => {
+    const timer = Array.from(timers.values()).find(item => item.ms === ms)
+    assert.ok(timer, '应已进入带时限的等待 ' + ms)
+    timer.callback()
+    await new Promise(setImmediate)
+  }
+  return { music, expire, calls, timers }
+}
+test('安卓本地匹配与地址缓存无响应后仍能播放备用地址，预加载走同一个入口', async() => {
+  const { music, expire, calls, timers } = playbackFixture()
+  const result = music.getMusicUrl({ musicInfo: track('song', { source: 'kg' }) })
+  await expire(3500)
+  assert.ok(calls[0][1].aborted)
+  await expire(1500)
+  assert.equal(await result, 'online-audio')
+  assert.deepEqual(calls.slice(1), ['cache', ['resolve', undefined]])
+  assert.equal(timers.size, 0)
+})
+test('安卓取消下载记录取址或扫描本地文件后不会启动旧歌曲的联网解析', async() => {
+  const online = track('song', { source: 'kg' })
+  for (const [info, first] of [[online, 'scan'], [{ progress: 1, metadata: { musicInfo: online } }, 'cache'],
+    [track('file', { source: 'local', meta: { filePath: '/music/file' } }), 'local']]) {
+    const { music, calls, timers } = playbackFixture()
+    const controller = new AbortController()
+    const request = music.getMusicPlayUrlInfo({ musicInfo: info, signal: controller.signal })
+    controller.abort()
+    await assert.rejects(request, /cancelled/)
+    assert.equal(calls.length, 1)
+    assert.equal(Array.isArray(calls[0]) ? calls[0][0] : calls[0], first)
+    assert.equal(timers.size, 0)
+  }
+})
+test('安卓本地文件检测超时后尝试配置的音源并传递本次切歌信号', async() => {
+  const { music, calls, expire } = playbackFixture()
+  const controller = new AbortController()
+  const result = music.getMusicPlayUrlInfo({
+    musicInfo: track('file', { source: 'local', meta: { filePath: '/music/file' } }), signal: controller.signal,
+  })
+  await expire(3500)
+  assert.equal((await result).url, 'local-fallback')
+  assert.deepEqual(calls, ['local', ['resolve-local', controller.signal]])
+})
+
+test('安卓下载条目重新取址时跳过刚刚播放失败的缓存，正常缓存仍可命中', async() => {
+  const musicInfo = { progress: 100, metadata: { musicInfo: track('song', { source: 'kg' }) } }
+  for (const [cached, expected] of [['broken-stream', 'online-audio'], ['good-stream', 'good-stream']]) {
+    const { music } = playbackFixture(cached)
+    assert.equal(await music.getMusicUrl({ musicInfo }), expected)
+  }
 })

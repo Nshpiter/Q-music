@@ -1,21 +1,22 @@
 import { handlePlaybackFailure, setMusicUrl } from '@/core/player/player'
 import { setStatusText, setIsPlayPending } from '@/core/player/playStatus'
 import { playbackRecovery } from '@/core/player/recovery'
-import { getPosition, isEmpty, setStop } from '@/plugins/player'
+import { getPosition, isEmpty, setPause } from '@/plugins/player'
 import BackgroundTimer from 'react-native-background-timer'
 import playerState from '@/store/player/state'
-import { setNowPlayTime } from '@/core/player/progress'
 import { setMusicInfo } from '@/core/player/playInfo'
 import { excludeFailedUserApiUrl } from '@/core/music/userApiFallback'
 import { removeMusicUrl } from '@/utils/data'
 import { parseIntervalSeconds, probeRemoteAudioStream, reconcileProbedQuality } from '@/utils/audioStreamProbe'
 import { readAudioHeader } from '@/utils/nativeModules/utils'
+import { withMusicRequestTimeout } from '@/utils/musicRequest'
 
 const evictFailedPlaybackCache = () => {
   const current = playerState.playMusicInfo.musicInfo
   const quality = playerState.musicInfo.quality
   const providerId = playerState.musicInfo.apiSourceId ? playerState.musicInfo.apiSourceId : undefined
-  excludeFailedUserApiUrl(playerState.musicInfo.apiSourceUrl ?? '', providerId)
+  const streamUrl = playerState.musicInfo.streamUrl ?? ''
+  if (/^https?:\/\//i.test(streamUrl)) excludeFailedUserApiUrl(streamUrl, providerId)
   if (!current || 'progress' in current || current.source === 'local' || !quality) return
   const target = current.meta.toggleMusicInfo ?? current
   void removeMusicUrl(target, quality, providerId)
@@ -24,8 +25,11 @@ const evictFailedPlaybackCache = () => {
 
 
 export default () => {
-  let retryNum = 0
-  let prevTimeoutId: string | null = null
+  const failedStreams = new Set<string>()
+  let retryDeadline = 0
+  let recoveryToken = playbackRecovery.token()
+  let interrupted = false
+  let currentResource: (() => boolean) | undefined
   let probeController: AbortController | null = null
   let probedStreamUrl = ''
 
@@ -59,101 +63,144 @@ export default () => {
   }
 
   let loadingTimeout: number | null = null
-  const startLoadingTimeout = () => {
-    // console.log('start load timeout')
-    clearLoadingTimeout()
-    const token = playbackRecovery.token()
-    loadingTimeout = BackgroundTimer.setTimeout(() => {
-      if (!playbackRecovery.isCurrent(token) || global.lx.isPlayedStop) return
-      // if (global.lx.isPlayedStop) {
-      //   prevTimeoutId = null
-      //   setStatusText('')
-      //   return
-      // }
-
-      // 如果加载超时，则拉黑并清掉失效缓存后刷新URL
-      evictFailedPlaybackCache()
-      if (prevTimeoutId == playerState.musicInfo.id) {
-        prevTimeoutId = null
-        handlePlaybackFailure()
-      } else {
-        prevTimeoutId = playerState.musicInfo.id
-        if (playerState.playMusicInfo.musicInfo) setMusicUrl(playerState.playMusicInfo.musicInfo, true)
-      }
-    }, 14000)
-  }
   const clearLoadingTimeout = () => {
-    if (!loadingTimeout) return
-    // console.log('clear load timeout')
+    if (loadingTimeout == null) return
     BackgroundTimer.clearTimeout(loadingTimeout)
     loadingTimeout = null
   }
 
-  const handleLoadstart = () => {
-    console.log('handleLoadstart', playerState.isPlay)
-    if (global.lx.isPlayedStop || playbackRecovery.isCancelled()) return
+  let stabilityTimer: number | null = null
+  let playbackRun = 0
+  const endPlaybackRun = () => {
+    playbackRun++
+    if (stabilityTimer != null) BackgroundTimer.clearTimeout(stabilityTimer)
+    stabilityTimer = null
+  }
+
+  const checkStablePlayback = (checksLeft = 3) => {
+    if (stabilityTimer != null) return
+    const run = playbackRun
+    const start = playerState.progress.nowPlayTime
+    stabilityTimer = BackgroundTimer.setTimeout(() => {
+      if (run != playbackRun || playbackRecovery.isCancelled() || (currentResource && !currentResource())) return
+      const confirm = (position: number) => {
+        if (run != playbackRun || playbackRecovery.isCancelled() || (currentResource && !currentResource())) return
+        if (!Number.isFinite(position) || position < start + 1) {
+          stabilityTimer = null
+          // 原生可能先报告 Playing，随后既不推进进度也不再通知缓冲。
+          if (checksLeft > 1) checkStablePlayback(checksLeft - 1)
+          else handleError()
+          return
+        }
+        failedStreams.clear()
+        retryDeadline = 0
+        playbackRecovery.resetFailures()
+      }
+      // 熄屏时界面不轮询进度，需要用原生进度确认这一次确实恢复了播放。
+      const progress = playerState.progress.nowPlayTime
+      if (progress >= start + 1) confirm(progress)
+      else {
+        void withMusicRequestTimeout(getPosition(), 2000, 'position timeout')
+          .then(confirm, () => { confirm(playerState.progress.nowPlayTime) })
+      }
+    }, 5000)
+  }
+
+  const handleError = () => {
+    if (interrupted || (currentResource && !currentResource())) return
+    if (global.lx.isPlayedStop || playbackRecovery.isCancelled() || global.lx.gettingUrlId) return
+    const music = playerState.playMusicInfo.musicInfo
+    if (!music) return
+    endPlaybackRun()
+    clearLoadingTimeout()
+    evictFailedPlaybackCache()
+    const stream = playerState.musicInfo.streamUrl ?? ''
+    const now = Date.now()
+    if (!retryDeadline) retryDeadline = now + 100_000
+    // 同一地址只刷新一次；其余候选共享时限，允许依次检查第 4 个及后续音源。
+    if (!failedStreams.has(stream) && now < retryDeadline) {
+      failedStreams.add(stream)
+      // 已有的播放进度可用于恢复。失效播放器的 getPosition 可能永远不返回。
+      setMusicUrl(music, true)
+    } else {
+      if (!isEmpty()) void setPause().catch(() => {})
+      handlePlaybackFailure()
+    }
+  }
+
+  const startLoadingTimeout = () => {
+    if (loadingTimeout != null) return
+    const token = playbackRecovery.token()
+    const timer = BackgroundTimer.setTimeout(() => {
+      if (loadingTimeout != timer) return
+      loadingTimeout = null
+      if (playbackRecovery.isCurrent(token)) handleError()
+    }, 14000)
+    loadingTimeout = timer
+  }
+
+  const handleLoadstart = (isCurrent?: () => boolean) => {
+    if (isCurrent) {
+      if (!isCurrent()) return
+      endPlaybackRun()
+      clearLoadingTimeout()
+      interrupted = false
+      currentResource = isCurrent
+      const token = playbackRecovery.token()
+      if (token != recoveryToken) {
+        recoveryToken = token
+        failedStreams.clear()
+        retryDeadline = 0
+      }
+    }
+    if (interrupted || global.lx.isPlayedStop || playbackRecovery.isCancelled() || (currentResource && !currentResource())) return
     setIsPlayPending(true)
     startLoadingTimeout()
     setStatusText(global.i18n.t('player__loading'))
   }
 
-  // const handleLoadeddata = () => {
-  //   setStatusText(global.i18n.t('player__loading'))
-  // }
-
-  // const handleCanplay = () => {
-  //   setStatusText('')
-  // }
-
   const handlePlaying = () => {
-    if (playbackRecovery.isCancelled()) return
+    if (playbackRecovery.isCancelled() || (currentResource && !currentResource())) return
+    interrupted = false
     setIsPlayPending(false)
-    playbackRecovery.resetFailures()
+    checkStablePlayback()
     setStatusText('')
     clearLoadingTimeout()
     runStreamQualityProbe()
   }
 
-  const handleEmpied = () => {
-    clearLoadingTimeout()
-  }
-
-  const handleWating = () => {
-    if (playbackRecovery.isCancelled()) return
+  const handleWaiting = () => {
+    if (interrupted || global.lx.isPlayedStop || playbackRecovery.isCancelled() || (currentResource && !currentResource())) return
     setIsPlayPending(true)
     startLoadingTimeout()
+    endPlaybackRun()
     setStatusText(global.i18n.t('player__buffering'))
   }
 
-  const handleError = () => {
-    if (!playerState.musicInfo.id) return
-    clearLoadingTimeout()
-    if (global.lx.isPlayedStop || playbackRecovery.isCancelled()) return
-    if (playerState.playMusicInfo.musicInfo && retryNum < 2) { // 若音频URL无效则拉黑死链并无感换源重取
-      evictFailedPlaybackCache()
-      let musicInfo = playerState.playMusicInfo.musicInfo
-      const token = playbackRecovery.token()
-      retryNum++
-      void getPosition().then((position) => {
-        if (playbackRecovery.isCurrent(token) && position) setNowPlayTime(position)
-      }).catch(() => {}).finally(() => {
-        // console.log(this.retryNum)
-        if (!playbackRecovery.isCurrent(token) || playerState.playMusicInfo.musicInfo !== musicInfo) return
-        setMusicUrl(playerState.playMusicInfo.musicInfo, true)
-        setStatusText(global.i18n.t('player__refresh_url'))
-      })
-      return
+  const handlePause = (audioInterrupted: boolean) => {
+    endPlaybackRun()
+    if (audioInterrupted) {
+      interrupted = true
+      setIsPlayPending(false)
     }
-    if (!isEmpty()) void setStop()
-
-    handlePlaybackFailure()
+    // 切换资源时原生会短暂上报 Ready/Paused，只有真正暂停才撤销等待。
+    if (interrupted || playbackRecovery.isCancelled() || !playerState.isPlayPending) clearLoadingTimeout()
   }
 
   const handleSetPlayInfo = () => {
-    retryNum = 0
-    prevTimeoutId = null
+    endPlaybackRun()
+    failedStreams.clear()
+    retryDeadline = 0
+    currentResource = undefined
+    interrupted = false
     probedStreamUrl = ''
     cancelStreamProbe()
+    clearLoadingTimeout()
+  }
+
+  const handleRetainedResource = (isCurrent: () => boolean) => {
+    if (!isCurrent()) return
+    currentResource = isCurrent
     clearLoadingTimeout()
   }
 
@@ -164,12 +211,12 @@ export default () => {
 
 
   global.app_event.on('playerLoadstart', handleLoadstart)
+  global.app_event.on('playerResourceRetained', handleRetainedResource)
   // global.app_event.on('playerLoadeddata', handleLoadeddata)
   // global.app_event.on('playerCanplay', handleCanplay)
   global.app_event.on('playerPlaying', handlePlaying)
-  global.app_event.on('playerWaiting', handleWating)
-  global.app_event.on('playerEmptied', handleEmpied)
-  global.app_event.on('playerPause', clearLoadingTimeout)
+  global.app_event.on('playerWaiting', handleWaiting)
+  global.app_event.on('playerPause', handlePause)
   global.app_event.on('playerError', handleError)
   global.app_event.on('musicToggled', handleSetPlayInfo)
 }

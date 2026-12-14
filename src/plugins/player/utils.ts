@@ -108,16 +108,17 @@ export const isTempId = (trackId = global.lx.playerTrackId) => !trackId || tempI
 
 // 原生队列统一串行执行，取消检查贯穿 add/skip/seek，避免迟到任务重新开播。
 export const setResource = (musicInfo: LX.Player.PlayMusic, url: string, duration?: number, shouldPlay?: () => boolean) => {
+  global.app_event.playerLoadstart(shouldPlay)
   handlePlayMusic(musicInfo, url, duration ?? 0, shouldPlay)
 }
 
 export const setPlay = async() => TrackPlayer.play()
 export const getPosition = async() => TrackPlayer.getPosition()
 export const getDuration = async() => TrackPlayer.getDuration()
-export const setStop = async() => {
+export const setStop = async(isCurrent: () => boolean = () => true) => {
   cancelPlayMusic()
   await TrackPlayer.stop()
-  if (!isEmpty()) await TrackPlayer.skipToNext()
+  if (isCurrent() && !isEmpty()) await TrackPlayer.skipToNext()
 }
 export const setLoop = async(loop: boolean) => TrackPlayer.setRepeatMode(loop ? RepeatMode.Off : RepeatMode.Track)
 

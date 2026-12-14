@@ -6,7 +6,7 @@ import { isTempId, isEmpty } from './utils'
 // import { play as lrcPlay, pause as lrcPause } from '@/core/lyric'
 import { exitApp } from '@/core/common'
 import { syncStatusBarLyricPlayback } from '@/core/statusBarLyric'
-import { getCurrentTrackId } from './playList'
+import { getCurrentTrackId, isExpectedTrack } from './playList'
 import { pause, play, playNext, playPrev } from '@/core/player/player'
 
 let isInitialized = false
@@ -54,18 +54,9 @@ const registerPlaybackService = async() => {
     void pause()
   })
 
-  // TrackPlayer.addEventListener(TPEvent.RemoteDuck, async({ permanent, paused, ducking }) => {
-  //   console.log('remote-duck')
-  //   if (paused) {
-  //     store.dispatch(playerAction.setStatus({ status: STATUS.pause, text: '已暂停' }))
-  //     lrcPause()
-  //   } else {
-  //     store.dispatch(playerAction.setStatus({ status: STATUS.playing, text: '播放中...' }))
-  //     TrackPlayer.getPosition().then(position => {
-  //       lrcPlay(position * 1000)
-  //     })
-  //   }
-  // })
+  TrackPlayer.addEventListener(TPEvent.RemoteDuck, ({ paused }) => {
+    if (paused) global.app_event.playerPause(true)
+  })
 
   TrackPlayer.addEventListener(TPEvent.PlaybackError, async(err: any) => {
     console.log('playback-error', err)
@@ -79,7 +70,16 @@ const registerPlaybackService = async() => {
 
   TrackPlayer.addEventListener(TPEvent.PlaybackState, async info => {
     void syncStatusBarLyricPlayback()
-    if (global.lx.gettingUrlId || isTempId()) return
+    if (global.lx.gettingUrlId) return
+    // Playing 可能先于 TrackChanged 到达，核对本次提交的原生曲目再结束加载。
+    if (info.state == TPState.Playing && !isExpectedTrack(global.lx.playerTrackId)) {
+      try {
+        const [trackId, state] = await Promise.all([getCurrentTrackId(), TrackPlayer.getState()])
+        if (global.lx.gettingUrlId || state != TPState.Playing || !isExpectedTrack(trackId)) return
+        global.lx.playerTrackId = trackId
+      } catch { return }
+    }
+    if (isTempId()) return
     // let currentIsPlaying = false
 
     switch (info.state) {

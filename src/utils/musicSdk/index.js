@@ -1,3 +1,4 @@
+import { withMusicRequestTimeout } from '../musicRequest'
 import bi from './bi'
 import kw from './kw'
 import kg from './kg'
@@ -68,9 +69,11 @@ export const searchMusic = async({ name, singer, source: s, limit = 25 }) => {
   const excludeSource = ['xm', 'bi']
   for (const source of sources.sources) {
     if (!sources[source.id].musicSearch || source.id == s || excludeSource.includes(source.id)) continue
-    tasks.push(sources[source.id].musicSearch.search(`${musicName} ${singer || ''}`.trim(), 1, limit).catch(_ => null))
+    const search = Promise.resolve().then(() => sources[source.id].musicSearch.search(`${musicName} ${singer || ''}`.trim(), 1, limit))
+    // 单个平台无响应时保留其他平台已返回的候选，早于整次换源搜索的截止时间。
+    tasks.push(withMusicRequestTimeout(search, 8_000, 'find music timeout').catch(() => null))
   }
-  return (await Promise.all(tasks)).filter(s => s)
+  return (await Promise.all(tasks)).filter(result => Array.isArray(result?.list))
 }
 
 export const findMusic = async(musicInfo) => {
@@ -99,7 +102,7 @@ export const findMusic = async(musicInfo) => {
     return tempResult
   }
   const getIntv = (interval) => {
-    if (!interval) return 0
+    if (typeof interval != 'string') return 0
     // if (musicInfo._interval) return musicInfo._interval
     let intvArr = interval.split(':')
     let intv = 0
@@ -122,9 +125,10 @@ export const findMusic = async(musicInfo) => {
   const isEqualsAlbum = (album) => fAlbumName ? fAlbumName == album : true
 
   const result = lists.map(source => {
-    for (const item of source.list) {
+    const items = source.list.filter(item => typeof item?.name == 'string').map(item => ({ ...item }))
+    for (const item of items) {
       item.name = trimStr(item.name)
-      item.singer = trimStr(item.singer)
+      item.singer = typeof item.singer == 'string' ? item.singer.trim() : ''
       item.fSinger = filterStr(sortSingle(item.singer).toLowerCase())
       item.fMusicName = filterStr(String(item.name ?? '').toLowerCase())
       item.fAlbumName = filterStr(String(item.albumName ?? '').toLowerCase())
@@ -136,11 +140,11 @@ export const findMusic = async(musicInfo) => {
       }
       if (item.fMusicName == fMusicName && isIncludesSinger(item.fSinger)) return item
     }
-    for (const item of source.list) {
+    for (const item of items) {
       if (item.name == null) continue
       if (item.fSinger == fSinger && isIncludesName(item.fMusicName)) return item
     }
-    for (const item of source.list) {
+    for (const item of items) {
       if (item.name == null) continue
       if (isEqualsAlbum(item.fAlbumName) && isIncludesSinger(item.fSinger) && isIncludesName(item.fMusicName)) return item
     }

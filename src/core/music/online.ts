@@ -1,3 +1,6 @@
+import { isFailedPlaybackUrl } from './userApiFallback'
+import { withMusicRequestTimeout } from '@/utils/musicRequest'
+import { requestMsg } from '@/utils/message'
 import { alignTranslation, needsTranslation as hasForeignLyrics } from '@/utils/musicSdk/alignLyricExtras'
 import { bilibiliClient } from '@/utils/musicSdk/bi'
 import {
@@ -153,39 +156,6 @@ export const setPic = (datas: {
  */
 
 
-export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {}, signal }: {
-  signal?: AbortSignal
-  musicInfo: LX.Music.MusicInfoOnline
-  quality?: LX.Quality
-  isRefresh: boolean
-  allowToggleSource?: boolean
-  onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
-}): Promise<string> => {
-  if (musicInfo.source == 'bi') {
-    const result = await bilibiliClient.playback(String(musicInfo.meta.songId), signal)
-
-    return result.url
-  }
-  // if (!musicInfo._types[type]) {
-  //   // 兼容旧版酷我源搜索列表过滤128k音质的bug
-  //   if (!(musicInfo.source == 'kw' && type == '128k')) throw new Error('该歌曲没有可播放的音频')
-
-  //   // return Promise.reject(new Error('该歌曲没有可播放的音频'))
-  // }
-  const targetQuality = quality ?? (!settingState.setting['player.autoQualityFallback'] || settingState.setting['player.fallbackOrder'] == 'quality' ? settingState.setting['player.playQuality'] : getPlayQuality(settingState.setting['player.playQuality'], musicInfo))
-  if (!isCustomApiSource() && musicInfo.source != 'tx' && musicInfo.source != 'wy') {
-    const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
-    if (cachedUrl && !isRefresh) return cachedUrl
-  }
-
-  return handleGetOnlineMusicUrl({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource, signal }).then(({ url, quality: targetQuality, musicInfo: targetMusicInfo, isFromCache, isOfficial, providerId }) => {
-    if (isOfficial === true || !!providerId) return url
-    if (targetMusicInfo.id != musicInfo.id && !isFromCache) void saveMusicUrl(targetMusicInfo, targetQuality, url)
-    void saveMusicUrl(musicInfo, targetQuality, url)
-    return url
-  })
-}
-
 /**
  * 获取播放 URL 并附带实际音质（音源降级/官方线路后可能与请求档位不同）
  */
@@ -208,12 +178,14 @@ export const getMusicPlayUrlInfo = async({ musicInfo, quality, isRefresh, allowT
   isOfficial?: boolean
   isFromCache?: boolean
 }> => {
+  if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
   if (musicInfo.source == 'bi') return { ...await bilibiliClient.playback(String(musicInfo.meta.songId), signal), providerId: 'bilibili:public', resolvedSource: 'bi' }
   const desiredQuality = quality ?? settingState.setting['player.playQuality']
   const targetQuality = quality ?? (!settingState.setting['player.autoQualityFallback'] || settingState.setting['player.fallbackOrder'] == 'quality' ? settingState.setting['player.playQuality'] : getPlayQuality(settingState.setting['player.playQuality'], musicInfo))
-  if (!isCustomApiSource() && musicInfo.source != 'tx' && musicInfo.source != 'wy') {
-    const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
-    if (cachedUrl && !isRefresh) return { url: cachedUrl, quality: targetQuality, requestedQuality: desiredQuality, resolvedSource: musicInfo.source, resolvedSongName: musicInfo.name, resolvedSinger: musicInfo.singer, isFromCache: true }
+  if (!isRefresh && !isCustomApiSource() && musicInfo.source != 'tx' && musicInfo.source != 'wy') {
+    const cachedUrl = await withMusicRequestTimeout(getStoreMusicUrl(musicInfo, targetQuality), 1_500, requestMsg.timeout, { signal }).catch(() => '')
+    if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
+    if (cachedUrl && !isFailedPlaybackUrl(cachedUrl)) return { url: cachedUrl, quality: targetQuality, requestedQuality: desiredQuality, resolvedSource: musicInfo.source, resolvedSongName: musicInfo.name, resolvedSinger: musicInfo.singer, isFromCache: true }
   }
 
   return handleGetOnlineMusicUrl({ musicInfo, quality, onToggleSource, onSwitchBackup, isRefresh, allowToggleSource, signal }).then(({ url, quality: resolvedQuality, musicInfo: targetMusicInfo, isFromCache, isOfficial, providerId }) => {
@@ -234,6 +206,8 @@ export const getMusicPlayUrlInfo = async({ musicInfo, quality, isRefresh, allowT
     return meta
   })
 }
+
+export const getMusicUrl = async(options: Parameters<typeof getMusicPlayUrlInfo>[0]): Promise<string> => (await getMusicPlayUrlInfo(options)).url
 
 export const getPicUrl = async({ musicInfo, listId, isRefresh, allowToggleSource = true, onToggleSource = () => {} }: {
   musicInfo: LX.Music.MusicInfoOnline

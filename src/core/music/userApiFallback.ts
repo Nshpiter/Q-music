@@ -16,6 +16,13 @@ import { requestMsg } from '@/utils/message'
 export const userApiHealth = createUserApiHealthTracker()
 
 const failedUrls = new Map<string, number>()
+export const isFailedPlaybackUrl = (url: string) => {
+  const expiry = failedUrls.get(url)
+  if (expiry == null) return false
+  if (expiry > Date.now()) return true
+  failedUrls.delete(url)
+  return false
+}
 export const excludeFailedUserApiUrl = (url: string, providerId?: string) => {
   if (url) {
     failedUrls.set(url, Date.now() + 180_000)

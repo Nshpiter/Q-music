@@ -3,7 +3,6 @@
 //   // console.log(filePath)
 
 import {
-  getMusicUrl as getOnlineMusicUrl,
   getMusicPlayUrlInfo as getOnlineMusicPlayUrlInfo,
   getPicUrl as getOnlinePicUrl,
   getLyricInfo as getOnlineLyricInfo,
@@ -18,37 +17,13 @@ import {
   getPicUrl as getLocalPicUrl,
   getLyricInfo as getLocalLyricInfo,
 } from './local'
+import { withMusicRequestTimeout } from '@/utils/musicRequest'
+import { requestMsg } from '@/utils/message'
 import { findLocalPlayback } from './preferLocal'
 import settingState from '@/store/setting/state'
 
 export { getRememberedSource } from './utils'
 
-
-export const getMusicUrl = async({
-  musicInfo,
-  quality,
-  isRefresh = false,
-  onToggleSource,
-  allowToggleSource,
-}: {
-  musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
-  isRefresh?: boolean
-  quality?: LX.Quality
-  onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
-  allowToggleSource?: boolean
-}): Promise<string> => {
-  if ('progress' in musicInfo) {
-    return getDownloadMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource })
-  } else if (musicInfo.source == 'local') {
-    return getLocalMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource })
-  } else {
-    if (settingState.setting['player.preferLocal'] && !isRefresh) {
-      const local = await findLocalPlayback(musicInfo, quality ?? settingState.setting['player.playQuality']).catch(() => null)
-      if (local) return local.url
-    }
-    return getOnlineMusicUrl({ musicInfo, isRefresh, quality, onToggleSource, allowToggleSource })
-  }
-}
 
 /**
  * 获取播放 URL 并附带实际音质（音源降级后可能与请求档位不同）
@@ -83,18 +58,27 @@ export const getMusicPlayUrlInfo = async({
   allowToggleSource?: boolean
   signal?: AbortSignal
 }): Promise<MusicPlayUrlResult> => {
+  if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
   if ('progress' in musicInfo) {
-    return getDownloadMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource }).then(url => ({ url, quality: '128k' as const }))
+    return getDownloadMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource, signal }).then(url => ({ url, quality: '128k' as const }))
   } else if (musicInfo.source == 'local') {
-    return getLocalMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource }).then(url => ({ url, quality: '128k' as const }))
+    return getLocalMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource, signal }).then(url => ({ url, quality: '128k' as const }))
   } else {
     if (settingState.setting['player.preferLocal'] && !isRefresh) {
-      const local = await findLocalPlayback(musicInfo, quality ?? settingState.setting['player.playQuality']).catch(() => null)
+      const probe = new AbortController()
+      const lookup = findLocalPlayback(musicInfo, quality ?? settingState.setting['player.playQuality'], probe.signal)
+      const local = await withMusicRequestTimeout(lookup, 3_500, 'local music lookup timeout', {
+        signal,
+        onCancel: () => { probe.abort() },
+      }).catch(() => null)
+      if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
       if (local) return local
     }
     return getOnlineMusicPlayUrlInfo({ musicInfo, isRefresh, quality, onToggleSource, onSwitchBackup, allowToggleSource, signal })
   }
 }
+
+export const getMusicUrl = async(options: Parameters<typeof getMusicPlayUrlInfo>[0]): Promise<string> => (await getMusicPlayUrlInfo(options)).url
 
 export const getPicPath = async({
   musicInfo,
