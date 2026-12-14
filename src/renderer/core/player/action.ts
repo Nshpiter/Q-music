@@ -1,5 +1,5 @@
 import { playbackSession } from './session'
-import { beginCrossfade, isEmpty, setPause, setPlay, setResource, setStop } from '@renderer/plugins/player'
+import { beginCrossfade, getCurrentTime, isEmpty, setPause, setPlay, setResource, setStop } from '@renderer/plugins/player'
 import { originalReportIdentity } from '@renderer/core/music/playbackReport'
 import { isPlay, isPlayPending, playedList, playInfo, playMusicInfo, playbackSourceInfo, tempPlayList, musicInfo as _musicInfo } from '@renderer/store/player/state'
 import { playbackRecovery } from './recovery'
@@ -23,6 +23,7 @@ import { findMatchedTranslation } from '../music/translation'
 import type { MusicUrlRequestOptions, MusicUrlResolvedInfo } from '../music/index'
 import { filterList } from './utils'
 import { requestMsg } from '@renderer/utils/message'
+import { withMusicRequestTimeout } from '@renderer/utils/musicRequest'
 import { getRandom } from '@renderer/utils/index'
 import { addListMusics, removeListMusics } from '@renderer/store/list/action'
 import { getFavoriteListId } from '@renderer/core/localFavorite'
@@ -31,6 +32,8 @@ import { removeMusicUrl as removeStoreMusicUrl } from '@renderer/utils/ipc'
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
 
 let gettingUrlId = ''
+let reloadPosition = 0
+let unidentifiedMediaFailures = 0
 let musicUrlRequestId = 0
 let musicUrlAbortController: AbortController | null = null
 const createGettingUrlId = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
@@ -75,6 +78,7 @@ const playbackRouteState: {
 }
 
 const resetPlaybackRouteState = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
+  unidentifiedMediaFailures = 0
   playbackRouteState.musicId = createGettingUrlId(musicInfo)
   playbackRouteState.failedUrls.clear()
   playbackRouteState.failedRouteKeys.clear()
@@ -149,7 +153,7 @@ const cancelPendingPlayback = () => {
   isPlayPending.value = false
 }
 
-export const handlePlaybackFailure = (message = window.i18n.t('player__error')) => {
+export const handlePlaybackFailure = (message = window.i18n.t('play_queue__play_error')) => {
   if (playbackRecovery.isCancelled() || window.lx.isPlayedStop) return
   clearDelayNextTimeout()
   const music = playMusicInfo.musicInfo
@@ -187,8 +191,7 @@ const getRateLimitRetryDelay = () => {
  * 检查音乐信息是否已更改
  */
 const diffCurrentMusicInfo = (curMusicInfo: LX.Music.MusicInfo | LX.Download.ListItem): boolean => {
-  // return curMusicInfo !== playMusicInfo.musicInfo || isPlay.value
-  return gettingUrlId != createGettingUrlId(curMusicInfo) || curMusicInfo.id != playMusicInfo.musicInfo?.id || isPlay.value
+  return gettingUrlId != createGettingUrlId(curMusicInfo) || curMusicInfo.id != playMusicInfo.musicInfo?.id
 }
 
 let cancelDelayRetry: (() => void) | null = null
@@ -334,6 +337,7 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   for (const attempt of attempts) {
     if (signal.aborted || requestId != musicUrlRequestId) return null
     try {
+      playbackRouteState.currentResolvedInfo = null
       const url = await getMusicUrl({
         musicInfo: attempt.musicInfo,
         quality,
@@ -348,17 +352,18 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
       })
       if (requestId != musicUrlRequestId) return null
       if (window.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) return null
+      if (!url || playbackRouteState.failedUrls.has(url)) throw new Error(window.i18n.t('play_queue__play_error'))
       return url
     } catch (err: any) {
+      if (err.message == requestMsg.cancelRequest) throw err
       lastError = err
-      if (err.message == requestMsg.cancelRequest) break
       if (err.message == requestMsg.tooManyRequests) rateLimitError = err
     }
   }
 
   const error = rateLimitError ?? (lastError instanceof Error ? lastError : new Error('music URL unavailable'))
   if (requestId != musicUrlRequestId) return null
-  if (window.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo) || error.message == requestMsg.cancelRequest) return null
+  if (window.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) return null
   if (error.message == requestMsg.tooManyRequests && !isRateLimitRetry) return delayRetry(musicInfo, requestId, signal, isRefresh, quality)
   throw error
 }
@@ -377,20 +382,28 @@ const setMusicUrlInternal = (musicInfo: LX.Music.MusicInfo | LX.Download.ListIte
   gettingUrlId = createGettingUrlId(musicInfo)
   const requestId = ++musicUrlRequestId
   isPlayPending.value = true
-  void getMusicPlayUrl(musicInfo, requestId, abortController.signal, isRefresh, false, quality).then((url) => {
+  const resolveUrl = async() => getMusicPlayUrl(musicInfo, requestId, abortController.signal, isRefresh, false, quality)
+  void resolveUrl().catch(async(err: Error) => {
+    // 更换主音源或备用源会取消解析器内部的请求，此时用户仍在等待这首歌。
+    if (err.message != requestMsg.cancelRequest || abortController.signal.aborted || requestId != musicUrlRequestId) throw err
+    return resolveUrl()
+  }).then((url) => {
     if (requestId != musicUrlRequestId) return
     if (!url) return
     playbackRouteState.currentUrl = url
     if (playbackSourceInfo.value) playbackSourceInfo.value = { ...playbackSourceInfo.value, streamUrl: url, streamSpec: '' }
-    setResource(url)
+    gettingUrlId = ''
+    setResource(url, reloadPosition)
+    window.app_event.playerLoadstart()
   }).catch((err: any) => {
     if (requestId != musicUrlRequestId) return
     console.log(err)
+    playbackSourceInfo.value = null
     window.app_event.error()
-    handlePlaybackFailure(err.message)
+    handlePlaybackFailure(err.message == requestMsg.cancelRequest ? undefined : err.message)
   }).finally(() => {
     if (musicUrlAbortController == abortController) musicUrlAbortController = null
-    if (requestId == musicUrlRequestId && musicInfo === playMusicInfo.musicInfo) {
+    if (requestId == musicUrlRequestId) {
       gettingUrlId = ''
     }
   })
@@ -402,7 +415,15 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
 
 export const retryMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem) => {
   const musicId = createGettingUrlId(musicInfo)
-  if (gettingUrlId == musicId) return
+  if (gettingUrlId == musicId || !playbackRouteState.currentUrl) return
+  const position = getCurrentTime()
+  if (position > 0 && Number.isFinite(position)) reloadPosition = position
+  setStop()
+  const routeKey = playbackRouteState.currentResolvedInfo?.routeKey
+  if (routeKey ? playbackRouteState.failedRouteKeys.has(routeKey) : unidentifiedMediaFailures++ >= 2) {
+    handlePlaybackFailure()
+    return
+  }
   if (playbackRouteState.musicId != musicId) resetPlaybackRouteState(musicInfo)
   invalidateCurrentPlaybackRoute()
   setMusicUrlInternal(musicInfo, false, undefined, true)
@@ -446,6 +467,7 @@ const handlePlay = (overlapping = false) => {
   window.lx.isPlayedStop &&= false
 
   resetRandomNextMusicInfo()
+  reloadPosition = 0
   if (window.lx.restorePlayInfo) {
     void handleRestorePlay(window.lx.restorePlayInfo)
     window.lx.restorePlayInfo = null
@@ -545,6 +567,26 @@ export const resetRandomNextMusicInfo = () => {
 
 const getForwardBeforeQueue = () => tempPlayList[0]?.isTop ? null : playbackSession.history[playbackSession.cursor + 1]
 
+const filterQueue = async(listId: string, list: ReturnType<typeof getList>, isNext: boolean, token?: number) => {
+  try {
+    return await withMusicRequestTimeout(filterList({
+      listId,
+      list,
+      playedList: playbackSession.continuous ? [] : playedList,
+      playerMusicInfo: list[playInfo.playerPlayIndex],
+      isNext,
+    }), 5_000, 'queue filter timeout')
+  } catch (error) {
+    console.warn('[player] queue filter failed', error)
+    // 队列不可用时继续自动跳歌会反复查询同一队列。预加载失败和过期请求不影响播放。
+    if (token != null && playbackRecovery.isCurrent(token)) {
+      pause()
+      setAllStatus(window.i18n.t('play_queue__play_error'))
+    }
+    return null
+  }
+}
+
 export const getNextPlayMusicInfo = async(): Promise<LX.Player.PlayMusicInfo | null> => {
   const forward = getForwardBeforeQueue()
   if (forward) return forward
@@ -585,15 +627,9 @@ export const getNextPlayMusicInfo = async(): Promise<LX.Player.PlayMusicInfo | n
 
     if (index < playedList.length) return playedList[index]
   }
-  // const isCheckFile = findNum > 2 // 针对下载列表，如果超过两次都碰到无效歌曲，则过滤整个列表内的无效歌曲
-  let { filteredList, playerIndex } = await filterList({ // 过滤已播放歌曲
-    listId: currentListId,
-    list: currentList,
-    playedList: playbackSession.continuous ? [] : playedList,
-    playerMusicInfo: currentList[playInfo.playerPlayIndex],
-    isNext: true,
-  })
-
+  const result = await filterQueue(currentListId, currentList, true)
+  if (!result) return null
+  let { filteredList, playerIndex } = result
   if (!filteredList.length) return null
   // let currentIndex: number = filteredList.indexOf(currentList[playInfo.playerPlayIndex])
   if (playerIndex == -1 && filteredList.length) playerIndex = 0
@@ -727,16 +763,9 @@ export const playNext = async(isAutoToggle = false, crossfade = false): Promise<
     handlePlayNext(randomNextMusicInfo.info, false, crossfade)
     return
   }
-  // const isCheckFile = findNum > 2 // 针对下载列表，如果超过两次都碰到无效歌曲，则过滤整个列表内的无效歌曲
-  let { filteredList, playerIndex } = await filterList({ // 过滤已播放歌曲
-    listId: currentListId,
-    list: currentList,
-    playedList: playbackSession.continuous ? [] : playedList,
-    playerMusicInfo: currentList[playInfo.playerPlayIndex],
-    isNext: true,
-  })
-
-  if (!playbackRecovery.isCurrent(token)) return
+  const result = await filterQueue(currentListId, currentList, true, token)
+  if (!result || !playbackRecovery.isCurrent(token)) return
+  let { filteredList, playerIndex } = result
 
   if (!filteredList.length) {
     handleToggleStop()
@@ -836,15 +865,9 @@ export const playPrev = async(isAutoToggle = false): Promise<void> => {
     }
   }
 
-  // const isCheckFile = findNum > 2
-  let { filteredList, playerIndex } = await filterList({ // 过滤已播放歌曲
-    listId: currentListId,
-    list: currentList,
-    playedList: playbackSession.continuous ? [] : playedList,
-    playerMusicInfo: currentList[playInfo.playerPlayIndex],
-    isNext: false,
-  })
-  if (!playbackRecovery.isCurrent(token)) return
+  const result = await filterQueue(currentListId, currentList, false, token)
+  if (!result || !playbackRecovery.isCurrent(token)) return
+  let { filteredList, playerIndex } = result
   if (!filteredList.length) {
     handleToggleStop()
     return
@@ -891,7 +914,7 @@ export const playPrev = async(isAutoToggle = false): Promise<void> => {
  * 恢复播放
  */
 export const play = () => {
-  if (isPlayPending.value) return
+  if (isPlay.value || isPlayPending.value) return
   playbackRecovery.begin()
   playbackRecovery.resetFailures()
   window.lx.isPlayedStop &&= false
@@ -901,6 +924,21 @@ export const play = () => {
     return
   }
   setPlay()
+  window.app_event.playerLoadstart()
+}
+
+export const reloadCurrentMusic = (quality: LX.Quality) => {
+  const track = playMusicInfo.musicInfo
+  if (!track || 'progress' in track || track.source == 'local') return
+  const shouldResume = isPlay.value || isPlayPending.value
+  if (!isEmpty()) reloadPosition = getCurrentTime()
+  cancelPendingPlayback()
+  setStop()
+  window.app_event.pause()
+  playbackSourceInfo.value = null
+  if (!shouldResume) return
+  playbackRecovery.begin()
+  setMusicUrl(track, true, quality)
 }
 
 /**

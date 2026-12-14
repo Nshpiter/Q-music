@@ -5,6 +5,7 @@ import musicSdk from '@renderer/utils/musicSdk'
 import * as ipcModule from '@renderer/utils/ipc'
 import { appSetting } from '@renderer/store/setting'
 import { langS2T, toNewMusicInfo, toOldMusicInfo } from '@renderer/utils'
+import { withMusicRequestTimeout as withTimeout } from '@renderer/utils/musicRequest'
 import { requestMsg } from '@renderer/utils/message'
 import { apis } from '@renderer/utils/musicSdk/api-source'
 import type { MusicUrlRequestOptions } from './index'
@@ -107,7 +108,7 @@ export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.
     }, 15_000)
     musicSdk.findMusic(searchMusicInfo).then((otherSource) => {
       const source = otherSource.map(toNewMusicInfo) as LX.Music.MusicInfoOnline[]
-      if (!discardResult) {
+      if (source.length && !discardResult) {
         if (otherSourceCache.size > 10) otherSourceCache.clear()
         otherSourceCache.set(musicInfo, source)
       }
@@ -227,7 +228,7 @@ export const getOnlineOtherSourceMusicUrlByLocal = async(musicInfo: LX.Music.Mus
     const cacheRouteKey = createMusicRouteKey('cache', musicInfo, quality, targetProviderId)
     const shouldRefreshCache = isRefresh || (requestOptions.refreshRouteKeys?.has(cacheRouteKey) ?? false)
     if (shouldRefreshCache || requestOptions.excludedRouteKeys?.has(cacheRouteKey)) return null
-    const cachedUrl = await getStoreMusicUrl(musicInfo, quality, targetProviderId)
+    const cachedUrl = await readCachedMusicUrl(musicInfo, quality, targetProviderId, requestOptions.signal)
     if (cachedUrl) {
       try {
         const url = normalizeOnlineMusicUrl(cachedUrl)
@@ -435,43 +436,14 @@ const normalizeOnlineMusicUrl = (url: string) => {
   return normalizedUrl
 }
 
-const withTimeout = async<T>(promise: Promise<T>, timeoutMs: number, message: string, options: {
-  signal?: AbortSignal
-  onCancel?: () => void
-} = {}): Promise<T> => {
-  let timeout: NodeJS.Timeout | null = null
-  let abortListener: (() => void) | null = null
-  let cancelCalled = false
-  const cancel = () => {
-    if (cancelCalled) return
-    cancelCalled = true
-    options.onCancel?.()
-  }
+// 缓存和账号状态只用于加速或排序，本地服务失去响应时仍继续实际取址。
+const METADATA_WAIT_MS = 1_500
+const readCachedMusicUrl = async(musicInfo: LX.Music.MusicInfo, quality: LX.Quality, providerId: string, signal?: AbortSignal) => {
   try {
-    if (options.signal?.aborted) {
-      cancel()
-      throw new Error(requestMsg.cancelRequest)
-    }
-    return await Promise.race([
-      promise,
-      new Promise<T>((resolve, reject) => {
-        timeout = setTimeout(() => {
-          cancel()
-          reject(new Error(message))
-        }, timeoutMs)
-      }),
-      new Promise<T>((resolve, reject) => {
-        if (!options.signal) return
-        abortListener = () => {
-          cancel()
-          reject(new Error(requestMsg.cancelRequest))
-        }
-        options.signal.addEventListener('abort', abortListener, { once: true })
-      }),
-    ])
-  } finally {
-    if (timeout) clearTimeout(timeout)
-    if (abortListener) options.signal?.removeEventListener('abort', abortListener)
+    return await withTimeout(getStoreMusicUrl(musicInfo, quality, providerId), METADATA_WAIT_MS, 'music URL cache timeout', { signal })
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return null
   }
 }
 
@@ -562,7 +534,7 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
       if (checkedCacheRoutes.has(cacheRouteKey)) continue
       checkedCacheRoutes.add(cacheRouteKey)
       if (shouldRefreshRoute(cacheRouteKey) || isRouteExcluded(cacheRouteKey)) continue
-      const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality, providerId)
+      const cachedUrl = await readCachedMusicUrl(musicInfo, targetQuality, providerId, requestOptions.signal)
       if (!cachedUrl) continue
       try {
         const url = normalizeOnlineMusicUrl(cachedUrl)
@@ -767,18 +739,19 @@ const isOfficialSource = (source: LX.Source) => source == 'tx' || source == 'wy'
 const createMusicCandidateKey = (musicInfo: LX.Music.MusicInfoOnline) => `${musicInfo.source}:${musicInfo.id}`
 
 const connectedAccountCache = { sources: [] as string[], expiresAt: 0 }
-const getConnectedAccountSources = async(): Promise<string[]> => {
+const getConnectedAccountSources = async(signal?: AbortSignal): Promise<string[]> => {
   if (typeof ipcModule.getMusicAccountStatus !== 'function') return []
   if (connectedAccountCache.expiresAt > Date.now()) return connectedAccountCache.sources
   try {
-    const status = await ipcModule.getMusicAccountStatus()
+    const status = await withTimeout(ipcModule.getMusicAccountStatus(), METADATA_WAIT_MS, 'music account status timeout', { signal })
     const sources: string[] = []
     if (status?.tx) sources.push('tx')
     if (status?.wy) sources.push('wy')
     connectedAccountCache.sources = sources
     connectedAccountCache.expiresAt = Date.now() + 15_000
     return sources
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error
     return []
   }
 }
@@ -793,7 +766,7 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
 }): Promise<OnlineMusicUrlResult> => {
   const desiredQuality = quality ?? appSetting['player.playQuality']
   let rateLimitMessage = ''
-  const connectedSources = isCustomApiSource() ? [] : await getConnectedAccountSources()
+  const connectedSources = isCustomApiSource() ? [] : await getConnectedAccountSources(requestOptions?.signal)
   const candidates = orderFallbackCandidates(musicInfos, appSetting['player.fallbackPlatforms'] ?? '', connectedSources).filter((musicInfo, index, list) => {
     const key = createMusicCandidateKey(musicInfo)
     return !retryedMusic.includes(key) && list.findIndex(item => createMusicCandidateKey(item) == key) == index

@@ -10,6 +10,7 @@ import { getUserApiList, getUserApiStatus, sendUserApiRequest, userApiRequestCan
 import { appSetting } from '@renderer/store/setting'
 import { watch } from '@common/utils/vueTools'
 import { toOldMusicInfo } from '@renderer/utils'
+import { withMusicRequestTimeout } from '@renderer/utils/musicRequest'
 import { requestMsg } from '@renderer/utils/message'
 
 export const userApiHealth = createUserApiHealthTracker()
@@ -21,7 +22,8 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
   options.signal?.addEventListener('abort', cancel, { once: true })
   const stop = watch(() => [appSetting['common.apiSource'], appSetting['common.apiPreferQuality'], ...appSetting['common.apiBackupSources']], cancel, { flush: 'sync' })
   try {
-    const list = await getUserApiList()
+    if (controller.signal.aborted) throw new Error(USER_API_CANCELLED)
+    const list = await withMusicRequestTimeout(getUserApiList(), 3_500, 'music API list timeout', { signal: controller.signal })
     const allConfigured = getUserApiProviderIds(appSetting['common.apiSource'], appSetting['common.apiBackupSources'], list, 'all')
     const providers = getUserApiProviderIds(appSetting['common.apiSource'], appSetting['common.apiBackupSources'], list, options.providerScope)
     const hasFallbacks = allConfigured.length > 1 || musicInfo.source === 'tx' || musicInfo.source === 'wy'

@@ -45,7 +45,7 @@ div(:class="[$style.footerLeftControlBtns, { [$style.detail]: detail }]")
 </template>
 
 <script>
-import { computed, onBeforeUnmount, ref } from '@common/utils/vueTools'
+import { computed, ref } from '@common/utils/vueTools'
 import { useI18n } from '@renderer/plugins/i18n'
 
 import {
@@ -55,7 +55,6 @@ import {
   musicInfo,
   playMusicInfo,
   playbackSourceInfo,
-  isPlay,
 } from '@renderer/store/player/state'
 import {
   setShowPlayerDetail,
@@ -66,8 +65,8 @@ import {
 import useNextTogglePlay from '@renderer/utils/compositions/useNextTogglePlay'
 import useToggleDesktopLyric from '@renderer/utils/compositions/useToggleDesktopLyric'
 import { dialog } from '@renderer/plugins/Dialog'
-import { getCurrentTime, onCanplay, setCurrentTime, setMediaDeviceId, setPause, setPlay } from '@renderer/plugins/player'
-import { setMusicUrl } from '@renderer/core/player/action'
+import { setMediaDeviceId } from '@renderer/plugins/player'
+import { reloadCurrentMusic } from '@renderer/core/player/action'
 import { appSetting, saveMediaDeviceId, updateSetting } from '@renderer/store/setting'
 import PlayerAppearanceMenu from './PlayerAppearanceMenu.vue'
 import PlayerQualityMenu from './PlayerQualityMenu.vue'
@@ -110,9 +109,6 @@ export default {
     const qualityMenuVisible = ref(false)
     const appearanceMenuAnchor = ref(null)
     const qualityMenuAnchor = ref(null)
-    let cancelQualityResume = null
-    let qualityResumeTimeout = null
-
     const currentMusicInfo = computed(() => {
       const info = playMusicInfo.musicInfo
       if (!info) return null
@@ -138,11 +134,6 @@ export default {
         downloadVisible.value = true
       } finally { downloadOpening.value = false }
     }
-
-    onBeforeUnmount(() => {
-      cancelQualityResume?.()
-      if (qualityResumeTimeout) clearTimeout(qualityResumeTimeout)
-    })
 
     const ensureVisualizationAudioDevice = async() => {
       if (appSetting['player.mediaDeviceId'] != 'default') {
@@ -218,33 +209,6 @@ export default {
       appearanceMenuVisible.value = false
       qualityMenuAnchor.value = getMenuAnchor(event)
       qualityMenuVisible.value = !qualityMenuVisible.value
-    }
-    const reloadCurrentMusic = quality => {
-      const musicInfo = playMusicInfo.musicInfo
-      const position = getCurrentTime()
-      const shouldResume = isPlay.value
-      if (!musicInfo || 'progress' in musicInfo || musicInfo.source == 'local') return
-
-      cancelQualityResume?.()
-      if (qualityResumeTimeout) clearTimeout(qualityResumeTimeout)
-      const musicId = musicInfo.id
-      cancelQualityResume = onCanplay(() => {
-        cancelQualityResume?.()
-        cancelQualityResume = null
-        if (qualityResumeTimeout) clearTimeout(qualityResumeTimeout)
-        qualityResumeTimeout = null
-        if (playMusicInfo.musicInfo?.id != musicId) return
-        setCurrentTime(position)
-        shouldResume ? setPlay() : setPause()
-      })
-      qualityResumeTimeout = setTimeout(() => {
-        cancelQualityResume?.()
-        cancelQualityResume = null
-        qualityResumeTimeout = null
-      }, 20_000)
-      setPause()
-      window.app_event.pause()
-      setMusicUrl(musicInfo, true, quality)
     }
     const selectQuality = quality => {
       if (appSetting['player.playQuality'] == quality && (!playbackSourceInfo?.value || playbackSourceInfo.value.quality == quality)) return

@@ -10,7 +10,7 @@ import { setAllStatus } from '@renderer/store/player/action'
 
 export default () => {
   const t = useI18n()
-  let retries = 0
+  let loadingToken: number | null = null
   let loadingTimeout: NodeJS.Timeout | null = null
   let probeController: AbortController | null = null
   let probedStreamKey = ''
@@ -48,28 +48,27 @@ export default () => {
     })
   }
 
-  const startLoadingTimeout = () => {
-    // console.log('start load timeout')
-    clearLoadingTimeout()
-    const token = playbackRecovery.token()
-    loadingTimeout = setTimeout(() => {
-      if (window.lx.isPlayedStop || !playbackRecovery.isCurrent(token)) return
-      if (!isEmpty()) setStop()
-      if (playMusicInfo.musicInfo && retries++ < 2) retryMusicUrl(playMusicInfo.musicInfo)
-      else handlePlaybackFailure()
-    }, 25000)
-  }
   const clearLoadingTimeout = () => {
-    if (!loadingTimeout) return
-    // console.log('clear load timeout')
-    clearTimeout(loadingTimeout)
+    if (loadingTimeout != null) clearTimeout(loadingTimeout)
     loadingTimeout = null
+    loadingToken = null
+  }
+
+  const startLoadingTimeout = () => {
+    const token = playbackRecovery.token()
+    if (loadingTimeout != null && loadingToken == token) return
+    clearLoadingTimeout()
+    loadingToken = token
+    loadingTimeout = setTimeout(() => {
+      clearLoadingTimeout()
+      if (window.lx.isPlayedStop || !playbackRecovery.isCurrent(token) || isEmpty()) return
+      if (playMusicInfo.musicInfo) retryMusicUrl(playMusicInfo.musicInfo)
+    }, 25000)
   }
 
   const handleLoadstart = () => {
-    if (window.lx.isPlayedStop || playbackRecovery.isCancelled()) return
+    if (window.lx.isPlayedStop || playbackRecovery.isCancelled() || isEmpty()) return
     isPlayPending.value = true
-    // 关闭失败跳歌也必须结束无响应的加载，最终由 handlePlaybackFailure 决定停留或跳过。
     startLoadingTimeout()
     setAllStatus(t('player__loading'))
   }
@@ -88,34 +87,33 @@ export default () => {
     runStreamQualityProbe()
   }
 
-  const handleEmpied = () => {
-    clearLoadingTimeout()
+  const handleMediaReset = () => {
+    // 换地址也会异步派发旧资源的 pause/emptied，保留新资源的加载期限。
+    if (isEmpty() || playbackRecovery.isCancelled()) clearLoadingTimeout()
   }
 
-  const handleWating = () => {
-    if (playbackRecovery.isCancelled()) return
+  const handleWaiting = () => {
+    if (playbackRecovery.isCancelled() || isEmpty()) return
     isPlayPending.value = true
     startLoadingTimeout()
     setAllStatus(t('player__buffering'))
   }
 
   const handleError = (errCode?: number) => {
-    if (!musicInfo.id) return
+    if (!musicInfo.id || isEmpty()) return
     clearLoadingTimeout()
     if (window.lx.isPlayedStop || playbackRecovery.isCancelled()) return
-    if (!isEmpty()) setStop()
-    if (errCode === 1) { handlePlaybackFailure(); return }
-    if (playMusicInfo.musicInfo && errCode !== 1 && retries++ < 2) {
-      retryMusicUrl(playMusicInfo.musicInfo)
+    if (errCode !== 1 && playMusicInfo.musicInfo) {
       setAllStatus(t('player__refresh_url'))
+      retryMusicUrl(playMusicInfo.musicInfo)
       return
     }
 
+    setStop()
     handlePlaybackFailure()
   }
 
   const handleSetPlayInfo = () => {
-    retries = 0
     probedStreamKey = ''
     cancelStreamProbe()
     clearLoadingTimeout()
@@ -130,20 +128,21 @@ export default () => {
   window.app_event.on('playerLoadstart', handleLoadstart)
   window.app_event.on('playerLoadeddata', handleLoadeddata)
   window.app_event.on('playerPlaying', handlePlaying)
-  window.app_event.on('playerWaiting', handleWating)
-  window.app_event.on('playerEmptied', handleEmpied)
-  window.app_event.on('playerPause', clearLoadingTimeout)
+  window.app_event.on('playerWaiting', handleWaiting)
+  window.app_event.on('playerEmptied', handleMediaReset)
+  window.app_event.on('playerPause', handleMediaReset)
   window.app_event.on('playerError', handleError)
   window.app_event.on('musicToggled', handleSetPlayInfo)
 
   onBeforeUnmount(() => {
     cancelStreamProbe()
+    clearLoadingTimeout()
     window.app_event.off('playerLoadstart', handleLoadstart)
     window.app_event.off('playerLoadeddata', handleLoadeddata)
     window.app_event.off('playerPlaying', handlePlaying)
-    window.app_event.off('playerWaiting', handleWating)
-    window.app_event.off('playerEmptied', handleEmpied)
-    window.app_event.off('playerPause', clearLoadingTimeout)
+    window.app_event.off('playerWaiting', handleWaiting)
+    window.app_event.off('playerEmptied', handleMediaReset)
+    window.app_event.off('playerPause', handleMediaReset)
     window.app_event.off('playerError', handleError)
     window.app_event.off('musicToggled', handleSetPlayInfo)
   })

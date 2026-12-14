@@ -10,6 +10,7 @@ export const findLocalPlayback = async(music: LX.Music.MusicInfoOnline, quality?
   const tasks = (await getDownloadList()).filter(task => task.isComplate && isSamePlatformTrack(music, task.metadata.musicInfo))
   tasks.sort((a, b) => Number(b.metadata.quality == quality) - Number(a.metadata.quality == quality))
   for (const task of tasks) {
+    if (options?.signal?.aborted) return null
     const url = await getDownloadFilePath(task, buildSavePath(task)).catch(() => '')
     const routeKey = `download:${music.source}:${task.id}`
     if (!url || options?.excludedUrls?.has(url) == true || options?.excludedRouteKeys?.has(routeKey) == true) continue
@@ -17,7 +18,9 @@ export const findLocalPlayback = async(music: LX.Music.MusicInfoOnline, quality?
     return { url, info }
   }
   for (const list of [defaultList, loveList, ...userLists]) {
+    if (options?.signal?.aborted) return null
     for (const candidate of await getListMusics(list.id)) {
+      if (options?.signal?.aborted) return null
       if (candidate.source != 'local' || !isSameLocalRecording(music, candidate)) continue
       const url = await getLocalFilePath(candidate).catch(() => '')
       const routeKey = `local:${candidate.id}`

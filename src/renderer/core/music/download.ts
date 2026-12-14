@@ -1,3 +1,4 @@
+import { getPlaybackFilePath } from '@renderer/utils/musicRequest'
 import { getDownloadFilePath } from '@renderer/utils/music'
 
 import {
@@ -19,9 +20,9 @@ export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = tru
 }): Promise<string> => {
   const onlineMusicInfo = musicInfo.metadata.musicInfo
   const routeKey = `download:${onlineMusicInfo.source}:${musicInfo.id}`
-  if (!isRefresh) {
-    const path = await getDownloadFilePath(musicInfo, buildSavePath(musicInfo))
-    if (path && !requestOptions?.excludedRouteKeys?.has(routeKey)) {
+  if (!isRefresh && !requestOptions?.excludedRouteKeys?.has(routeKey)) {
+    const path = await getPlaybackFilePath(async() => getDownloadFilePath(musicInfo, buildSavePath(musicInfo)), requestOptions?.signal)
+    if (path) {
       if (!requestOptions?.excludedUrls?.has(path)) {
         onResolved?.({
           requestedSource: onlineMusicInfo.source,

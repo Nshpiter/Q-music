@@ -1,3 +1,4 @@
+import { withMusicRequestTimeout } from '../musicRequest'
 import bi from './bi'
 import kw from './kw/index'
 import kg from './kg/index'
@@ -69,9 +70,11 @@ export default {
     const excludeSource = ['xm', 'bi']
     for (const source of sources.sources) {
       if (!sources[source.id].musicSearch || source.id == s || excludeSource.includes(source.id)) continue
-      tasks.push(sources[source.id].musicSearch.search(`${musicName} ${singer || ''}`.trim(), 1, limit).catch(_ => null))
+      const query = `${musicName} ${singer || ''}`.trim()
+      const search = Promise.resolve().then(() => sources[source.id].musicSearch.search(query, 1, limit))
+      tasks.push(withMusicRequestTimeout(search, 8_000, 'music search timeout').catch(() => null))
     }
-    return (await Promise.all(tasks)).filter(s => s)
+    return (await Promise.all(tasks)).filter(result => Array.isArray(result?.list))
   },
 
   async findMusic({ name, singer, albumName, interval, source: s }) {

@@ -446,11 +446,13 @@ export const beginCrossfade = () => {
   return true
 }
 
-export const setResource = (src: string) => {
+export const setResource = (src: string, startPosition = 0) => {
   if (!audio) return
   ++playRevision
   playErrorCode = undefined
   audio.src = src
+  // 旧地址在元数据加载前失败时，Chromium 会保留待定位的时间，换歌也要显式归零。
+  audio.currentTime = Number.isFinite(startPosition) && startPosition > 0 ? startPosition : 0
   setPlay()
 }
 
@@ -462,7 +464,6 @@ export const setPlay = () => {
   void current.play().catch((error: unknown) => {
     // 暂停/切歌会正常中断旧 play Promise；不能把迟到的拒绝算到新歌曲上。
     if (revision != playRevision || current != audio || current.error) return
-    if (error instanceof DOMException && error.name == 'AbortError') return
     playErrorCode = error instanceof DOMException && error.name == 'NotAllowedError' ? 1 : 4
     current.dispatchEvent(new Event('error'))
   })

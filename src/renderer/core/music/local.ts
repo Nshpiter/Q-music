@@ -1,3 +1,4 @@
+import { getPlaybackFilePath } from '@renderer/utils/musicRequest'
 import { encodePath } from '@common/utils/common'
 import { updateListMusics } from '@renderer/store/list/action'
 import { saveLyric, saveMusicUrl } from '@renderer/utils/ipc'
@@ -86,9 +87,9 @@ export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = tru
   requestOptions?: MusicUrlRequestOptions
 }): Promise<string> => {
   const localRouteKey = `local:${musicInfo.id}`
-  if (!isRefresh) {
-    const path = await getLocalFilePath(musicInfo)
-    if (path && !requestOptions?.excludedRouteKeys?.has(localRouteKey)) {
+  if (!isRefresh && !requestOptions?.excludedRouteKeys?.has(localRouteKey)) {
+    const path = await getPlaybackFilePath(async() => getLocalFilePath(musicInfo), requestOptions?.signal)
+    if (path) {
       const url = encodePath(path)
       if (!requestOptions?.excludedUrls?.has(url)) {
         onResolved?.({

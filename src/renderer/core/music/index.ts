@@ -20,6 +20,7 @@ import {
 
 import { findLocalPlayback } from './preferLocal'
 import { appSetting } from '@renderer/store/setting'
+import { withMusicRequestTimeout } from '@renderer/utils/musicRequest'
 import { requestMsg } from '@renderer/utils/message'
 import { coverOverride } from '@renderer/store/coverOverrides'
 import { lyricFiles, readLyricFile } from './lyricFile'
@@ -79,7 +80,13 @@ export const getMusicUrl = async({
     return getLocalMusicUrl({ musicInfo, isRefresh, onToggleSource, onResolved, allowToggleSource, requestOptions })
   } else {
     if (appSetting['player.preferLocal'] && !isRefresh) {
-      const local = await findLocalPlayback(musicInfo, quality ?? appSetting['player.playQuality'], requestOptions).catch(() => null)
+      const probe = new AbortController()
+      if (requestOptions?.signal?.aborted) throw new Error(requestMsg.cancelRequest)
+      const lookup = findLocalPlayback(musicInfo, quality ?? appSetting['player.playQuality'], { ...requestOptions, signal: probe.signal })
+      const local = await withMusicRequestTimeout(lookup, 3_500, 'local music lookup timeout', {
+        signal: requestOptions?.signal,
+        onCancel: () => { probe.abort() },
+      }).catch(() => null)
       if (requestOptions?.signal?.aborted) throw new Error(requestMsg.cancelRequest)
       if (local) { onResolved?.(local.info); return local.url }
     }

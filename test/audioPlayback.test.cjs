@@ -40,6 +40,15 @@ test('交叉淡化期间暂停、定位和停止均释放尾轨，尾轨结束�
     assert.equal(ended, 1)
   }
 })
+test('续播地址在加载前失效后，下一首从头开始', () => {
+  const { api, audio } = harness()
+  api.setResource('https://example.test/expired.mp3', 42)
+  assert.equal(audio.currentTime, 42)
+  api.setStop()
+  api.setResource('https://example.test/next.mp3')
+  assert.equal(audio.currentTime, 0)
+})
+
 test('获取地址后明确开始播放，拒绝启动时发出错误而不是静默停在 0:00', async() => {
   const { api, requests } = harness()
   let failures = 0
@@ -55,14 +64,14 @@ test('获取地址后明确开始播放，拒绝启动时发出错误而不是�
 test('关闭自动跳歌时加载仍有超时，暂停后旧超时不再重试', () => {
   const { EventEmitter } = require('node:events')
   const events = new EventEmitter(), timers = new Map()
-  let retries = 0, timerId = 0
+  let retries = 0, timerId = 0, cancelled = false
   const dependencies = {
     '@common/utils/vueTools': { onBeforeUnmount() {} },
     '@renderer/plugins/i18n': { useI18n: () => key => key },
     '@renderer/store/player/state': { musicInfo: { id: 'song' }, playMusicInfo: { musicInfo: { id: 'song' } }, isPlayPending: { value: false } },
     '@renderer/plugins/player': { setStop() {}, isEmpty: () => false },
     '@renderer/core/player': { retryMusicUrl() { retries++ }, handlePlaybackFailure() {} },
-    '@renderer/core/player/recovery': { playbackRecovery: { token: () => 1, isCurrent: () => true, isCancelled: () => false } },
+    '@renderer/core/player/recovery': { playbackRecovery: { token: () => 1, isCurrent: () => !cancelled, isCancelled: () => cancelled } },
     '@renderer/store/player/action': { setAllStatus() {} },
     '@renderer/store/setting': { appSetting: { 'player.autoSkipOnError': false } },
   }
@@ -75,9 +84,15 @@ test('关闭自动跳歌时加载仍有超时，暂停后旧超时不再重试',
   api.default()
   events.emit('playerLoadstart')
   assert.equal(timers.size, 1)
+  const firstTimer = [...timers.keys()][0]
+  events.emit('playerWaiting')
+  events.emit('playerEmptied')
+  events.emit('playerPause')
+  assert.deepEqual([...timers.keys()], [firstTimer], '原生重复缓冲或旧资源退出不能推迟当前加载期限')
   for (const fn of timers.values()) fn()
   assert.equal(retries, 1)
   events.emit('playerWaiting')
+  cancelled = true
   events.emit('playerPause')
   assert.equal(timers.size, 0)
 })
@@ -98,4 +113,14 @@ test('暂停或切歌后旧播放 Promise 的拒绝不会影响新歌曲，浏�
   requests[2].reject(new DOMException('Unsupported', 'NotSupportedError'))
   await flush()
   assert.equal(failures, 1)
+})
+
+test('当前媒体的播放请求意外中断时通知换源流程', async() => {
+  const { api, requests } = harness()
+  const errors = []
+  api.onError(() => errors.push(api.getErrorCode()))
+  api.setResource('https://example.test/interrupted.mp3')
+  requests[0].reject(new DOMException('Interrupted', 'AbortError'))
+  await flush()
+  assert.deepEqual(errors, [4])
 })

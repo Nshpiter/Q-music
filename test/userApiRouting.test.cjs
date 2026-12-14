@@ -50,6 +50,7 @@ function harness({ primaryFails = true, officialAvailable = true, backups = ['us
     '@/utils/message': { requestMsg }, 'react-native-background-timer': { setTimeout, clearTimeout }, '@/utils/musicSdk/api-source': {},
     './official': { getOfficialMusicUrl: official },
   } : {
+    '@renderer/utils/musicRequest': load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg } }),
     '@common/utils/playbackPolicy': policy,
     './userApiFallback': { resolveCustomMusicUrl }, '@renderer/store': { apiSource: { value: 'user_api_primary' } },
     '@renderer/store/utils': {}, '@renderer/utils/musicSdk': sdk, '@renderer/utils/ipc': { getMusicAccountMusicUrl: official, getMusicUrl: async() => null },
@@ -211,6 +212,7 @@ test('关闭跨平台后，播放设置的优先保持音质仍先查备用无�
 test('getPlayQualityCandidates 对缺少 24-bit 元数据的歌屏蔽 24-bit，有真实 24-bit 时正常可选', () => {
   const setting = { 'common.apiSource': 'user_api_primary', 'common.apiBackupSources': ['user_api_backup'], 'common.apiPreferQuality': true }
   const deps = {
+    '@renderer/utils/musicRequest': load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg: {} } }),
     '@common/utils/playbackPolicy': load('src/common/utils/playbackPolicy.ts'),
     './userApiFallback': { resolveCustomMusicUrl: async() => {} }, '@renderer/store': { apiSource: { value: 'user_api_primary' }, qualityList: { value: { tx: ['128k', '320k', 'flac', 'flac24bit'] } } },
     '@renderer/store/utils': {},
@@ -222,4 +224,128 @@ test('getPlayQualityCandidates 对缺少 24-bit 元数据的歌屏蔽 24-bit，�
   const hiRes = { id: 'tx_2', source: 'tx', meta: { _qualitys: { '128k': {}, '320k': {}, flac: {}, flac24bit: {} } } }
   assert.deepEqual(Array.from(api.getPlayQualityCandidates('flac24bit', sqOnly)), ['flac', '320k', '128k'])
   assert.deepEqual(Array.from(api.getPlayQualityCandidates('flac24bit', hiRes)), ['flac24bit', 'flac', '320k', '128k'])
+})
+
+
+test('PC 接口超时后立即返回取消错误，依然尝试下一个平台', async() => {
+  const requestMsg = { cancelRequest: 'cancel http', timeout: 'socket timeout', tooManyRequests: '429', notConnectNetwork: 'offline', unachievable: 'unreachable' }
+  const boundedWait = load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg } }, {
+    setTimeout: (callback, ms) => setTimeout(callback, Math.min(ms, 25)),
+  })
+  const song = { id: 'a', source: 'kg', name: 'song', singer: 'artist', meta: {} }
+  const other = { ...song, id: 'b', source: 'wy' }
+  let cancelled = 0
+  const api = load('src/renderer/core/music/utils.ts', {
+    '@common/utils/playbackPolicy': load('src/common/utils/playbackPolicy.ts'),
+    '@renderer/utils/musicRequest': boundedWait,
+    './userApiFallback': {},
+    '@renderer/store': { apiSource: { value: 'temp' }, qualityList: { value: { kg: ['128k'], wy: ['128k'] } } },
+    '@renderer/store/utils': { assertApiSupport: () => true },
+    '@renderer/utils/musicSdk': { findMusic: async() => [other] },
+    '@renderer/utils/ipc': {
+      getMusicUrl: () => new Promise(() => {}),
+      getMusicAccountStatus: () => new Promise(() => {}),
+      getMusicAccountMusicUrl: async() => ({ status: 'available', url: 'https://audio.test/backup', quality: '128k' }),
+    },
+    '@renderer/store/setting': { appSetting: { 'common.apiSource': 'temp', 'player.playQuality': '128k' } },
+    '@renderer/utils': { toNewMusicInfo: v => v, toOldMusicInfo: v => v }, '@renderer/utils/message': { requestMsg },
+    '@renderer/utils/musicSdk/api-source': { apis: () => ({
+      getMusicUrl() {
+        let rejectPending
+        return {
+          promise: new Promise((resolve, reject) => { rejectPending = reject }),
+          canceleFn() { cancelled++; rejectPending(new Error(requestMsg.cancelRequest)) },
+        }
+      },
+    }) },
+  }, { window: { i18n: { t: key => key }, lx: { apiInitPromise: [Promise.resolve(true)] } } })
+  const result = await api.handleGetOnlineMusicUrl({ musicInfo: song, isRefresh: false, allowToggleSource: true, onToggleSource() {} })
+  assert.equal(result.url, 'https://audio.test/backup')
+  assert.equal(cancelled, 1)
+})
+
+test('PC 匹配同一首歌时保留及时返回的候选，慢平台和异常数据不拖垮换源', async() => {
+  const shortTimer = (callback, ms) => setTimeout(callback, Math.min(ms, 15))
+  const kw = { musicSearch: { search: () => new Promise(() => {}) } }
+  const kg = { musicSearch: { search: async() => ({ list: [{ source: 'kg', name: 'Song', singer: 'Singer', interval: '04:15' }] }) } }
+  const mg = { musicSearch: { search: async() => ({}) } }
+  const sdk = load('src/renderer/utils/musicSdk/index.js', {
+    '../musicRequest': load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg: {} } }, { setTimeout: shortTimer }),
+    './bi': {}, './kw/index': kw, './kg/index': kg, './mg/index': mg, './wy/index': {}, './tx/index': {}, './bd/index': {}, './xm': {}, './api-source': {},
+  }).default
+  const result = await sdk.findMusic({ name: 'Song', singer: 'Singer', source: 'wy', interval: '04:15' })
+  assert.deepEqual(Array.from(result, song => song.source), ['kg'])
+})
+
+test('PC 切歌能中止无响应的自定义脚本清单，旧任务不会调用脚本', async() => {
+  const requestMsg = { cancelRequest: 'cancel http' }
+  let cleaned = 0
+  const controller = new AbortController()
+  const resolve = load('src/renderer/core/music/userApiFallback.ts', {
+    '@common/utils/userApiFallback': load('src/common/utils/userApiFallback.ts'),
+    '@renderer/utils/musicRequest': load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg } }),
+    '@renderer/utils/ipc': { getUserApiList: () => new Promise(() => {}) },
+    '@common/utils/vueTools': { watch: () => () => { cleaned++ } },
+    '@renderer/store/setting': {}, '@renderer/utils': {}, '@renderer/utils/message': { requestMsg },
+  }).resolveCustomMusicUrl
+  const pending = resolve({ source: 'kg' }, '128k', { signal: controller.signal })
+  controller.abort()
+  await assert.rejects(pending, { message: requestMsg.cancelRequest })
+  assert.equal(cleaned, 1)
+})
+
+
+test('PC 首选本地匹配卡住会继续联网取址；手动切歌后不再启动联网播放', async() => {
+  const requestMsg = { cancelRequest: 'cancel http' }
+  let probesCancelled = 0
+  let online = 0
+  const api = load('src/renderer/core/music/index.ts', {
+    './online': { getMusicUrl: async() => { online++; return 'https://audio.test/song' } },
+    './local': {}, './download': {}, './utils': {}, './lyricFile': {}, '@renderer/store/coverOverrides': {},
+    '@renderer/store/setting': { appSetting: { 'player.preferLocal': true } }, '@renderer/utils/message': { requestMsg },
+    '@renderer/utils/musicRequest': load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg } }, {
+      setTimeout: fn => setTimeout(fn, 15),
+    }),
+    './preferLocal': { findLocalPlayback: (_song, _quality, { signal }) => new Promise(() => {
+      signal.addEventListener('abort', () => { probesCancelled++ })
+    }) },
+  })
+  const musicInfo = { id: 'wy_1', source: 'wy' }
+  assert.equal(await api.getMusicUrl({ musicInfo }), 'https://audio.test/song')
+  const controller = new AbortController()
+  const pending = api.getMusicUrl({ musicInfo, requestOptions: { signal: controller.signal } })
+  controller.abort()
+  await assert.rejects(pending, { message: requestMsg.cancelRequest })
+  assert.equal(online, 1)
+  assert.equal(probesCancelled, 2)
+})
+
+test('本地与下载条目的磁盘无响应后能回退到线上，手动取消不会启动回退', async() => {
+  const requestMsg = { cancelRequest: 'cancelled' }
+  const wait = load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg } }, {
+    setTimeout: (callback, delay) => setTimeout(callback, delay === 3500 ? 5 : delay),
+  })
+  const online = { id: 'song', source: 'tx', meta: {} }
+  const downloaded = { id: 'd', progress: 100, metadata: { musicInfo: online } }
+  const local = { id: 'l', source: 'local', meta: { filePath: '/media/song.mp3' } }
+  let calls = 0
+  const pending = () => new Promise(() => {})
+  const deps = {
+    '@renderer/utils/musicRequest': wait, '@renderer/utils/message': { requestMsg },
+    '@renderer/utils/music': { getLocalFilePath: pending, getDownloadFilePath: pending },
+    '@renderer/store/download/utils': { buildSavePath: () => '/media' },
+    '@common/utils/common': {}, '@renderer/store/list/action': {}, '@renderer/utils/ipc': {}, '@renderer/store/setting': {},
+    './online': { getMusicUrl: async() => { calls++; return 'online' } },
+    './utils': { getOnlineOtherSourceMusicUrlByLocal: async() => { calls++; return { url: 'online', isFromCache: true } } },
+  }
+  for (const [file, musicInfo] of [['local', local], ['download', downloaded]]) {
+    const api = load('src/renderer/core/music/' + file + '.ts', deps)
+    const options = { musicInfo, isRefresh: false }
+    assert.equal(await api.getMusicUrl(options), 'online')
+    const controller = new AbortController()
+    const active = api.getMusicUrl({ ...options, requestOptions: { signal: controller.signal } })
+    controller.abort()
+    await assert.rejects(active, /cancelled/)
+  }
+  assert.equal(calls, 2)
 })
