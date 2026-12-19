@@ -81,8 +81,21 @@
           <category android:name="android.intent.category.DEFAULT"/>
         </intent-filter>
 
-        <intent-filter android:priority="80">
-          <!-- <action android:name="android.intent.action.PICK"/> -->
+        <!-- 文档提供方的 content URI 可能只有数字 ID，明确的脚本类型不依赖路径后缀。 -->
+        <intent-filter>
+          <action android:name="android.intent.action.VIEW" />
+          <category android:name="android.intent.category.DEFAULT"/>
+          <category android:name="android.intent.category.OPENABLE"/>
+          <data android:scheme="file"/>
+          <data android:scheme="content"/>
+          <data android:mimeType="text/javascript"/>
+          <data android:mimeType="text/x-javascript"/>
+          <data android:mimeType="application/x-javascript"/>
+          <data android:mimeType="application/javascript"/>
+          <data android:mimeType="application/ecmascript"/>
+          <data android:mimeType="text/ecmascript"/>
+        </intent-filter>
+        <intent-filter>
           <action android:name="android.intent.action.VIEW" />
           <category android:name="android.intent.category.DEFAULT"/>
           <category android:name="android.intent.category.OPENABLE"/>
@@ -92,15 +105,25 @@
           <data android:host="*"/>
           <data android:mimeType="application/octet-stream"/>
 
-          <data android:mimeType="text/javascript"/>
-          <data android:mimeType="application/x-javascript"/>
-          <data android:mimeType="application/javascript"/>
-          <!-- https://stackoverflow.com/a/66402243 -->
+          <data android:mimeType="text/plain"/>
           <data android:pathPattern=".*\\.js" />
           <data android:pathPattern=".*\\..*\\.js" />
           <data android:pathPattern=".*\\..*\\..*\\.js" />
           <data android:pathSuffix=".js" tools:targetApi="s" />
+          <data android:pathPattern=".*\\.mjs" />
+          <data android:pathPattern=".*\\..*\\.mjs" />
+          <data android:pathPattern=".*\\..*\\..*\\.mjs" />
+          <data android:pathSuffix=".mjs" tools:targetApi="s" />
+        </intent-filter>
 
+        <intent-filter android:priority="80">
+          <action android:name="android.intent.action.VIEW" />
+          <category android:name="android.intent.category.DEFAULT"/>
+          <category android:name="android.intent.category.OPENABLE"/>
+          <data android:scheme="file"/>
+          <data android:scheme="content"/>
+          <data android:host="*"/>
+          <data android:mimeType="application/octet-stream"/>
           <data android:mimeType="application/json"/>
           <data android:pathPattern=".*\\.json" />
           <data android:pathPattern=".*\\..*\\.json" />

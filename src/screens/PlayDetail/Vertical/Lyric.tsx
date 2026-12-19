@@ -54,12 +54,10 @@ const LrcLine = memo(({ line, current, adjacent, words, motion, immersive, depth
   const fontFamily = getLyricFontFamily(useSettingValue('playDetail.style.font'))
   const size = getLyricSize(fontSize, immersive)
   const cellOffset = useContext(CellOffset)
-  const visual = useMemo(() => {
-    const rest = immersive ? 0.16 : 0.32
-    if (!cellOffset || !motion || viewport <= 0) {
-      return { opacity: current ? 1 : (immersive ? (adjacent ? 0.52 : 0.18) : rest) }
-    }
-    // 原生滚动直接驱动可见行；沉浸模式下第一眼锁定当前句逐字高亮，第二眼清晰可读紧邻上下句，更远行继续渐隐。
+  // 拆离随滚动变化的原生 Animated 节点与易变的 current/adjacent 状态，
+  // 避免每换一句歌词都跨桥销毁重建 NativeAnimated 图（#67）。
+  const scrollNodes = useMemo(() => {
+    if (!cellOffset || !motion || viewport <= 0) return null
     const span = Math.max(70, viewport * 0.45)
     const relative = Animated.subtract(scrollY, cellOffset)
     const interpolate = (range: number[]) => relative.interpolate({
@@ -72,11 +70,10 @@ const LrcLine = memo(({ line, current, adjacent, words, motion, immersive, depth
     // 低弧度滚筒：歌词像贴在一段圆弧上，远离中心的行绕横轴后仰，快速滑动时呈现滚动感而非中间鼓起（#60）。
     // 弧度随“远近”设置增减：0% 无弧度，最大档上下各约 30°（整面约 60°），避免常态下明显畸变。
     const tilt = Math.min(MAX_LYRIC_TILT_DEG, depth * LYRIC_TILT_PER_DEPTH)
-    const opacity = immersive
-      ? (current ? 1 : adjacent ? interpolate([0.46, 0.55, 0.58, 0.55, 0.46]) : interpolate([rest, 0.24, 0.30, 0.24, rest]))
-      : interpolate([rest, 0.56, 1, 0.56, rest])
     return {
-      opacity,
+      immersiveAdjacentOpacity: interpolate([0.46, 0.55, 0.58, 0.55, 0.46]),
+      immersiveFarOpacity: interpolate([0.16, 0.24, 0.30, 0.24, 0.16]),
+      classicOpacity: interpolate([0.32, 0.56, 1, 0.56, 0.32]),
       transform: [
         { perspective: LYRIC_PERSPECTIVE },
         { translateY: interpolate([-offset, -offset * 0.5, 0, offset * 0.5, offset]) },
@@ -84,7 +81,21 @@ const LrcLine = memo(({ line, current, adjacent, words, motion, immersive, depth
         { scale: interpolate([1 - fraction, 1 - fraction * 0.45, 1, 1 - fraction * 0.45, 1 - fraction]) },
       ],
     }
-  }, [adjacent, cellOffset, depth, current, immersive, motion, scrollY, viewport])
+  }, [cellOffset, depth, motion, scrollY, viewport])
+
+  const visual = useMemo(() => {
+    const rest = immersive ? 0.16 : 0.32
+    if (!scrollNodes) {
+      return { opacity: current ? 1 : (immersive ? (adjacent ? 0.52 : 0.18) : rest) }
+    }
+    const opacity = immersive
+      ? (current ? 1 : adjacent ? scrollNodes.immersiveAdjacentOpacity : scrollNodes.immersiveFarOpacity)
+      : scrollNodes.classicOpacity
+    return {
+      opacity,
+      transform: scrollNodes.transform,
+    }
+  }, [adjacent, current, immersive, scrollNodes])
   const translationSize = immersive ? Math.round(size * 0.58) : size * 0.72
   const translationColor = immersive
     ? (current ? 'rgba(255,255,255,0.86)' : adjacent ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.74)')
@@ -118,6 +129,7 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
   const scrollY = useRef(new Animated.Value(0)).current
   const previewIndex = useRef<number | null>(null)
   const showProgress = useSettingValue('playDetail.isShowLyricProgressSetting')
+  const isWordLyric = useSettingValue('playDetail.isWordLyric')
   const fontFamily = getLyricFontFamily(useSettingValue('playDetail.style.font'))
   const showTranslation = useSettingValue('player.isShowLyricTranslation')
   const [height, setHeight] = useState(0)
@@ -272,7 +284,7 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
     if (nativeEvent.layout.height > 0) setHeight(nativeEvent.layout.height)
   }
   const spacer = useMemo(() => <View style={{ height: spaceHeight }} />, [spaceHeight])
-  const renderItem: FlatListType['renderItem'] = ({ item, index }) => <LrcLine line={item} current={index === line} adjacent={line >= 0 && Math.abs(index - line) === 1} words={lyricVisible && index === line ? matchingWords(timed, item) : undefined} depth={depth} scrollY={scrollY} viewport={height} motion={motion} immersive={immersive} />
+  const renderItem: FlatListType['renderItem'] = ({ item, index }) => <LrcLine line={item} current={index === line} adjacent={line >= 0 && Math.abs(index - line) === 1} words={isWordLyric && lyricVisible && index === line ? matchingWords(timed, item) : undefined} depth={depth} scrollY={scrollY} viewport={height} motion={motion} immersive={immersive} />
 
   return <View style={styles.page}>
     <View style={[styles.trackHeader, wide && { paddingBottom: 6, minHeight: isCar ? 64 : 56 }, immersive && wide && { paddingHorizontal: 0 }]}>
@@ -319,7 +331,7 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
         key={`${fontFamily ?? 'default'}:${fontSize}:${immersive}`}
         ref={flatListRef}
         data={lyricLines}
-        extraData={line}
+        extraData={`${line}:${lyricVisible ? 1 : 0}:${isWordLyric ? 1 : 0}`}
         CellRendererComponent={Cell}
         renderItem={renderItem}
         keyExtractor={(item, index) => `${index}:${item.text}:${item.extendedLyrics.join('|')}`}

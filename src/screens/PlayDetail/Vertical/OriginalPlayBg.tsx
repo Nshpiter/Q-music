@@ -60,29 +60,39 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
     return () => { animation.stop() }
   }, [detailShade, lyricActive, motion])
 
-  const translateX = drift.interpolate({ inputRange: [0, 1], outputRange: [-18, 18] })
-  const translateY = drift.interpolate({ inputRange: [0, 1], outputRange: [22, -22] })
-  const scale = drift.interpolate({ inputRange: [0, 1], outputRange: [1.18, 1.28] })
-  const lyricOpacity = detailShade.interpolate({ inputRange: [0, 1], outputRange: [1, 0] })
+  const imageSource = useMemo(() => (pic ? { uri: pic, headers: defaultHeaders } : undefined), [pic])
+  const lyricOpacity = useMemo(() => detailShade.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), [detailShade])
+  const fadeStyle = useMemo(() => [styles.picWrap, { opacity: fade }], [fade])
+  const detailShadeStyle = useMemo(() => [styles.picMotion, { opacity: detailShade }], [detailShade])
+  const lyricMotionStyle = useMemo(() => {
+    const translateX = drift.interpolate({ inputRange: [0, 1], outputRange: [-18, 18] })
+    const translateY = drift.interpolate({ inputRange: [0, 1], outputRange: [22, -22] })
+    const scale = drift.interpolate({ inputRange: [0, 1], outputRange: [1.18, 1.28] })
+    return [styles.picMotion, { opacity: lyricOpacity, transform: [{ translateX }, { translateY }, { scale }] }]
+  }, [drift, lyricOpacity])
 
   return (
     <View style={styles.root} pointerEvents="none">
       <View style={{ ...styles.base, backgroundColor: theme['q-playdetail-bg'] }} />
-      {pic && !performanceMode ? <Animated.View style={{ ...styles.picWrap, opacity: fade }}>
-        <Animated.View style={[styles.picMotion, { opacity: detailShade }]}>
+      {imageSource && !performanceMode ? <Animated.View style={fadeStyle}>
+        <Animated.View style={detailShadeStyle}>
           <ImageBackground
             style={styles.pic}
             imageStyle={styles.coverPic}
-            source={{ uri: pic, headers: defaultHeaders }}
+            source={imageSource}
             onLoadEnd={refreshGestureBarColor}
+            resizeMethod="resize"
+            fadeDuration={0}
             resizeMode="cover"
             blurRadius={blurRadius}
           />
         </Animated.View>
-        <Animated.View style={[styles.picMotion, { opacity: lyricOpacity, transform: [{ translateX }, { translateY }, { scale }] }]}>
+        <Animated.View style={lyricMotionStyle}>
           <ImageBackground
             style={styles.pic}
-            source={{ uri: pic, headers: defaultHeaders }}
+            source={imageSource}
+            resizeMethod="resize"
+            fadeDuration={0}
             resizeMode="stretch"
             blurRadius={Math.max(blurRadius, 64)}
           />

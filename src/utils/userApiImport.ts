@@ -65,7 +65,7 @@ export const parseUserApiScriptMeta = (script: string): UserApiScriptMeta | null
   const header = /^\s*\/\*[\S\s]+?\*\//.exec(script)?.[0]
   if (!header) return null
   const fields: Record<string, string> = {}
-  for (const line of header.split(/\r?\n/)) {
+  for (const line of header.trimStart().slice(2, -2).split(/\r?\n/)) {
     const match = /^\s*\*?\s*@(\w+)\s+(.+)$/.exec(line)
     if (!match) continue
     const key = match[1].toLowerCase()
@@ -102,6 +102,138 @@ export const validateUserApiScriptSyntax = (script: string): void => {
     const detail = error instanceof Error ? error.message : String(error)
     throw new Error(`无效的自定义源文件：脚本语法错误 (${detail})`)
   }
+}
+
+export interface UserApiImportEntry {
+  script: string
+  sourceUrl?: string
+}
+
+export interface UserApiImportSummary {
+  added: number
+  updated: number
+  skipped: number
+  failed: number
+  firstError?: string
+}
+
+interface ImportTarget {
+  id: string
+  name: string
+  author?: string
+  version?: string
+}
+
+interface ImportOptions {
+  entries: readonly UserApiImportEntry[]
+  getInstalled: () => readonly ImportTarget[]
+  readScript: (id: string) => Promise<string>
+  add: (script: string, sourceUrl?: string) => Promise<unknown>
+  replace: (id: string, script: string, sourceUrl?: string) => Promise<unknown>
+}
+
+const importKey = (meta: Pick<ImportTarget, 'name' | 'author'>, script: string) => {
+  const clean = (value = '') => value.trim().replace(/\s+/g, ' ').toLowerCase()
+  return meta.name.trim() ? JSON.stringify([clean(meta.name), clean(meta.author)]) : script
+}
+
+// 音源常用 v1.2、1.2.0 或四段版本号。忽略构建标识，同版本的正式版优先于预发布版。
+const parseVersion = (version = '') => {
+  const match = /^v?(\d+(?:\.\d+)*)(?:-([\da-z-]+(?:\.[\da-z-]+)*))?(?:\+[\da-z.-]+)?$/i.exec(version.trim())
+  return match && { parts: match[1].split('.').map(Number), pre: match[2]?.split('.') }
+}
+
+const newer = (next: string | undefined, previous: string | undefined, mode: 'select' | 'upgrade'): boolean => {
+  const a = parseVersion(next)
+  const b = parseVersion(previous)
+  // 同批优先选可比较版本，已安装的非标准版本则保留，避免误降级。
+  if (!a || !b) return !!a && (mode == 'select' || !previous?.trim())
+  for (let i = 0; i < Math.max(a.parts.length, b.parts.length); i++) {
+    const diff = (a.parts[i] ?? 0) - (b.parts[i] ?? 0)
+    if (diff) return diff > 0
+  }
+  if (!a.pre || !b.pre) return !a.pre && !!b.pre
+  for (let i = 0; i < Math.min(a.pre.length, b.pre.length); i++) {
+    const left = a.pre[i]
+    const right = b.pre[i]
+    if (left == right) continue
+    const leftNumber = /^\d+$/.test(left)
+    const rightNumber = /^\d+$/.test(right)
+    if (leftNumber != rightNumber) return rightNumber
+    return leftNumber ? Number(left) > Number(right) : left > right
+  }
+  return a.pre.length > b.pre.length
+}
+
+const importBatch = async({ entries, getInstalled, readScript, add, replace }: ImportOptions): Promise<UserApiImportSummary> => {
+  const summary: UserApiImportSummary = { added: 0, updated: 0, skipped: 0, failed: 0 }
+  const fail = (error: unknown) => {
+    summary.failed++
+    summary.firstError ??= error instanceof Error ? error.message : String(error)
+  }
+
+  // 先预检并筛选整批，避免中间版本占用名额、触发多次热加载或覆盖回滚副本。
+  const winners = new Map<string, UserApiImportEntry & { version: string }>()
+  for (const entry of entries) {
+    try {
+      const script = entry.script.trimStart()
+      const meta = parseUserApiScriptMeta(script)
+      if (!meta) throw new Error('无效的自定义源文件')
+      validateUserApiScriptSyntax(script)
+      const sourceUrl = entry.sourceUrl?.trim() ? normalizeUserApiUrl(entry.sourceUrl) : undefined
+      const key = importKey(meta, script)
+      const current = winners.get(key)
+      if (current) {
+        summary.skipped++
+        if (!newer(meta.version, current.version, 'select')) continue
+      }
+      winners.set(key, { script, sourceUrl, version: meta.version })
+    } catch (error) { fail(error) }
+  }
+  if (!winners.size) return summary
+
+  const installed = new Map<string, ImportTarget>()
+  for (const api of getInstalled()) {
+    let target = api
+    let raw = ''
+    // 旧版会截短展示名和作者，未命名脚本则用导入时间命名。按原始头部比对，避免同前缀误覆盖。
+    if (!api.name || api.name.startsWith('user_api_') || [api.name, api.author, api.version].some(value => value?.endsWith('...'))) {
+      // 单个旧文件损坏时仍可按保存的元数据处理其余音源。
+      raw = (await readScript(api.id).catch(() => '')).trimStart()
+      const meta = parseUserApiScriptMeta(raw)
+      if (meta) target = { id: api.id, name: meta.name, author: meta.author, version: meta.version }
+    }
+    const key = importKey(target, raw)
+    const previous = installed.get(key)
+    if (!previous || newer(target.version, previous.version, 'select')) installed.set(key, target)
+  }
+
+  for (const [key, candidate] of winners) {
+    const current = installed.get(key)
+    try {
+      if (current) {
+        if (!newer(candidate.version, current.version, 'upgrade')) {
+          summary.skipped++
+          continue
+        }
+        await replace(current.id, candidate.script, candidate.sourceUrl)
+        summary.updated++
+      } else {
+        if (getInstalled().length >= 20) throw new Error('已达到 20 个音源的上限')
+        await add(candidate.script, candidate.sourceUrl)
+        summary.added++
+      }
+    } catch (error) { fail(error) }
+  }
+  return summary
+}
+
+// 本地和在线导入可能同时完成，后一批在前一批写入后再读取已安装列表。
+let pendingImport = Promise.resolve()
+export const runUserApiImports = async(options: ImportOptions): Promise<UserApiImportSummary> => {
+  const task = pendingImport.then(async() => importBatch(options))
+  pendingImport = task.then(() => {}, () => {})
+  return task
 }
 
 export const validateUserApiScriptResponse = (response: ImportResponse): string => {

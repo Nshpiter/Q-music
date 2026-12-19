@@ -16,7 +16,7 @@ export const checkCode = (code: unknown, success: number) => {
   throw Object.assign(new Error([301, 401, 403, 1000, 104400, 104401].includes(Number(code)) ? 'login_required' : 'unavailable'), { platformCode: Number(code) })
 }
 export const openAccountSession = async(provider: MusicAccountProvider): Promise<AccountSession> => {
-  if (provider == 'kg') fail('unavailable')
+  if (provider == 'kg' || provider == 'bi') fail('unavailable')
   const cookies = await getProviderCookies(provider)
   if (!(provider == 'tx' ? isQQLoginCookieValid(cookies) : isNeteaseLoginCookieValid(cookies))) fail('login_required')
   return { provider, cookies }

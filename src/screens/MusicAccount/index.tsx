@@ -23,6 +23,7 @@ import {
 import { LOGIN_URLS } from '@/core/musicAccount/login'
 import Playlists from './Playlists'
 import KugouLogin from './KugouLogin'
+import BilibiliLogin from './BilibiliLogin'
 import LoginPage from './LoginPage'
 import AccountTransfer from './AccountTransfer'
 import CookieLogin from './CookieLogin'
@@ -30,7 +31,7 @@ import DailySettings from '@/screens/Home/Views/Search/BlankView/DailySettings'
 import { getDailyProvider, setDailyProvider, type DailyProvider } from '@/core/musicAccount/daily'
 import { toast } from '@/utils/tools'
 
-const PROVIDERS: MusicAccountProvider[] = ['tx', 'wy', 'kg']
+const PROVIDERS: MusicAccountProvider[] = ['tx', 'wy', 'kg', 'bi']
 
 const AVATAR_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
@@ -46,7 +47,13 @@ const HeroAvatar = ({ provider, avatar }: { provider: MusicAccountProvider, avat
     )
   }
   const headers = {
-    Referer: provider == 'tx' ? 'https://y.qq.com/' : provider == 'wy' ? 'https://music.163.com/' : 'https://www.kugou.com/',
+    Referer: provider == 'tx'
+      ? 'https://y.qq.com/'
+      : provider == 'wy'
+        ? 'https://music.163.com/'
+        : provider == 'bi'
+          ? 'https://www.bilibili.com/'
+          : 'https://www.kugou.com/',
     'User-Agent': AVATAR_UA,
   }
   return (
@@ -68,8 +75,8 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const t = useI18n()
   const statusBarHeight = useStatusbarHeight()
   const [provider, setProvider] = useState<MusicAccountProvider>(initialProvider)
-  const [connected, setConnected] = useState<Record<MusicAccountProvider, boolean | null>>({ tx: null, wy: null, kg: null })
-  const [profiles, setProfiles] = useState<Record<MusicAccountProvider, MusicAccountProfile | null>>({ tx: null, wy: null, kg: null })
+  const [connected, setConnected] = useState<Record<MusicAccountProvider, boolean | null>>({ tx: null, wy: null, kg: null, bi: null })
+  const [profiles, setProfiles] = useState<Record<MusicAccountProvider, MusicAccountProfile | null>>({ tx: null, wy: null, kg: null, bi: null })
   const [refreshingStatus, setRefreshingStatus] = useState(false)
   const [dailyProvider, setSelectedDailyProvider] = useState<DailyProvider>('tx')
   const [dailySettings, setDailySettings] = useState(false)
@@ -155,9 +162,12 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
 
   const logout = async() => {
     setLoggingOut(true)
+    checkId.current++
     try {
       await logoutMusicAccount(provider)
       if (mounted.current) setRevision(value => value + 1)
+    } catch {
+      if (mounted.current) toast('退出登录失败，请稍后重试')
     } finally {
       if (mounted.current) setLoggingOut(false)
     }
@@ -166,10 +176,11 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const reconnect = async() => {
     // 失效 Cookie 仍可能存在；先清除再打开网页，避免轮询将旧会话判成新授权。
     setLoggingOut(true)
+    checkId.current++
     try {
       invalidateMusicAccountVerification(provider)
       clearLastKnownMusicAccountProfile(provider)
-      if (provider == 'kg') await logoutMusicAccount(provider)
+      if (provider == 'kg' || provider == 'bi') await logoutMusicAccount(provider)
       else await clearProviderCookies(provider)
       notifyMusicAccountChange(provider)
       if (mounted.current) {
@@ -177,6 +188,8 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
         setConnected(value => ({ ...value, [provider]: false }))
         setRevision(value => value + 1)
       }
+    } catch {
+      if (mounted.current) toast('清除登录状态失败，请稍后重试')
     } finally {
       if (mounted.current) setLoggingOut(false)
     }
@@ -202,7 +215,7 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const vipBg = theme.isDark ? 'rgba(245, 184, 65, 0.20)' : 'rgba(217, 138, 18, 0.14)'
   const vipColor = theme.isDark ? '#fbbf24' : '#b45309'
   const providerTitle = (p: MusicAccountProvider) =>
-    t(p == 'kg' ? 'setting_music_account_kugou' : p == 'tx' ? 'setting_music_account_qq' : 'setting_music_account_netease')
+    t(p == 'bi' ? 'setting_music_account_bilibili' : p == 'kg' ? 'setting_music_account_kugou' : p == 'tx' ? 'setting_music_account_qq' : 'setting_music_account_netease')
 
   return (
     <View style={[styles.container, { paddingTop: statusBarHeight, backgroundColor: theme['c-content-background'] }]}>
@@ -314,49 +327,59 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
             </View>
           </View>
           <View style={styles.connectedActions}>
-            <Button
-              disabled={loggingOut || syncing}
-              accessibilityState={{ selected: dailyProvider == provider }}
-              style={[
-                styles.actionChip,
-                {
-                  backgroundColor: dailyProvider == provider ? theme['q-surface-tint'] : theme['q-surface-base'],
-                  borderColor: dailyProvider == provider ? theme['q-accent'] : theme['q-outline'],
-                },
-              ]}
-              onPress={() => {
-                void setDailyProvider(provider).then(() => {
-                  if (mounted.current) { setSelectedDailyProvider(provider); toast(t('daily_provider_saved')) }
-                }).catch(() => { toast(t('daily_preference_failed')) })
-              }}
-            >
-              <Text size={11.5} color={dailyProvider == provider ? theme['q-accent-text'] : theme['q-text-primary']} style={{ fontWeight: '600' }}>
-                {t(dailyProvider == provider ? 'daily_provider_current' : 'daily_provider_use')}
-              </Text>
-            </Button>
-            <Button
-              disabled={loggingOut || syncing}
-              style={[styles.actionChip, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}
-              onPress={() => { setDailySettings(true) }}
-            >
-              <Text size={11.5} color={theme['q-text-secondary']}>
-                {`${t(provider == 'tx' ? 'daily_official_daily' : 'daily_settings')} ›`}
-              </Text>
-            </Button>
-            {provider == 'tx' ? (
-              <Button
-                disabled={loggingOut || syncing}
-                style={[styles.actionChip, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}
-                onPress={() => { setTransferring(true) }}
-              >
-                <Text size={11.5} color={theme['q-accent-text']}>电脑换号 ›</Text>
-              </Button>
-            ) : null}
+            {provider == 'bi' ? (
+              <View style={[styles.actionChip, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
+                <Text size={11.5} color={theme['q-accent-text']} style={{ fontWeight: '600' }}>
+                  {currentProfile?.isVip ? '大会员 · 部分视频支持 Hi-Res 音质' : '已连接 · 支持同步公开/私密收藏夹'}
+                </Text>
+              </View>
+            ) : (
+              <>
+                <Button
+                  disabled={loggingOut || syncing}
+                  accessibilityState={{ selected: dailyProvider == provider }}
+                  style={[
+                    styles.actionChip,
+                    {
+                      backgroundColor: dailyProvider == provider ? theme['q-surface-tint'] : theme['q-surface-base'],
+                      borderColor: dailyProvider == provider ? theme['q-accent'] : theme['q-outline'],
+                    },
+                  ]}
+                  onPress={() => {
+                    void setDailyProvider(provider).then(() => {
+                      if (mounted.current) { setSelectedDailyProvider(provider); toast(t('daily_provider_saved')) }
+                    }).catch(() => { toast(t('daily_preference_failed')) })
+                  }}
+                >
+                  <Text size={11.5} color={dailyProvider == provider ? theme['q-accent-text'] : theme['q-text-primary']} style={{ fontWeight: '600' }}>
+                    {t(dailyProvider == provider ? 'daily_provider_current' : 'daily_provider_use')}
+                  </Text>
+                </Button>
+                <Button
+                  disabled={loggingOut || syncing}
+                  style={[styles.actionChip, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}
+                  onPress={() => { setDailySettings(true) }}
+                >
+                  <Text size={11.5} color={theme['q-text-secondary']}>
+                    {`${t(provider == 'tx' ? 'daily_official_daily' : 'daily_settings')} ›`}
+                  </Text>
+                </Button>
+                {provider == 'tx' ? (
+                  <Button
+                    disabled={loggingOut || syncing}
+                    style={[styles.actionChip, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}
+                    onPress={() => { setTransferring(true) }}
+                  >
+                    <Text size={11.5} color={theme['q-accent-text']}>电脑换号 ›</Text>
+                  </Button>
+                ) : null}
+              </>
+            )}
           </View>
         </View>
       ) : null}
 
-      <DailySettings visible={dailySettings} provider={provider} onClose={() => { setDailySettings(false) }} onChanged={checkConnections} />
+      <DailySettings visible={dailySettings} provider={provider == 'bi' ? 'tx' : provider} onClose={() => { setDailySettings(false) }} onChanged={checkConnections} />
 
       {isConnected ? (
         <Playlists
@@ -431,6 +454,8 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
             <CookieLogin key={`wy-cookie-${revision}`} provider="wy" onConnected={checkConnections} />
           ) : provider == 'kg' ? (
             <KugouLogin key={revision} onConnected={checkConnections} />
+          ) : provider == 'bi' ? (
+            <BilibiliLogin key={revision} onConnected={checkConnections} />
           ) : (
             <LoginPage
               key={`${provider}-${revision}-${provider == 'tx' ? qqLoginMethod : wyLoginMethod}`}
@@ -454,17 +479,17 @@ const styles = StyleSheet.create({
   backBtn: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
   providerGrid: {
     flexDirection: 'row',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingTop: 4,
     paddingBottom: 10,
-    gap: 8,
+    gap: 6,
   },
   providerCard: {
     flex: 1,
     minWidth: 0,
     paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderRadius: 16,
+    paddingHorizontal: 6,
+    borderRadius: 15,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',

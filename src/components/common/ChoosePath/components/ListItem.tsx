@@ -5,6 +5,7 @@ import { useTheme } from '@/store/theme/hook'
 import Text from '@/components/common/Text'
 import { type RowInfo, createStyle } from '@/utils/tools'
 import Button from '@/components/common/Button'
+import Checkbox from '@/components/common/CheckBox/Checkbox'
 
 export interface PathItem {
   name: string
@@ -17,7 +18,8 @@ export interface PathItem {
   disabled?: boolean
 }
 
-export default memo(({ item, onPress, rowInfo }: {
+export default memo(({ item, onPress, rowInfo, checked }: {
+  checked?: boolean
   item: PathItem
   onPress: (item: PathItem) => void
   rowInfo: RowInfo
@@ -51,6 +53,8 @@ export default memo(({ item, onPress, rowInfo }: {
         ) : (
           <Button
             accessibilityLabel={item.name}
+            accessibilityRole={checked === undefined ? 'button' : 'checkbox'}
+            accessibilityState={checked === undefined ? undefined : { checked }}
             style={styles.listItem}
             onPress={() => { onPress(item) }}
           >
@@ -63,6 +67,11 @@ export default memo(({ item, onPress, rowInfo }: {
                 ? <Icon name="chevron-right" color={theme['c-primary-light-100-alpha-600']} size={18} />
                 : <Text style={styles.size} size={12} color={theme['c-font-label']}>{item.sizeText}</Text>
             }
+            {checked !== undefined && (
+              <View pointerEvents="none">
+                <Checkbox status={checked ? 'checked' : 'unchecked'} tintColors={{ true: theme['c-primary'], false: theme['c-font-label'] }} />
+              </View>
+            )}
           </Button>
         )
       }

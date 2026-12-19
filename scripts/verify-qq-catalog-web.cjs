@@ -5,6 +5,8 @@ const harness = require('./verify-account-playlists.cjs')
 const { load, requests, cookies, qq, wy, utils, setHandler, setCookie } = harness
 const api = load('core/musicAccount/playlists.ts', {
   './requests': requests, './cookies': cookies,
+  './bilibili': { assertBilibiliSession: async() => {}, requireBilibiliSession: async() => null, saveBilibiliSession: async s => s },
+  '@/utils/musicSdk/bi': { bilibiliClient: {} },
   '@/utils/musicSdk/tx/songList': qq, '@/utils/musicSdk/wy/songList': wy, '@/utils': utils,
 })
 const csrf = load('core/musicAccount/qqCredentials.ts', {})

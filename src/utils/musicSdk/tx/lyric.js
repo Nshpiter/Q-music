@@ -20,20 +20,35 @@ const parseQrc = text => {
   for (const row of content.split(/\r?\n/)) {
     const header = /^\[(\d+),\d+\](.*)$/.exec(row)
     if (!header) {
-      if (/^\[(?:\d+:\d+|offset:)/i.test(row)) plain.push(row)
+      if (/^\[(?:\d+:\d+|offset:)/i.test(row)) {
+        plain.push(row)
+        if (/^\[offset:/i.test(row)) timed.push(row)
+      }
       continue
     }
     const start = Number(header[1])
     const stamp = '[' + Math.floor(start / 60000) + ':' + String(Math.floor(start / 1000) % 60).padStart(2, '0') + '.' + String(start % 1000).padStart(3, '0') + ']'
     const body = header[2]
-    plain.push(stamp + body.replace(/\(\d+,\d+\)/g, ''))
+    plain.push(stamp + body.replace(/\(-?\d+,-?\d+\)/g, ''))
     let at = 0
     let line = ''
-    for (const tag of body.matchAll(/\((\d+),(\d+)\)/g)) {
-      line += '<' + Math.max(0, Number(tag[1]) - start) + ',' + tag[2] + '>' + body.slice(at, tag.index)
+    let lastEnd = 0
+    for (const tag of body.matchAll(/\((-?\d+),(-?\d+)\)/g)) {
+      const word = body.slice(at, tag.index)
+      const rawStart = Number(tag[1])
+      const rawDur = Number(tag[2])
+      const relStart = rawStart === 0 && rawDur === 0 && line ? lastEnd : Math.max(0, rawStart - start)
+      const dur = rawStart > 0 && rawStart < start && rawStart + rawDur > start
+        ? rawStart + rawDur - start
+        : Math.max(0, rawDur)
+      line += `<${relStart},${dur}>${word}`
+      lastEnd = Math.max(lastEnd, relStart + dur)
       at = tag.index + tag[0].length
     }
-    if (line) timed.push(stamp + line + body.slice(at))
+    if (line) {
+      const tail = body.slice(at)
+      timed.push(stamp + line + (tail ? `<${lastEnd},0>${tail}` : ''))
+    }
   }
   return { lyric: plain.join('\n'), lxlyric: timed.join('\n') }
 }

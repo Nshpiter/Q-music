@@ -1,6 +1,7 @@
 import { setStatusBarLyric, syncStatusBarLyricPlayback, setStatusBarLyricOptions } from './statusBarLyric'
 import {
   play as lrcPlay,
+  syncClock as lrcSyncClock,
   setLyric as lrcSetLyric,
   pause as lrcPause,
   setPlaybackRate as lrcSetPlaybackRate,
@@ -52,6 +53,15 @@ export const handlePlay = (time: number) => {
   lrcPlay(time)
   void syncStatusBarLyricPlayback()
   void playDesktopLyric(time)
+}
+
+export const syncPosition = (seconds: number) => {
+  if (!playerState.isPlay || !Number.isFinite(seconds) || seconds < 0) return
+  const time = seconds * 1000
+  if (lrcSyncClock(time)) {
+    void syncStatusBarLyricPlayback()
+    void playDesktopLyric(time)
+  }
 }
 
 export const seek = (seconds: number) => {

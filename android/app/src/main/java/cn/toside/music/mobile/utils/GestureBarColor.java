@@ -3,6 +3,7 @@ package cn.toside.music.mobile.utils;
 import android.app.Activity;
 import android.graphics.Color;
 import android.os.Build;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.Window;
 import androidx.core.graphics.Insets;
@@ -10,6 +11,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import java.lang.ref.WeakReference;
 
 /**
  * 底部系统导航区全透明沉浸与手势小白条显隐控制：
@@ -19,9 +21,15 @@ import androidx.core.view.WindowInsetsControllerCompat;
  */
 public final class GestureBarColor {
   private static final String PREF_HIDE_NAVIGATION = "hideNavigationBar";
+  private static final long FORCE_REFRESH_MIN_INTERVAL_MS = 400L;
   private static volatile boolean lastLightBars = true;
   private static volatile boolean lastHidden = false;
   private static volatile int currentGestureInsetPx = 0;
+  private static WeakReference<Window> appliedWindowRef;
+  private static boolean appliedInitialized = false;
+  private static boolean appliedLightBars = true;
+  private static boolean appliedHidden = false;
+  private static long lastForceRefreshMs = 0L;
 
   private GestureBarColor() {}
 
@@ -65,14 +73,26 @@ public final class GestureBarColor {
       });
       ViewCompat.requestApplyInsets(content);
     }
-    applySystemBars(window, decor, lastLightBars, lastHidden);
+    applySystemBars(window, decor, lastLightBars, lastHidden, true);
   }
 
   public static void refresh(Activity activity) {
     if (activity == null || activity.isDestroyed()) return;
     Window window = activity.getWindow();
-    applyTransparentWindowFlags(window);
-    applySystemBars(window, window.getDecorView(), lastLightBars, lastHidden);
+    applySystemBars(window, window.getDecorView(), lastLightBars, lastHidden, false);
+  }
+
+  public static void forceRefresh(Activity activity) {
+    if (activity == null || activity.isDestroyed()) return;
+    long now = SystemClock.uptimeMillis();
+    Window window = activity.getWindow();
+    Window prev = appliedWindowRef != null ? appliedWindowRef.get() : null;
+    if (prev == window && appliedInitialized && (now - lastForceRefreshMs) < FORCE_REFRESH_MIN_INTERVAL_MS
+        && appliedLightBars == lastLightBars && appliedHidden == lastHidden) {
+      return;
+    }
+    lastForceRefreshMs = now;
+    applySystemBars(window, window.getDecorView(), lastLightBars, lastHidden, true);
   }
 
   public static void configure(Activity activity, boolean lightBars, boolean hideNavigationBar) {
@@ -83,9 +103,7 @@ public final class GestureBarColor {
       activity.getPreferences(Activity.MODE_PRIVATE).edit().putBoolean(PREF_HIDE_NAVIGATION, hideNavigationBar).apply();
     }
     Window window = activity.getWindow();
-    View decor = window.getDecorView();
-    applyTransparentWindowFlags(window);
-    applySystemBars(window, decor, lightBars, hideNavigationBar);
+    applySystemBars(window, window.getDecorView(), lightBars, hideNavigationBar, false);
   }
 
   private static void applyTransparentWindowFlags(Window window) {
@@ -98,8 +116,17 @@ public final class GestureBarColor {
     }
   }
 
-  private static void applySystemBars(Window window, View decor, boolean lightBars, boolean hideNavigationBar) {
+  private static void applySystemBars(Window window, View decor, boolean lightBars, boolean hideNavigationBar, boolean force) {
+    Window prev = appliedWindowRef != null ? appliedWindowRef.get() : null;
     WindowInsetsControllerCompat controller = new WindowInsetsControllerCompat(window, decor);
+    // 页面切换时 RNN 也会改写导航栏样式，不能只比较上一次由我们写入的值。
+    if (!force && prev == window && appliedInitialized
+        && appliedLightBars == lightBars && appliedHidden == hideNavigationBar
+        && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || controller.isAppearanceLightNavigationBars() == lightBars)
+        && window.getNavigationBarColor() == Color.TRANSPARENT) {
+      return;
+    }
+    applyTransparentWindowFlags(window);
     controller.setAppearanceLightNavigationBars(lightBars);
     if (hideNavigationBar) {
       controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -107,5 +134,9 @@ public final class GestureBarColor {
     } else {
       controller.show(WindowInsetsCompat.Type.navigationBars());
     }
+    appliedWindowRef = new WeakReference<>(window);
+    appliedInitialized = true;
+    appliedLightBars = lightBars;
+    appliedHidden = hideNavigationBar;
   }
 }

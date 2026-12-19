@@ -70,7 +70,15 @@ const requests = load('core/musicAccount/requests.ts', { './cookies': cookies, '
     return { ok: true, json: async () => result }
   },
 })
-const api = load('core/musicAccount/playlists.ts', { './requests': requests, './cookies': cookies, '@/utils/musicSdk/tx/songList': qq, '@/utils/musicSdk/wy/songList': wy, '@/utils': utils })
+const api = load('core/musicAccount/playlists.ts', {
+  './requests': requests,
+  './cookies': cookies,
+  './bilibili': { assertBilibiliSession: async() => {}, requireBilibiliSession: async() => null, saveBilibiliSession: async s => s },
+  '@/utils/musicSdk/bi': { bilibiliClient: {} },
+  '@/utils/musicSdk/tx/songList': qq,
+  '@/utils/musicSdk/wy/songList': wy,
+  '@/utils': utils,
+})
 const wyTrack = id => ({ id, name: `歌 ${id}`, ar: [{ name: '歌手' }], al: { id: 2, name: '专辑', picUrl: 'https://example.test/cover' }, dt: 120000 })
 const qqTrack = id => ({ id, mid: `mid${id}`, title: `歌 ${id}`, singer: [{ name: '歌手' }], album: { mid: 'album', name: '专辑' }, file: { media_mid: `media${id}`, size_128mp3: 100, size_320mp3: 0, size_flac: 0, size_hires: 0 }, interval: 120 })
 const state = { userList: [] }

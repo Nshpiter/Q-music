@@ -26,6 +26,106 @@ const qr = { key: 'test-code', mid: session.mid, expiresAt: Date.now() + 120000 
 const response = data => ({ ok: true, status: 200, json: async () => ({ status: 1, error_code: 0, data }) })
 const hash = n => n.toString(16).padStart(32, '0').toUpperCase()
 
+test('B 站凭据只使用原生加密存储，退出使旧登录失效，清除失败可重试', async () => {
+  const modules = {}
+  let stored = null, canClear = false
+  const auth = load('src/core/musicAccount/bilibili.ts', {
+    'react-native': { NativeModules: modules },
+    '@react-native-async-storage/async-storage': { removeItem: async () => {} },
+    '@/utils/bilibili': load('src/utils/bilibili.ts'),
+  })
+  const before = auth.getBilibiliSessionRevision()
+  const user = { cookie: 'SESSDATA=old; DedeUserID=101' }
+  await assert.rejects(auth.saveBilibiliSession(user, before), /credential_storage/)
+  modules.MusicCredentialModule = {
+    getBilibiliSession: async () => stored,
+    setBilibiliSession: async value => { stored = value },
+    clearBilibiliSession: async () => {
+      if (!canClear) throw new Error('disk failure')
+      stored = null
+    },
+  }
+  await auth.saveBilibiliSession(user, before)
+  const revision = auth.getBilibiliSessionRevision()
+  await assert.rejects(auth.clearBilibiliSession(), /disk failure/)
+  assert.equal((await auth.readBilibiliSession()).mid, '101')
+  canClear = true
+  await auth.clearBilibiliSession()
+  await assert.rejects(auth.saveBilibiliSession(user, revision), /account_changed/)
+  assert.equal(await auth.readBilibiliSession(), null)
+  assert.equal(stored, null)
+})
+
+test('并发读取共用一次原生调用；退出后迟到的读取不返回任何账号', async () => {
+  let finish, calls = 0
+  const auth = load('src/core/musicAccount/bilibili.ts', {
+    'react-native': { NativeModules: { MusicCredentialModule: {
+      getBilibiliSession: () => new Promise(resolve => { calls++; finish = resolve }),
+      setBilibiliSession: async () => {}, clearBilibiliSession: async () => {},
+    } } },
+    '@react-native-async-storage/async-storage': { removeItem: async () => {} },
+    '@/utils/bilibili': load('src/utils/bilibili.ts'),
+  })
+  const pending = Promise.all([auth.readBilibiliSession(), auth.readBilibiliSession()])
+  assert.equal(calls, 1)
+  await auth.clearBilibiliSession()
+  await auth.saveBilibiliSession({ cookie: 'SESSDATA=new; DedeUserID=222' }, auth.getBilibiliSessionRevision())
+  finish(JSON.stringify({ cookie: 'SESSDATA=old; DedeUserID=111' }))
+  assert.deepEqual(await pending, [null, null])
+  assert.equal((await auth.readBilibiliSession()).mid, '222')
+})
+
+test('B 站资料刷新期间退出，迟到的响应不会恢复登录和资料', async () => {
+  let session = { cookie: 'SESSDATA=test', mid: '123' }, revision = 1
+  let finish, start
+  const pending = new Promise(resolve => { start = resolve })
+  const profile = load('src/core/musicAccount/profile.ts', {
+    './cookies': {}, './kugou': {}, './qqCredentials': {}, './requests': {}, './verify': {},
+    './bilibili': { readBilibiliSession: async () => session, getBilibiliSessionRevision: () => revision },
+    '@/utils/musicSdk/bi': { bilibiliClient: { getNavProfile: async () => {
+      start()
+      return new Promise(resolve => { finish = resolve })
+    } } },
+  })
+  const result = profile.getMusicAccountProfile('bi', true)
+  await pending
+  session = null
+  revision++
+  finish({ connected: true, mid: '123', name: 'old' })
+  assert.equal((await result).connected, false)
+  assert.equal((await profile.peekMusicAccountProfile('bi')).connected, false)
+})
+
+test('B 站请求不使用共享 Cookie，主备音频均失败时不再返回已失败地址', async () => {
+  const rejected = new Set()
+  const bi = load('src/utils/musicSdk/bi/index.ts', {
+    '../../request': { httpFetch: (url, opts) => {
+      assert.equal(opts.credentials, 'omit')
+      const data = url.includes('/view?') ? { pages: [{ cid: 7 }] } : { dash: {
+        flac: { audio: { baseUrl: 'https://media.bilivideo.com/primary' } },
+        audio: [{ codecs: 'mp4a.40.2', baseUrl: 'https://media.bilivideo.com/backup' }],
+      } }
+      return { promise: Promise.resolve({ body: { code: 0, data } }) }
+    } },
+    '@/utils/bilibili': load('src/utils/bilibili.ts'),
+    '@/core/musicAccount/bilibili': { getBilibiliAuthCookie: async () => '' },
+  })
+  const online = load('src/core/music/online.ts', {
+    './userApiFallback': { isFailedPlaybackUrl: url => rejected.has(url) },
+    '@/utils/musicRequest': {}, '@/utils/message': {}, '@/utils/musicSdk/alignLyricExtras': {},
+    '@/utils/musicSdk/bi': bi, '@/utils/data': {}, '@/core/list': {}, '@/store/setting/state': {},
+    './utils': {}, '@/utils/musicSdk': {}, '@/utils': {},
+  })
+  const request = () => online.getMusicPlayUrlInfo({ musicInfo: { source: 'bi', meta: { songId: 'BV1xx411c7mD:7' } }, quality: 'flac24bit' })
+  const first = await request()
+  assert.equal(first.quality, 'flac24bit')
+  rejected.add(first.url)
+  const second = await request()
+  assert.equal(second.quality, '192k')
+  rejected.add(second.url)
+  await assert.rejects(request(), /audio_unavailable/)
+})
+
 test('酷狗服务端缩小分页时继续读取，短页重复仍拒绝覆盖', async () => {
   const requested = []
   const api = kg.createKugouApi(async (_url, init) => {
@@ -101,6 +201,8 @@ test('账号导入和日推使用逐曲完整性校验，合法音质合并可�
       '@/utils/qqPlaylistTarget': load('src/utils/qqPlaylistTarget.ts'),
       './cookies': {}, './requests': { fail: (code = 'unavailable') => { throw Error(code) } }, './types': {},
       '@/utils/musicSdk/tx/songList': {}, '@/utils/musicSdk/wy/songList': {}, '@/utils/musicSdk/kg/songList': songList,
+      '@/utils/musicSdk/bi': { bilibiliClient: {} },
+      './bilibili': { assertBilibiliSession: async () => {}, requireBilibiliSession: async () => null, saveBilibiliSession: async s => s },
       '@/utils': { toNewMusicInfo: row => row }, './kugou': {
         assertKugouSession: async () => {},
         kugouApi: { getPlaylistHashes: async () => [hash(1), hash(2)] },

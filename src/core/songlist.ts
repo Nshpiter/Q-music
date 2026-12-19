@@ -5,7 +5,16 @@ import musicSdk from '@/utils/musicSdk'
 import { withBrowseTimeout } from './browseRequest'
 
 
+const MAX_LIST_CACHE_SIZE = 32
 const cache = new Map<string, ListInfo>()
+const setListCache = (key: string, value: ListInfo) => {
+  if (cache.has(key)) cache.delete(key)
+  else if (cache.size >= MAX_LIST_CACHE_SIZE) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(key, value)
+}
 const listRequests = new Map<string, Promise<ListInfo>>()
 const getDetailReader = createDetailCache<ListDetailInfo>(async(source, id, page) => {
   const provider = musicSdk[source]?.songList
@@ -75,12 +84,15 @@ export const getList = async(source: LX.OnlineSource, tabId: string, sortId: str
   const listCache = cache.get(pageKey)
   if (listCache) {
     if (isRefresh) cache.delete(pageKey)
-    else return listCache
+    else {
+      setListCache(pageKey, listCache)
+      return listCache
+    }
   }
 
   const request = withBrowseTimeout(musicSdk[source]?.songList.getList(sortId, tabId, page) as Promise<ListInfo>).then((result: ListInfo) => {
     if (!Array.isArray(result?.list) || !Number.isFinite(result.limit) || result.limit <= 0) throw new Error('Invalid song list response')
-    if (listRequests.get(pageKey) === request) cache.set(pageKey, result)
+    if (listRequests.get(pageKey) === request) setListCache(pageKey, result)
     return result
     // if (pageKey != listInfo.key) return
     // setList(result, tabId, sortId, page)

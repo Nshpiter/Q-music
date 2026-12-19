@@ -10,6 +10,7 @@ import android.graphics.Region;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.Layout;
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.TextView;
 
@@ -30,6 +31,7 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
   public void setTiming(Sweep view, @Nullable ReadableArray timing) {
     view.timing = timing;
     view.measuredLayout = null;
+    view.measuredText = null;
     view.invalidate();
   }
 
@@ -43,8 +45,9 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
   @ReactProp(name = "clock")
   public void setClock(Sweep view, @Nullable ReadableArray clock) {
     view.anchor = SystemClock.uptimeMillis();
-    view.position = clock == null ? 0 : clock.getDouble(0);
-    view.rate = clock == null ? 0 : clock.getDouble(1);
+    boolean valid = clock != null && clock.size() >= 2;
+    view.position = valid ? clock.getDouble(0) : 0;
+    view.rate = valid ? clock.getDouble(1) : 0;
     view.invalidate();
   }
 
@@ -63,8 +66,11 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
   public static class Sweep extends ReactViewGroup {
     private ReadableArray timing;
     private Layout measuredLayout;
+    private CharSequence measuredText;
+    private boolean measurementFailed = false;
     private final ArrayList<Piece> pieces = new ArrayList<>();
     private final Path reveal = new Path();
+    private final RectF revealBounds = new RectF();
     private final Paint ink = new Paint();
     private int sungColor = Color.WHITE;
     private boolean filterReady = false;
@@ -101,35 +107,95 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
 
     // 使用歌词 TextView 自己的排版，保留系统字体、连字、对齐与自动换行的位置。
     private void measureWords(Layout layout) {
-      measuredLayout = layout;
       pieces.clear();
-      if (timing == null || timing.size() % 3 != 0) return;
+      measuredLayout = null;
+      measuredText = null;
+      measurementFailed = false;
+      if (timing == null || timing.size() % 3 != 0) {
+        measurementFailed = true;
+        return;
+      }
+      CharSequence content = layout.getText();
+      int textLen = content.length();
+      if (textLen == 0) {
+        measurementFailed = true;
+        return;
+      }
+      int lastTimingEnd = timing.size() >= 3 ? timing.getInt(timing.size() - 3) : 0;
+      if (lastTimingEnd > textLen) {
+        measurementFailed = true;
+        return;
+      }
+
       int offset = 0;
+      int lineCount = layout.getLineCount();
       Path selection = new Path();
       for (int i = 0; i < timing.size(); i += 3) {
         int end = timing.getInt(i);
-        if (end <= offset || end > layout.getText().length()) { pieces.clear(); return; }
+        if (end <= offset || end > textLen) {
+          pieces.clear();
+          measurementFailed = true;
+          return;
+        }
         int first = pieces.size();
-        float width = 0;
+        float width = 0f;
         while (offset < end) {
           int line = layout.getLineForOffset(offset);
-          int limit = Math.min(end, layout.getLineEnd(line));
+          int lineEnd = layout.getLineEnd(line);
+          int limit = Math.min(end, lineEnd);
           boolean rtl = layout.isRtlCharAt(offset);
           int next = offset + 1;
           while (next < limit && layout.isRtlCharAt(next) == rtl) next++;
-          layout.getSelectionPath(offset, next, selection);
-          RectF bounds = new RectF();
-          selection.computeBounds(bounds, true);
-          if (bounds.intersect(layout.getLineLeft(line), layout.getLineTop(line),
-              layout.getLineRight(line), layout.getLineBottom(line))) {
-            pieces.add(new Piece(bounds, rtl));
-            width += bounds.width();
+
+          // 仅测量本行可见字符，避免折行处末尾空格跨行或宽度为 0 产生 NaN 导致错位高亮（#68）。
+          int visibleEnd = Math.min(next, layout.getLineVisibleEnd(line));
+          if (visibleEnd > offset) {
+            float lineLeft = layout.getLineLeft(line);
+            float lineRight = layout.getLineRight(line);
+            float lineTop = layout.getLineTop(line);
+            float lineBottom = layout.getLineBottom(line);
+            RectF bounds = new RectF();
+            boolean crossesWrapBoundary = visibleEnd == lineEnd && line < lineCount - 1;
+            if (!crossesWrapBoundary) {
+              selection.rewind();
+              layout.getSelectionPath(offset, visibleEnd, selection);
+              selection.computeBounds(bounds, true);
+            } else {
+              // 非末行折行边界不调用 getSelectionPath(offset, lineEnd)：
+              // Android 多行选区分支会把 endline 跳到下一行，将 bounds.left 拉回行首导致整行误亮（#68）。
+              int paragraphDir = layout.getParagraphDirection(line);
+              if (!rtl && paragraphDir == Layout.DIR_LEFT_TO_RIGHT) {
+                float startX = layout.getPrimaryHorizontal(offset);
+                bounds.set(Math.min(startX, lineRight), lineTop, lineRight, lineBottom);
+              } else if (rtl && paragraphDir == Layout.DIR_RIGHT_TO_LEFT) {
+                float startX = layout.getPrimaryHorizontal(offset);
+                bounds.set(lineLeft, lineTop, Math.max(lineLeft, startX), lineBottom);
+              } else {
+                float lastAdvance = layout.getPaint().measureText(content, visibleEnd - 1, visibleEnd);
+                if (visibleEnd - 1 > offset) {
+                  selection.rewind();
+                  layout.getSelectionPath(offset, visibleEnd - 1, selection);
+                  selection.computeBounds(bounds, true);
+                  if (rtl) bounds.left -= lastAdvance;
+                  else bounds.right += lastAdvance;
+                } else {
+                  float startX = layout.getPrimaryHorizontal(offset);
+                  if (rtl) bounds.set(startX - lastAdvance, lineTop, startX, lineBottom);
+                  else bounds.set(startX, lineTop, startX + lastAdvance, lineBottom);
+                }
+              }
+            }
+            if (bounds.intersect(lineLeft, lineTop, lineRight, lineBottom) && bounds.width() > 0f) {
+              pieces.add(new Piece(bounds, rtl));
+              width += bounds.width();
+            }
           }
           offset = next;
         }
+        if (width <= 0f) continue;
         double start = timing.getDouble(i + 1);
-        double duration = timing.getDouble(i + 2) - start;
-        float distance = 0;
+        double duration = Math.max(0.0, timing.getDouble(i + 2) - start);
+        float distance = 0f;
         for (int j = first; j < pieces.size(); j++) {
           Piece piece = pieces.get(j);
           piece.start = start + duration * distance / width;
@@ -137,6 +203,9 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
           piece.end = start + duration * distance / width;
         }
       }
+      measuredLayout = layout;
+      measuredText = content;
+      measurementFailed = pieces.isEmpty() && timing.size() > 0;
     }
 
     @Override protected void dispatchDraw(Canvas canvas) {
@@ -151,7 +220,19 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
         super.dispatchDraw(canvas);
         return;
       }
-      if (measuredLayout != layout) measureWords(layout);
+      if (measuredLayout != layout || !TextUtils.equals(measuredText, layout.getText())) measureWords(layout);
+      if (measurementFailed) {
+        // 测量失败时平滑降级为整句高亮，避免激活行停留在未唱暗色。
+        updateInkFilter(Color.alpha(text.getCurrentTextColor()));
+        revealBounds.set(0f, 0f, getWidth(), getHeight());
+        int fallbackSave = canvas.saveLayer(revealBounds, ink);
+        try {
+          super.dispatchDraw(canvas);
+        } finally {
+          canvas.restoreToCount(fallbackSave);
+        }
+        return;
+      }
       double elapsed = position + (SystemClock.uptimeMillis() - anchor) * rate;
       double nextStart = Double.POSITIVE_INFINITY;
       boolean animating = false;
@@ -163,8 +244,9 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
         }
         RectF b = piece.bounds;
         float width = b.width();
-        if (elapsed < piece.end) {
-          width *= (float) ((elapsed - piece.start) / (piece.end - piece.start));
+        if (elapsed < piece.end && piece.end > piece.start) {
+          float fraction = (float) ((elapsed - piece.start) / (piece.end - piece.start));
+          width *= Math.max(0f, Math.min(1f, fraction));
           animating = true;
         }
         reveal.addRect(piece.rtl ? b.right - width : b.left, b.top,
@@ -188,19 +270,22 @@ public class TimedLyricManager extends ViewGroupManager<TimedLyricManager.Sweep>
         }
 
         updateInkFilter(Color.alpha(text.getCurrentTextColor()));
+        reveal.computeBounds(revealBounds, true);
+        revealBounds.offset(x, y);
+        revealBounds.inset(-2f, -2f);
         int sungSave = canvas.save();
         try {
           canvas.translate(x, y);
           canvas.clipPath(reveal);
           canvas.translate(-x, -y);
-          // 复用子视图已排好的文字，裁剪后按目标实色与完整不透明度重绘已唱像素。
-          canvas.saveLayer(null, ink);
+          // 仅对已唱路径的紧致包围盒分配离屏层，避免每帧整视图 saveLayer 造成 GPU 带宽与内存抖动（#67）。
+          canvas.saveLayer(revealBounds, ink);
           super.dispatchDraw(canvas);
         } finally {
           canvas.restoreToCount(sungSave);
         }
       }
-      if (rate > 0 && isShown()) {
+      if (rate > 0 && isShown() && getWindowVisibility() == VISIBLE) {
         if (animating) postInvalidateOnAnimation();
         else if (Double.isFinite(nextStart)) postInvalidateDelayed((long) Math.ceil((nextStart - elapsed) / rate));
       }

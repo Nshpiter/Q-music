@@ -1,4 +1,4 @@
-import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple } from '@/plugins/storage'
+import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple, saveUserApiData } from '@/plugins/storage'
 import { DEFAULT_SETTING, LIST_IDS, NAV_MENUS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
 import { throttle } from './common'
 import { normalizeUserApiUrl, parseUserApiScriptMeta, validateUserApiScriptSyntax } from './userApiImport'
@@ -544,57 +544,36 @@ const INFO_NAMES = {
   homepage: 1024,
   version: 36,
 } as const
-type INFO_NAMES_Type = typeof INFO_NAMES
-const matchInfo = (scriptInfo: string) => {
-  const infoArr = scriptInfo.split(/\r?\n/)
-  const rxp = /^\s?\*\s?@(\w+)\s(.+)$/
-  const infos: Partial<Record<keyof typeof INFO_NAMES, string>> = {}
-  for (const info of infoArr) {
-    const result = rxp.exec(info)
-    if (!result) continue
-    const key = result[1] as keyof typeof INFO_NAMES
-    if (INFO_NAMES[key] == null) continue
-    infos[key] = result[2].trim()
+const getScriptInfo = (script: string, fallbackName?: string) => {
+  const meta = parseUserApiScriptMeta(script)
+  if (!meta) throw new Error(global.i18n.t('user_api_add_failed_tip'))
+  validateUserApiScriptSyntax(script)
+  const { name, author, version, description, homepage } = meta
+  const info = { name, author, version, description, homepage }
+  for (const key of Object.keys(INFO_NAMES) as Array<keyof typeof INFO_NAMES>) {
+    if (info[key].length > INFO_NAMES[key]) info[key] = info[key].slice(0, INFO_NAMES[key]) + '...'
   }
-
-  for (const [key, len] of Object.entries(INFO_NAMES) as Array<{ [K in keyof INFO_NAMES_Type]: [K, INFO_NAMES_Type[K]] }[keyof INFO_NAMES_Type]>) {
-    infos[key] ||= ''
-    if (infos[key] == null) infos[key] = ''
-    else if (infos[key].length > len) infos[key] = infos[key].substring(0, len) + '...'
-  }
-
-  return infos as Record<keyof typeof INFO_NAMES, string>
+  info.name ||= fallbackName ?? `user_api_${new Date().toLocaleString()}`
+  return { ...info, updateLog: meta.updateLog.slice(0, 160) || undefined }
 }
 export const addUserApi = async(script: string, sourceUrl?: string): Promise<LX.UserApi.UserApiInfo> => {
-  const result = /^\/\*[\S|\s]+?\*\//.exec(script)
-  if (!result) throw new Error(global.i18n.t('user_api_add_failed_tip'))
-  validateUserApiScriptSyntax(script)
-
-  let scriptInfo = matchInfo(result[0])
-  const parsedMeta = parseUserApiScriptMeta(script)
-
-  scriptInfo.name ||= `user_api_${new Date().toLocaleString()}`
   const apiInfo: LX.UserApi.UserApiInfo = {
     id: `user_api_${Math.random().toString().substring(2, 5)}_${Date.now()}`,
-    ...scriptInfo,
-    ...(parsedMeta?.updateLog ? { updateLog: parsedMeta.updateLog.slice(0, 160) } : {}),
+    ...getScriptInfo(script),
     allowShowUpdateAlert: true,
     ...(sourceUrl?.trim() ? { sourceUrl: normalizeUserApiUrl(sourceUrl) } : {}),
   }
-  userApis.push(apiInfo)
-  await saveDataMultiple([
-    [userApiPrefix, userApis],
+  await saveUserApiData([
+    [userApiPrefix, [...userApis, apiInfo]],
     [`${userApiPrefix}${apiInfo.id}`, script],
   ])
+  userApis.push(apiInfo)
   return apiInfo
 }
 export const replaceUserApiScript = async(id: string, script: string, sourceUrl?: string): Promise<{ changed: boolean, apiInfo: LX.UserApi.UserApiInfo, apiList: LX.UserApi.UserApiInfo[] }> => {
-  const targetApi = userApis?.find(api => api.id == id)
+  const targetApi = userApis.find(api => api.id == id)
   if (!targetApi) throw new Error('API not found')
-  const result = /^\/\*[\S|\s]+?\*\//.exec(script)
-  if (!result) throw new Error(global.i18n.t('user_api_add_failed_tip'))
-  validateUserApiScriptSyntax(script)
-
+  const scriptInfo = getScriptInfo(script, targetApi.name)
   const currentScript = await getUserApiScript(id)
   const nextUrl = sourceUrl && normalizeUserApiUrl(sourceUrl)
   if (currentScript === script) {
@@ -602,45 +581,37 @@ export const replaceUserApiScript = async(id: string, script: string, sourceUrl?
     return { changed: false, apiInfo: { ...targetApi }, apiList: [...userApis] }
   }
 
-  const previousVersion = targetApi.version || ''
-  const scriptInfo = matchInfo(result[0])
-  const parsedMeta = parseUserApiScriptMeta(script)
-  scriptInfo.name ||= targetApi.name
-  Object.assign(targetApi, scriptInfo, {
+  const updated = {
+    ...targetApi,
+    ...scriptInfo,
     hasRollback: Boolean(currentScript),
     ...(nextUrl ? { sourceUrl: nextUrl } : {}),
-    previousVersion,
-    updateLog: parsedMeta?.updateLog ? parsedMeta.updateLog.slice(0, 160) : undefined,
-  })
+    previousVersion: targetApi.version || '',
+  }
   const pairs: Array<[string, any]> = [
-    [userApiPrefix, userApis],
+    [userApiPrefix, userApis.map(api => api.id == id ? updated : api)],
     [`${userApiPrefix}${id}`, script],
   ]
   if (currentScript) pairs.push([`${userApiPrefix}${id}_bak`, currentScript])
-  await saveDataMultiple(pairs)
+  await saveUserApiData(pairs)
+  Object.assign(targetApi, updated)
   return { changed: true, apiInfo: { ...targetApi }, apiList: [...userApis] }
 }
 export const rollbackUserApiScript = async(id: string): Promise<{ restored: boolean, apiInfo: LX.UserApi.UserApiInfo, apiList: LX.UserApi.UserApiInfo[] }> => {
-  const targetApi = userApis?.find(api => api.id == id)
+  const targetApi = userApis.find(api => api.id == id)
   if (!targetApi) throw new Error('API not found')
   const backupScript = await getData<string>(`${userApiPrefix}${id}_bak`) ?? ''
   if (!backupScript) return { restored: false, apiInfo: { ...targetApi }, apiList: [...userApis] }
-  const result = /^\/\*[\S|\s]+?\*\//.exec(backupScript)
-  if (!result) throw new Error(global.i18n.t('user_api_add_failed_tip'))
-  const scriptInfo = matchInfo(result[0])
-  const parsedMeta = parseUserApiScriptMeta(backupScript)
-  scriptInfo.name ||= targetApi.name
-  Object.assign(targetApi, scriptInfo, {
-    hasRollback: false,
-    previousVersion: undefined,
-    updateLog: parsedMeta?.updateLog ? parsedMeta.updateLog.slice(0, 160) : undefined,
-  })
-  delete targetApi.hasRollback
-  delete targetApi.previousVersion
-  await saveDataMultiple([
-    [userApiPrefix, userApis],
+  const restored = { ...targetApi, ...getScriptInfo(backupScript, targetApi.name) }
+  delete restored.hasRollback
+  delete restored.previousVersion
+  await saveUserApiData([
+    [userApiPrefix, userApis.map(api => api.id == id ? restored : api)],
     [`${userApiPrefix}${id}`, backupScript],
   ])
+  Object.assign(targetApi, restored)
+  delete targetApi.hasRollback
+  delete targetApi.previousVersion
   await removeData(`${userApiPrefix}${id}_bak`)
   return { restored: true, apiInfo: { ...targetApi }, apiList: [...userApis] }
 }

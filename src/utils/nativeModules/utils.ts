@@ -4,6 +4,7 @@ import { NativeEventEmitter, NativeModules } from 'react-native'
 const { UtilsModule } = NativeModules
 
 export const exitApp = UtilsModule.exitApp
+export const pickDocuments = UtilsModule.pickDocuments as () => Promise<string[]>
 
 interface AudioHeader {
   bytes: number[]
@@ -33,6 +34,16 @@ export const refreshGestureBarColor = () => {
 
 export const configureSystemNavigationBar = (lightBars: boolean, hideNavigationBar: boolean) => {
   UtilsModule.configureSystemNavigationBar?.(lightBars, hideNavigationBar)
+}
+
+export const clearImageMemoryCache = async(): Promise<boolean> => {
+  if (!UtilsModule.clearImageMemoryCache) return false
+  return UtilsModule.clearImageMemoryCache()
+}
+
+export const generateQrCodeDataUrl = async(content: string, size = 420): Promise<string> => {
+  if (!UtilsModule.generateQrCodeDataUrl) throw new Error('QR generator unavailable')
+  return UtilsModule.generateQrCodeDataUrl(content, size)
 }
 
 export const getSupportedAbis = UtilsModule.getSupportedAbis

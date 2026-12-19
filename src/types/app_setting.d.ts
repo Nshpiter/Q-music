@@ -30,6 +30,8 @@ declare global {
       'playDetail.lyricDepth': number
       'playDetail.lyricEdgeFade': number
       'playDetail.lyricDimming': number
+      'playDetail.immersiveBgBlur': number
+      'playDetail.isWordLyric': boolean
       'common.apiBackupSources': string[]
 
       /**

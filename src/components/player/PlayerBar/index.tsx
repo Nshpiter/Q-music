@@ -28,6 +28,7 @@ export default memo(({ isHome = false, onOpenDetail }: { isHome?: boolean, onOpe
 
   const playerComponent = useMemo(() => (
     <GlassSurface
+      homeOnly={isHome}
       frosted
       radius={Q_UI.radius.miniPlayer}
       onLayout={event => { setCompact(event.nativeEvent.layout.width < (isCar ? 480 : wide ? 390 : 288)) }}
@@ -37,6 +38,7 @@ export default memo(({ isHome = false, onOpenDetail }: { isHome?: boolean, onOpe
         <Image
           source={{ uri: artworkUri, headers: defaultHeaders }}
           resizeMode="cover"
+          resizeMethod="resize"
           blurRadius={36}
           style={[
             styles.ambientArt,

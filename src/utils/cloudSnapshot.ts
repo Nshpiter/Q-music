@@ -22,7 +22,7 @@ const preferences = new Set([
   'player.isAutoCleanPlayedList', 'playDetail.style.layout', 'playDetail.style.align',
   'list.singlePlayMode', 'list.playAllMode', 'list.isClickPlayList', 'list.addMusicLocationType',
   'download.quality', 'download.fileName', 'player.preferLocal', 'player.autoQualityFallback', 'player.autoSourceFallback',
-  'playDetail.lyricDepth', 'playDetail.lyricEdgeFade', 'playDetail.lyricDimming', 'playDetail.isShowLyricProgressSetting',
+  'playDetail.lyricDepth', 'playDetail.lyricEdgeFade', 'playDetail.lyricDimming', 'playDetail.immersiveBgBlur', 'playDetail.isWordLyric', 'playDetail.isShowLyricProgressSetting',
   'playDetail.vertical.style.lrcFontSize', 'playDetail.horizontal.style.lrcFontSize', 'player.fallbackOrder',
   'list.isShowSource', 'list.isShowAlbumName', 'list.isShowInterval',
   'theme.performanceMode', 'theme.liquidGlass', 'theme.blurLevel',
@@ -50,6 +50,7 @@ const ranges: Record<string, [number, number]> = {
   'playDetail.lyricDepth': [0, 24],
   'playDetail.lyricEdgeFade': [0, 36],
   'playDetail.lyricDimming': [0, 60],
+  'playDetail.immersiveBgBlur': [0, 100],
   'playDetail.vertical.style.lrcFontSize': [100, 300],
   'playDetail.horizontal.style.lrcFontSize': [100, 300],
 }

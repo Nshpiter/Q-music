@@ -4,6 +4,7 @@ import Popup, { type PopupType, type PopupProps } from '@/components/common/Popu
 import { useI18n } from '@/lang'
 
 import SettingLyricProgress from './settings/SettingLyricProgress'
+import SettingWordLyric from './settings/SettingWordLyric'
 import SettingVolume from './settings/SettingVolume'
 import SettingPlaybackRate from './settings/SettingPlaybackRate'
 import SettingLrcFontSize from './settings/SettingLrcFontSize'
@@ -38,6 +39,7 @@ export default forwardRef<SettingPopupType, SettingPopupProps>(({ direction, ...
           <ScrollView keyboardShouldPersistTaps="handled">
             <View>
               <PlayerStyleSelector />
+              <SettingWordLyric />
               <SettingLyricProgress />
               <SettingVolume />
               <SettingPlaybackRate />

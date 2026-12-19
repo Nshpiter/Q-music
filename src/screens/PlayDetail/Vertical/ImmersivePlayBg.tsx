@@ -6,13 +6,11 @@ import { defaultHeaders } from '@/components/common/Image'
 import { usePlayerMusicInfo } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
-import { Q_BLUR_PRESETS } from '@/theme/ui'
-import { scaleSizeAbsHR } from '@/utils/pixelRatio'
 import useArtworkMotion from '../useArtworkMotion'
 import { useMotion } from '@/utils/useMotion'
 import { refreshGestureBarColor } from '@/utils/nativeModules/utils'
 
-const MIN_BLUR_RADIUS = 48
+import { getCoverUri, getImmersiveBlurRadius } from '@/theme/immersiveBackground'
 
 /**
  * 封面提供氛围色，整页遮罩保证歌名、歌词和操作按钮的对比度。
@@ -22,19 +20,16 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
   const theme = useTheme()
   // 播放页背景无条件跟随当前歌曲封面（对齐桌面端行为，不受全局“动态背景”开关影响）
   const musicInfo = usePlayerMusicInfo()
-  const pic = musicInfo.pic?.startsWith('/') ? `file://${musicInfo.pic}` : musicInfo.pic
+  const pic = getCoverUri(musicInfo.pic)
   const performanceMode = useSettingValue('theme.performanceMode')
   const dimming = useSettingValue('playDetail.lyricDimming')
-  useEffect(refreshGestureBarColor, [lyricActive, dimming, performanceMode, theme])
-  const blurLevel = useSettingValue('theme.blurLevel')
-  const { drift, moving } = useArtworkMotion(!!pic && !performanceMode, 16000)
+  const immersiveBgBlur = useSettingValue('playDetail.immersiveBgBlur')
+  useEffect(refreshGestureBarColor, [lyricActive, dimming, immersiveBgBlur, performanceMode, theme])
+  const { drift } = useArtworkMotion(!!pic && !performanceMode, 16000)
   const motion = useMotion()
   const fade = useRef(new Animated.Value(0)).current
 
-  const blurRadius = useMemo(() => {
-    const preset = Q_BLUR_PRESETS[blurLevel]
-    return Math.max(scaleSizeAbsHR(preset.radius), MIN_BLUR_RADIUS)
-  }, [blurLevel])
+  const blurRadius = useMemo(() => getImmersiveBlurRadius(immersiveBgBlur), [immersiveBgBlur])
 
   useEffect(() => {
     if (!pic || performanceMode) return
@@ -48,29 +43,30 @@ export default memo(({ lyricActive }: { lyricActive: boolean }) => {
     return () => { animation.stop() }
   }, [fade, pic, performanceMode, motion])
 
-  useEffect(() => {
-    if (!moving) return
-    // 手势区是系统绘制的纯色，封面缓慢移动时低频同步当前底边。
-    const timer = setInterval(refreshGestureBarColor, 2000)
-    return () => { clearInterval(timer) }
-  }, [moving])
+  const imageSource = useMemo(() => (pic ? { uri: pic, headers: defaultHeaders } : undefined), [pic])
 
-  const translateX = drift.interpolate({ inputRange: [0, 1], outputRange: [-36, 36] })
-  const translateY = drift.interpolate({ inputRange: [0, 1], outputRange: [40, -40] })
-  // 平移 + 旋转后封面必须始终盖满四角：细长屏（如 320×780）在起始相位至少需要 1.63 倍，
-  // 低于此值右上角会露出底色形成“黑斑”（#64），这里额外保留约 5% 余量吸收模糊边缘。
-  const scale = drift.interpolate({ inputRange: [0, 1], outputRange: [1.72, 1.82] })
-  const rotate = drift.interpolate({ inputRange: [0, 1], outputRange: ['-9deg', '9deg'] })
+  // 缓存原生插值节点：退到后台暂停动画时不再重建 AnimatedProps，
+  // 避免原生 restoreDefaultValues 将画面重置为未缩放状态导致前后台画面跳变（#69）。
+  const fadeStyle = useMemo(() => [styles.picWrap, { opacity: fade }], [fade])
+  const motionStyle = useMemo(() => {
+    // 起始相位保持正中（0, 0），暂停或减少动态效果时不偏斜；播放时轻柔呼吸且始终完整覆盖四角。
+    const translateX = drift.interpolate({ inputRange: [0, 1], outputRange: [0, 8] })
+    const translateY = drift.interpolate({ inputRange: [0, 1], outputRange: [0, -8] })
+    const scale = drift.interpolate({ inputRange: [0, 1], outputRange: [1.06, 1.11] })
+    return [styles.picMotion, { transform: [{ translateX }, { translateY }, { scale }] }]
+  }, [drift])
 
   return (
     <View style={styles.root} pointerEvents="none">
       <View style={{ ...styles.base, backgroundColor: theme['q-playdetail-bg'] }} />
-      {pic && !performanceMode ? <Animated.View style={{ ...styles.picWrap, opacity: fade }}>
-        <Animated.View style={[styles.picMotion, { transform: [{ translateX }, { translateY }, { scale }, { rotate }] }]}>
+      {imageSource && !performanceMode ? <Animated.View style={fadeStyle}>
+        <Animated.View style={motionStyle}>
           <ImageBackground
             style={styles.pic}
-            source={{ uri: pic, headers: defaultHeaders }}
+            source={imageSource}
             onLoadEnd={refreshGestureBarColor}
+            resizeMethod="resize"
+            fadeDuration={0}
             resizeMode="cover"
             blurRadius={blurRadius}
           />

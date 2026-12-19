@@ -26,7 +26,7 @@ const mrcTools = {
       let m = parseInt(time / 60).toString().padStart(2, '0')
       time %= 60
       let s = parseInt(time).toString().padStart(2, '0')
-      time = `${m}:${s}.${ms}`
+      time = `${m}:${s}.${String(ms).padStart(3, '0')}`
 
       let words = line.replace(this.rxps.lineTime, '')
 
@@ -36,7 +36,7 @@ const mrcTools = {
       if (!times) continue
       times = times.map(time => {
         const result = /\((\d+),(\d+)\)/.exec(time)
-        return `<${parseInt(result[1]) - startTime},${result[2]}>`
+        return `<${Math.max(0, parseInt(result[1]) - startTime)},${Math.max(0, parseInt(result[2]))}>`
       })
       const wordArr = words.split(this.rxps.wordTime)
       const newWords = times.map((time, index) => `${time}${wordArr[index]}`).join('')

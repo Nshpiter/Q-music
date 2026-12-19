@@ -58,7 +58,7 @@ export default ({ children }: Props) => {
     : theme['c-main-background']
 
   const themeComponent = useMemo(() => (
-    <View onLayout={refreshGestureBarColor} style={{ flex: 1, overflow: 'hidden', backgroundColor: theme['c-content-background'] }}>
+    <View style={{ flex: 1, overflow: 'hidden', backgroundColor: theme['c-content-background'] }}>
       <ImageBackground
         style={{ position: 'absolute', left: 0, top: 0, height: windowSize.height, width: windowSize.width, backgroundColor: theme['c-app-background'] }}
         source={theme['bg-image']}
@@ -75,11 +75,12 @@ export default ({ children }: Props) => {
   ), [children, resizeMode, theme, themeOverlayColor, windowSize.height, windowSize.width])
   const picComponent = useMemo(() => {
     return (
-      <View onLayout={refreshGestureBarColor} style={{ flex: 1, overflow: 'hidden', backgroundColor: theme['c-content-background'] }}>
+      <View style={{ flex: 1, overflow: 'hidden', backgroundColor: theme['c-content-background'] }}>
         <ImageBackground
           style={{ position: 'absolute', left: 0, top: 0, height: windowSize.height, width: windowSize.width, backgroundColor: theme['c-app-background'] }}
           source={{ uri: pic!, headers: defaultHeaders }}
           onLoadEnd={refreshGestureBarColor}
+          resizeMethod="resize"
           resizeMode="cover"
           blurRadius={blurRadius}
         >

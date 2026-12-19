@@ -3,14 +3,24 @@ package cn.toside.music.mobile.utils;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.media.MediaScannerConnection;
+import com.facebook.drawee.backends.pipeline.Fresco;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+import java.io.ByteArrayOutputStream;
+import java.util.EnumMap;
 import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -28,6 +38,7 @@ import androidx.core.content.FileProvider;
 import androidx.core.os.LocaleListCompat;
 
 import com.facebook.react.bridge.Arguments;
+import com.facebook.react.bridge.BaseActivityEventListener;
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
@@ -56,6 +67,56 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   private final OkHttpClient probeClient = new OkHttpClient.Builder().callTimeout(3500, TimeUnit.MILLISECONDS).build();
   private Call activeProbe;
   private int activeProbeId;
+  private static final int PICK_DOCUMENTS = 0x514D;
+  private Promise documentPicker;
+
+  @ReactMethod
+  public void pickDocuments(Promise promise) {
+    reactContext.runOnUiQueueThread(() -> {
+      Activity activity = getCurrentActivity();
+      if (activity == null) {
+        promise.reject("NO_ACTIVITY", "No current activity");
+        return;
+      }
+      if (documentPicker != null) {
+        promise.resolve(Arguments.createArray());
+        return;
+      }
+      Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+          .addCategory(Intent.CATEGORY_OPENABLE)
+          .setType("*/*")
+          .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+      documentPicker = promise;
+      try {
+        activity.startActivityForResult(intent, PICK_DOCUMENTS);
+      } catch (RuntimeException error) {
+        documentPicker = null;
+        promise.reject("PICK_DOCUMENTS", error);
+      }
+    });
+  }
+
+  private final BaseActivityEventListener pickerListener = new BaseActivityEventListener() {
+    @Override
+    public void onActivityResult(Activity activity, int requestCode, int resultCode, Intent data) {
+      if (requestCode != PICK_DOCUMENTS || documentPicker == null) return;
+      Promise pending = documentPicker;
+      documentPicker = null;
+      WritableArray paths = Arguments.createArray();
+      if (resultCode == Activity.RESULT_OK && data != null) {
+        ClipData files = data.getClipData();
+        if (files != null && files.getItemCount() > 0) {
+          for (int i = 0; i < files.getItemCount(); i++) {
+            Uri uri = files.getItemAt(i).getUri();
+            if (uri != null && "content".equals(uri.getScheme())) paths.pushString(uri.toString());
+          }
+        } else if (data.getData() != null && "content".equals(data.getData().getScheme())) {
+          paths.pushString(data.getData().toString());
+        }
+      }
+      pending.resolve(paths);
+    }
+  };
 
   @ReactMethod
   public synchronized void cancelAudioHeader(int id) {
@@ -99,6 +160,7 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   UtilsModule(ReactApplicationContext reactContext) {
     super(reactContext);
     this.reactContext = reactContext;
+    reactContext.addActivityEventListener(pickerListener);
     utilsEvent = new UtilsEvent(reactContext);
     registerScreenBroadcastReceiver();
   }
@@ -164,6 +226,54 @@ public class UtilsModule extends ReactContextBaseJavaModule {
         promise.resolve(false);
       }
     });
+  }
+
+  @ReactMethod
+  public void clearImageMemoryCache(Promise promise) {
+    try {
+      if (Fresco.hasBeenInitialized()) {
+        Fresco.getImagePipeline().clearMemoryCaches();
+      }
+      reactContext.runOnUiQueueThread(() -> GlassView.releaseBackgroundMemory(false));
+      promise.resolve(true);
+    } catch (Exception error) {
+      promise.resolve(false);
+    }
+  }
+
+  @ReactMethod
+  public void generateQrCodeDataUrl(String content, int size, Promise promise) {
+    new Thread(() -> {
+      try {
+        if (content == null || content.isEmpty() || content.length() > 2048) {
+          throw new IllegalArgumentException("Invalid QR content");
+        }
+        int dim = Math.max(160, Math.min(size > 0 ? size : 420, 720));
+        Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
+        hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
+        hints.put(EncodeHintType.MARGIN, 1);
+        BitMatrix matrix = new QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, dim, dim, hints);
+        int[] pixels = new int[dim * dim];
+        for (int y = 0; y < dim; y++) {
+          int row = y * dim;
+          for (int x = 0; x < dim; x++) {
+            pixels[row + x] = matrix.get(x, y) ? Color.BLACK : Color.WHITE;
+          }
+        }
+        Bitmap bitmap = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888);
+        try {
+          bitmap.setPixels(pixels, 0, dim, 0, 0, dim, dim);
+          ByteArrayOutputStream out = new ByteArrayOutputStream();
+          bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+          String base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+          promise.resolve("data:image/png;base64," + base64);
+        } finally {
+          bitmap.recycle();
+        }
+      } catch (Exception error) {
+        promise.reject("QR_ENCODE_FAILED", error.getMessage(), error);
+      }
+    }).start();
   }
 
   @ReactMethod

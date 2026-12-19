@@ -56,6 +56,8 @@ test('三平台账号资料与会员标识解析、缓存失效及匿名态拒�
         getAccountProfile: async() => ({ nickname: '酷狗听友', avatar: 'https://kg.example/a.png', vipType: 6, isVip: true }),
       },
     },
+    './bilibili': { readBilibiliSession: async() => null, saveBilibiliSession: async s => s },
+    '@/utils/musicSdk/bi': { bilibiliClient: { getNavProfile: async() => ({ connected: false }) } },
     './qqCredentials': qqCredentials,
     './requests': {
       request: async url => {
@@ -182,6 +184,8 @@ test('退出单一平台 Cookie 严格按域名隔离，绝不误清其他平台
       isNeteaseLoginCookieValid: () => false,
     },
     './kugou': { readKugouSession: async() => null, kugouApi: {} },
+    './bilibili': { readBilibiliSession: async() => null, saveBilibiliSession: async s => s },
+    '@/utils/musicSdk/bi': { bilibiliClient: { getNavProfile: async() => ({ connected: false }) } },
     './qqCredentials': qqCredentials,
     './requests': {
       request: async(url, _cookies, init) => {

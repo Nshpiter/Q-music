@@ -6,6 +6,7 @@ import { View, type ViewProps, StyleSheet, Image as FastImage } from 'react-nati
 // import FastImage, { type FastImageProps } from 'react-native-fast-image'
 import { Icon } from './Icon'
 import { useLayout } from '@/utils/hooks'
+import { clearImageMemoryCache } from '@/utils/nativeModules/utils'
 // export type { OnLoadEvent } from 'react-native-fast-image'
 
 export interface ImageProps extends ViewProps {
@@ -72,7 +73,7 @@ export const getSize = (uri: string, success: (width: number, height: number) =>
   FastImage.getSize(uri, success, failure)
 }
 export const clearMemoryCache = async() => {
-  // return Promise.all([FastImage.clearMemoryCache(), FastImage.clearDiskCache()])
+  await clearImageMemoryCache().catch(() => false)
 }
 export default Image
 

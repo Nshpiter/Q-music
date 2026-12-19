@@ -60,6 +60,8 @@ export default async(setting: LX.AppSetting) => {
 
 
   global.app_event.on('play', play)
+  global.app_event.on('playerPlaying', play)
+  global.app_event.on('playerWaiting', pause)
   global.app_event.on('setProgress', seek)
   global.app_event.on('pause', pause)
   global.app_event.on('stop', stop)

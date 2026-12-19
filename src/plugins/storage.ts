@@ -170,20 +170,48 @@ export const saveDataMultiple = async(datas: Array<[string, any]>) => {
 }
 
 
-export const removeDataMultiple = async(keys: string[]) => {
-  if (!keys.length) return
+const getStorageKeys = async(keys: string[]) => {
   const datas = await AsyncStorage.multiGet(keys)
-  let allKeys = []
+  const allKeys: string[] = []
   for (const [key, value] of datas) {
     allKeys.push(key)
-    if (value) {
-      if (partKeyPrefixRxp.test(value)) {
-        allKeys.push(...value.replace(partKeyPrefixRxp, '').split(keySplit))
-      } else if (partKeyArrPrefixRxp.test(value)) {
-        allKeys.push(...JSON.parse(value.replace(partKeyArrPrefixRxp, '')) as string[])
-      }
+    if (value?.startsWith(partKeyPrefix)) {
+      allKeys.push(...value.slice(partKeyPrefix.length).split(keySplit))
+    } else if (value?.startsWith(partKeyArrPrefix)) {
+      allKeys.push(...JSON.parse(value.slice(partKeyArrPrefix.length)) as string[])
     }
   }
+  return allKeys
+}
+
+// 音源升级需要同时保留列表、脚本和上一个版本。Android 的 multiSet 在同一事务内写入。
+const writeUserApiData = async(datas: Array<[string, unknown]>) => {
+  const pairs: Array<[string, string]> = []
+  for (const [key, value] of datas) buildData(key, value, pairs)
+  const previous = await getStorageKeys(datas.map(([key]) => key))
+  const current = new Set(pairs.map(([key]) => key))
+  const unused = previous.filter(key => !current.has(key))
+  await AsyncStorage.multiSet(pairs)
+  if (unused.length) {
+    try {
+      await AsyncStorage.multiRemove(unused)
+    } catch (error: any) {
+      log.warn('storage error[remove unused source parts]:', error.message)
+    }
+  }
+}
+
+// 避免导入与自动更新同时写入时，旧批次的清理误删刚复用的分片。
+let pendingUserApiWrite = Promise.resolve()
+export const saveUserApiData = async(datas: Array<[string, unknown]>) => {
+  const task = pendingUserApiWrite.then(async() => writeUserApiData(datas))
+  pendingUserApiWrite = task.catch(() => {})
+  return task
+}
+
+export const removeDataMultiple = async(keys: string[]) => {
+  if (!keys.length) return
+  const allKeys = await getStorageKeys(keys)
   try {
     await AsyncStorage.multiRemove(allKeys)
   } catch (e: any) {

@@ -22,6 +22,7 @@ import Control16 from './settings/Player/IsSavePlayTime'
 import Control17 from './settings/Player/IsAutoCleanPlayedList'
 import Control18 from './settings/Player/MaxCache'
 import Control19 from '@/components/player/LyricFontSelector'
+import IsWordLyric from './settings/Player/IsWordLyric'
 import Control20 from './settings/Player/IsShowLyricTranslation'
 import Control21 from './settings/Player/IsShowLyricRoma'
 import Control22 from './settings/Player/IsS2T'
@@ -94,7 +95,7 @@ export const SETTINGS_SEARCH_ITEMS: SettingSearchItem[] = [
   { id: 'Basic/FontSize', title: 'setting_basic_font_size', section: 'appearance', keywords: '字 字体 字體 大小 font size', component: Control10 },
   { id: 'Basic/LargeScreenNavigation', title: 'setting_large_navigation', section: 'appearance', keywords: '导航 悬浮 拖动 位置 左侧 右侧 底部 平板 车机 退出 導航 懸浮 車機 navigation floating drag position left right bottom exit', component: LargeScreenNavigation },
   { id: 'Basic/DisplayMode', title: 'setting_display_mode', section: 'appearance', keywords: '手机 平板 车机 手機 車機 tablet car layout', component: Control11 },
-  { id: '@/components/player/PlayerStyleSelector', title: 'player_appearance_title', section: 'player', keywords: 'apple 经典 沉浸 經典 封面 歌词 歌詞 style', component: Control12 },
+  { id: '@/components/player/PlayerStyleSelector', title: 'player_appearance_title', section: 'player', keywords: 'apple 经典 沉浸 經典 封面 歌词 歌詞 模糊 blur style', component: Control12 },
   { id: 'Player/PlayHighQuality', title: 'setting_play_play_quality', section: 'player', keywords: '音质 音質 flac 无损 無損 quality', component: Control13 },
   { id: 'Basic/IsStartupAutoPlay', title: 'setting_basic_startup_auto_play', section: 'player', keywords: '启动 啟動 startup', component: Control14 },
   { id: 'Basic/IsStartupPushPlayDetailScreen', title: 'setting_basic_startup_push_play_detail_screen', section: 'player', keywords: '启动 啟動 startup', component: Control15 },
@@ -102,6 +103,7 @@ export const SETTINGS_SEARCH_ITEMS: SettingSearchItem[] = [
   { id: 'Player/IsAutoCleanPlayedList', title: 'setting_play_auto_clean_played_list', section: 'player', keywords: '队列 隊列 queue', component: Control17 },
   { id: 'Player/MaxCache', title: 'setting_play_cache_size', section: 'player', keywords: '缓存 缓冲 緩存 緩衝 cache size', component: Control18 },
   { id: '@/components/player/LyricFontSelector', title: 'lyric_font_title', section: 'lyrics', keywords: '字体 字體 字号 字號 font', component: Control19 },
+  { id: 'Player/IsWordLyric', title: 'play_detail_word_lyric_mode', section: 'lyrics', keywords: '逐字 按句 逐行 高亮 卡拉ok 歌詞 word line highlight karaoke', component: IsWordLyric },
   { id: 'Player/IsShowLyricTranslation', title: 'setting_play_show_translation', section: 'lyrics', keywords: '歌词 双语 翻译 中文 对照 歌詞 雙語 翻譯 對照 bilingual translation', component: Control20 },
   { id: 'Player/IsShowLyricRoma', title: 'setting_play_show_roma', section: 'lyrics', keywords: '罗马音 羅馬音 romanization', component: Control21 },
   { id: 'Player/IsS2T', title: 'setting_play_s2t', section: 'lyrics', keywords: '简体 繁体 簡體 繁體 traditional', component: Control22 },

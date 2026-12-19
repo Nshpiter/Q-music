@@ -67,6 +67,8 @@ test('QQ 与网易云登录必须通过官方鉴权接口核验，拒绝公开 u
       isNeteaseLoginCookieValid: c => Boolean(c.MUSIC_U),
     },
     './kugou': { readKugouSession: async () => null, kugouApi: {} },
+    './bilibili': { readBilibiliSession: async () => null },
+    '@/utils/musicSdk/bi': { bilibiliClient: { getNavProfile: async () => ({ connected: false }) } },
     './qqCredentials': identity,
     './requests': {
       qqRequest: async () => ({

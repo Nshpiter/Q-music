@@ -1,5 +1,7 @@
 import { getProviderCookies, isNeteaseLoginCookieValid, isQQLoginCookieValid } from './cookies'
 import { kugouApi, readKugouSession } from './kugou'
+import { getBilibiliSessionRevision, readBilibiliSession } from './bilibili'
+import { bilibiliClient } from '@/utils/musicSdk/bi'
 import { getQQCredentials } from './qqCredentials'
 import { qqRequest, wyRequest } from './requests'
 import type { MusicAccountProvider } from './types'
@@ -107,6 +109,33 @@ export const verifyMusicAccountConnection = async(
           connected: false,
           expiresAt: Date.now() + (rejected ? 10_000 : 3_000),
         })
+        return false
+      }
+    }
+
+    if (provider == 'bi') {
+      const session = await readBilibiliSession()
+      if (!session) {
+        validationCache.delete('bi')
+        return false
+      }
+      const identity = `bi:${session.mid}:${session.cookie}`
+      const revision = getBilibiliSessionRevision()
+      const cached = validationCache.get('bi')
+      if (!force && cached && cached.identity == identity && cached.expiresAt > Date.now()) {
+        return cached.connected
+      }
+      try {
+        const nav = await bilibiliClient.getNavProfile(session.cookie)
+        if (revision != getBilibiliSessionRevision()) return false
+        validationCache.set('bi', {
+          identity,
+          connected: nav.connected,
+          expiresAt: Date.now() + (nav.connected ? 30_000 : 10_000),
+        })
+        return nav.connected
+      } catch {
+        if (revision == getBilibiliSessionRevision()) validationCache.set('bi', { identity, connected: false, expiresAt: Date.now() + 3_000 })
         return false
       }
     }

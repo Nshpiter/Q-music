@@ -87,14 +87,14 @@ public class MainActivity extends NavigationActivity {
 
   @Override protected void onResume() {
     super.onResume();
-    GestureBarColor.refresh(this);
+    GestureBarColor.forceRefresh(this);
     settingsResumed = true;
     updateSettingsBackEnabled();
   }
 
   @Override public void onWindowFocusChanged(boolean hasFocus) {
     super.onWindowFocusChanged(hasFocus);
-    if (hasFocus) GestureBarColor.refresh(this);
+    if (hasFocus) GestureBarColor.forceRefresh(this);
     updateSettingsBackEnabled();
   }
 

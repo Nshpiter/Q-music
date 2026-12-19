@@ -5,15 +5,25 @@ import {
   SYNC_MODE_MODAL,
 } from './screenNames'
 import themeState from '@/store/theme/state'
+import { pauseHomeGlassDuringTransition } from '@/components/common/GlassSurface'
 
 
 export const getStatusBarStyle = (isDark: boolean) => isDark ? 'light' : 'dark'
 
 export const dismissOverlay = async(compId: string) => Navigation.dismissOverlay(compId)
 
-export const pop = async(compId: string) => Navigation.pop(compId)
-export const popToRoot = async(compId: string) => Navigation.popToRoot(compId)
-export const popTo = async(compId: string) => Navigation.popTo(compId)
+export const pop = async(compId: string) => {
+  pauseHomeGlassDuringTransition(360)
+  return Navigation.pop(compId)
+}
+export const popToRoot = async(compId: string) => {
+  pauseHomeGlassDuringTransition(360)
+  return Navigation.popToRoot(compId)
+}
+export const popTo = async(compId: string) => {
+  pauseHomeGlassDuringTransition(360)
+  return Navigation.popTo(compId)
+}
 
 export const showPactModal = () => {
   const theme = themeState.theme

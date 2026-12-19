@@ -132,3 +132,119 @@ test('android rejects a failed media URL on refresh, then caches the backup sepa
   assert.notEqual(cache.get(primary), cache.get(backup))
   assert.equal(events.listenerCount('configUpdated'), 0)
 })
+
+test('Android picker and online imports share validation, replacement, rollback and storage', async() => {
+  const saved = new Map()
+  const messages = [], loaded = []
+  const setting = { 'common.apiBackupSources': [] }
+  const state = { list: [] }
+  let failWrite = false, failCleanup = false
+  const cleanups = []
+  const name = 'Long source name with a common prefix '
+  const script = (suffix, version) => `\uFEFF  /**\n * @name ${name}${suffix}\n * @version ${version}\n * @author Fixture\n */\nvoid 0`
+  const files = {
+    'content://first': script('A', '1.0'),
+    'content://second': script('A', '2.0'),
+    '/storage/B.MJS': script('B', '1.0'),
+  }
+  const dependencies = {
+    '@/config/constant': { storageDataPrefix: { userApi: 'api:' }, USER_API_SOURCE_FILE_EXT_RXP: ['js', 'mjs'], NAV_MENUS: [] },
+    '@react-native-async-storage/async-storage': {
+      getItem: async key => saved.get(key) ?? null,
+      removeItem: async key => saved.delete(key),
+      multiGet: async keys => keys.map(key => [key, saved.get(key) ?? null]),
+      multiRemove: async keys => {
+        cleanups.push([...keys])
+        if (failCleanup) throw new Error('cleanup failed')
+        keys.forEach(key => saved.delete(key))
+      },
+      multiSet: async pairs => {
+        if (failWrite) throw new Error('simulated storage failure')
+        for (const [key, value] of pairs) saved.set(key, value)
+      },
+    },
+    './common': { throttle: fn => fn },
+    './state': { state },
+    './event': { event: { list_changed() {} } },
+    '@/store/setting/state': { setting },
+    './userApiRuntime': {
+      hasUserApiRuntime: () => false,
+      resetUserApiRuntimes() {},
+      loadUserApiRuntime: async id => loaded.push(id),
+    },
+    './music/userApiFallback': { userApiHealth: { reset() {} } },
+    '@/utils/log': { log: { warn() {} } }, '@/utils/request': {},
+    '@/utils/tools': { toast: message => messages.push(message) },
+    '@/utils/fs': {
+      stat: async id => ({ name: id.startsWith('content://') ? 'same.js' : id, size: 123 }),
+      readFile: async id => {
+        if (!files[id]) throw new Error('unreadable')
+        return files[id]
+      },
+    },
+  }
+  const load = file => {
+    const context = {
+      exports: {},
+      global: { i18n: { t: (key, args) => ({ key, ...args }) } },
+      require: id => { assert.ok(id in dependencies, id); return dependencies[id] },
+    }
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    }).outputText, context)
+    return context.exports
+  }
+  dependencies['@/store/userApi'] = { state, action: load('store/userApi/action.ts') }
+  dependencies['@/utils/userApiImport'] = dependencies['./userApiImport'] = load('utils/userApiImport.ts')
+  const storage = dependencies['@/plugins/storage'] = load('plugins/storage.ts')
+  const data = dependencies['@/utils/data'] = load('utils/data.ts')
+  const core = dependencies['@/core/userApi'] = load('core/userApi.ts')
+  const ui = load('screens/Home/Views/Setting/settings/Basic/UserApiEditModal/action.ts')
+  await ui.handleImportLocalFiles(['content://first', '/lost.js', 'content://second', '/storage/B.MJS', '/not-js.txt'])
+  assert.deepEqual(messages.pop(), { key: 'user_api_import_summary', added: 2, updated: 0, skipped: 1, failed: 2 })
+  const ids = state.list.map(api => api.id)
+  assert.equal(state.list[0].version, '2.0')
+  setting['common.apiSource'] = ids[0]
+  setting['common.apiBackupSources'] = [ids[1]]
+  await ui.handleImportScript(script('A', '3.0'), 'https://example.com/source.js')
+  assert.equal(messages.pop().key, 'user_api_status_updated')
+  assert.deepEqual([...state.list].map(api => api.id), ids)
+  assert.equal(state.list[0].previousVersion, '2.0')
+  assert.deepEqual(loaded, [ids[0]])
+  await ui.handleImportLocalFiles(['content://first'])
+  assert.equal(messages.pop().key, 'user_api_import_unchanged')
+  assert.equal(state.list[0].version, '3.0')
+  await core.rollbackUserApiScriptContent(ids[0])
+  assert.equal(state.list[0].version, '2.0')
+  assert.equal(await data.getUserApiScript(ids[0]), files['content://second'].trimStart())
+  const before = new Map(saved)
+  failWrite = true
+  await ui.handleImportScript(script('A', '4.0'))
+  assert.equal(messages.pop().key, 'user_api_import_failed_tip')
+  assert.deepEqual(saved, before)
+  assert.equal(state.list[0].version, '2.0')
+  assert.equal(setting['common.apiSource'], ids[0])
+  assert.deepEqual(setting['common.apiBackupSources'], [ids[1]])
+
+  failWrite = false
+  const big = 'x'.repeat(1100000), smaller = 'y'.repeat(600000)
+  await storage.saveUserApiData([['source', big]])
+  assert.equal(await storage.getData('source'), big)
+  failWrite = true
+  await assert.rejects(storage.saveUserApiData([['source', smaller]]), /storage failure/)
+  assert.equal(await storage.getData('source'), big)
+  assert.equal(cleanups.length, 0)
+  failWrite = false
+  await storage.saveUserApiData([['source', smaller]])
+  assert.equal(await storage.getData('source'), smaller)
+  assert.deepEqual(cleanups.pop(), ['@___PART_A___source2'])
+  failCleanup = true
+  await storage.saveUserApiData([['source', 'small']])
+  assert.equal(await storage.getData('source'), 'small')
+  assert.deepEqual(cleanups.pop(), ['@___PART_A___source0', '@___PART_A___source1'])
+  failCleanup = false
+  saved.set('legacy', '@___PART___old1,old2')
+  await storage.saveUserApiData([['legacy', 'current']])
+  assert.deepEqual(cleanups.pop(), ['old1', 'old2'])
+  assert.equal(await storage.getData('legacy'), 'current')
+})

@@ -1,5 +1,7 @@
 import { getProviderCookies, isNeteaseLoginCookieValid, isQQLoginCookieValid } from './cookies'
 import { kugouApi, readKugouSession } from './kugou'
+import { readBilibiliSession, getBilibiliSessionRevision } from './bilibili'
+import { bilibiliClient } from '@/utils/musicSdk/bi'
 import { getQQCredentials, getQQRequestComm, getQQWebCsrfTokens } from './qqCredentials'
 import { request, wyRequest } from './requests'
 import type { MusicAccountProvider } from './types'
@@ -238,6 +240,24 @@ export const peekMusicAccountProfile = async(provider: MusicAccountProvider): Pr
       }
     }
 
+    if (provider == 'bi') {
+      const session = await readBilibiliSession()
+      if (!session) return disconnectedProfile('bi')
+      const identity = `bi:${session.mid}:${session.cookie}`
+      const saved = lastValidProfiles.get('bi')
+      if (saved && saved.identity == identity) return saved.profile
+      return {
+        provider: 'bi',
+        connected: true,
+        displayName: session.name ?? '哔哩哔哩账号',
+        avatar: session.avatar ?? '',
+        accountHint: session.mid ? `B站 · ${maskAccountId(session.mid)}` : '哔哩哔哩',
+        vipLabel: session.vipLabel ?? '',
+        isVip: Boolean(session.vip),
+        checkedAt: 0,
+      }
+    }
+
     const cookies = await getProviderCookies(provider)
     const hasLocal = provider == 'tx' ? isQQLoginCookieValid(cookies) : isNeteaseLoginCookieValid(cookies)
     if (!hasLocal) return disconnectedProfile(provider)
@@ -332,6 +352,60 @@ export const getMusicAccountProfile = async(
               checkedAt: Date.now(),
             }
         profileCache.set('kg', { identity, profile: fallback, expiresAt: Date.now() + 4_000 })
+        return fallback
+      }
+    }
+
+    if (provider == 'bi') {
+      const session = await readBilibiliSession()
+      if (!session) {
+        profileCache.delete('bi')
+        lastValidProfiles.delete('bi')
+        return disconnectedProfile('bi')
+      }
+      const identity = `bi:${session.mid}:${session.cookie}`
+      const revision = getBilibiliSessionRevision()
+      const cached = profileCache.get('bi')
+      if (!force && cached && cached.identity == identity && cached.expiresAt > Date.now()) {
+        return cached.profile
+      }
+      try {
+        const nav = await bilibiliClient.getNavProfile(session.cookie)
+        if (revision != getBilibiliSessionRevision()) return disconnectedProfile('bi')
+        if (!nav.connected) {
+          lastValidProfiles.delete('bi')
+          const result = disconnectedProfile('bi')
+          profileCache.set('bi', { identity, profile: result, expiresAt: Date.now() + 5_000 })
+          return result
+        }
+        const profile: MusicAccountProfile = {
+          provider: 'bi',
+          connected: true,
+          displayName: (nav.name ? nav.name : session.name) ?? '哔哩哔哩账号',
+          avatar: (nav.avatar ? nav.avatar : session.avatar) ?? '',
+          accountHint: nav.mid ? `B站 · ${maskAccountId(nav.mid)}` : '哔哩哔哩',
+          vipLabel: nav.vipLabel,
+          isVip: nav.vip,
+          checkedAt: Date.now(),
+        }
+        profileCache.set('bi', { identity, profile, expiresAt: Date.now() + 30_000 })
+        lastValidProfiles.set('bi', { identity, profile })
+        return profile
+      } catch {
+        if (revision != getBilibiliSessionRevision()) return disconnectedProfile('bi')
+        const fallback = lastValidProfiles.get('bi')?.identity == identity
+          ? lastValidProfiles.get('bi')!.profile
+          : {
+              provider: 'bi' as const,
+              connected: true,
+              displayName: session.name ?? '哔哩哔哩账号',
+              avatar: session.avatar ?? '',
+              accountHint: session.mid ? `B站 · ${maskAccountId(session.mid)}` : '哔哩哔哩',
+              vipLabel: session.vipLabel ?? '',
+              isVip: Boolean(session.vip),
+              checkedAt: Date.now(),
+            }
+        profileCache.set('bi', { identity, profile: fallback, expiresAt: Date.now() + 4_000 })
         return fallback
       }
     }

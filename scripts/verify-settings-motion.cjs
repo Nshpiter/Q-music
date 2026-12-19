@@ -54,6 +54,8 @@ test('原生返回绑定：焦点恢复重新绑定，弹窗/暂停撤销预览�
   // 这验证回调生命周期，不替代 Android 系统实际分发手势的真机检查。
   const activity = fs.readFileSync(path.join(native, 'MainActivity.java'), 'utf8')
     .replace(/^package .*;\s*/m, '').replace(/^import .*;\s*/gm, '').replace('public class MainActivity', 'class MainActivity')
+  const trim = fs.readFileSync(path.join(native, 'MainApplication.java'), 'utf8').match(/public void onTrimMemory\(int level\)[\s\S]*?\n  \}/)?.[0]
+  assert.ok(trim)
   run('BackBindingProbe', `import java.util.*;
   class BackBindingProbe {
     static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
@@ -90,9 +92,18 @@ test('原生返回绑定：焦点恢复重新绑定，弹窗/暂停撤销预览�
       check(activity.dispatcher.callback.enabled, "older Android must keep normal back");
       activity.dispatcher.callback.handleOnBackPressed();
       check(Collections.frequency(ReactContext.events, "commit") == 2, "normal back must reach JS once");
-      System.out.println("PASS: platform focus/resume/disable and legacy back");
+      MainApplication app = new MainApplication();
+      for (int level : new int[]{20, 10, 40}) {
+        activity.onTrimMemory(level);
+        app.onTrimMemory(level);
+        if (level == 20) check(Fresco.cleared == 0 && GlassView.releasedCount == 0, "ordinary app switches must retain image cache");
+        if (level == 10) check(Fresco.cleared == 1 && GlassView.releasedCount == 1 && !GlassView.lastForceAll, "low memory must release hidden glass only once");
+        if (level == 40) check(Fresco.cleared == 2 && GlassView.releasedCount == 2 && GlassView.lastForceAll, "deep background trim must force release only once");
+      }
+      System.out.println("PASS: platform focus/resume/disable, trim memory and legacy back");
     }
   }
+  interface ComponentCallbacks2 { int TRIM_MEMORY_RUNNING_LOW = 10; int TRIM_MEMORY_RUNNING_CRITICAL = 15; int TRIM_MEMORY_UI_HIDDEN = 20; int TRIM_MEMORY_BACKGROUND = 40; }
   @interface NonNull {} @interface Nullable {} @interface RequiresApi { int value(); }
   class Bundle {}
   class Build { static class VERSION { static int SDK_INT = 34; } }
@@ -111,14 +122,19 @@ test('原生返回绑定：焦点恢复重新绑定，弹窗/暂停撤销预览�
   class Dispatcher { OnBackPressedCallback callback; void addCallback(Object owner,OnBackPressedCallback c){callback=c;} void onBackPressed(){} }
   class NavigationActivity {
     boolean focus=true; Dispatcher dispatcher=new Dispatcher(); OnBackInvokedDispatcher platform=new OnBackInvokedDispatcher();
-    protected void onCreate(Bundle b){} protected void onResume(){} protected void onPause(){} public void onWindowFocusChanged(boolean focus){}
+    protected void onCreate(Bundle b){} protected void onResume(){} protected void onPause(){} public void onWindowFocusChanged(boolean focus){} public void onTrimMemory(int level){}
     boolean hasWindowFocus(){return focus;} Dispatcher getOnBackPressedDispatcher(){return dispatcher;}
     OnBackInvokedDispatcher getOnBackInvokedDispatcher(){return platform;} Object getApplication(){return new MainApplication();}
   }
   class BackView { float progress; void dispatchProgress(float p){progress=p;} }
-  class GestureBarColor { static void installEdgeToEdge(Object activity){} static void refresh(Object activity){} }
+  class GestureBarColor { static void installEdgeToEdge(Object activity){} static void refresh(Object activity){} static void forceRefresh(Object activity){} }
+  class GlassView { static int releasedCount = 0; static boolean lastForceAll = false; static void releaseBackgroundMemory(boolean forceAll){ releasedCount++; lastForceAll = forceAll; } }
   class MotionTrace { static void log(String message){} }
-  class MainApplication { MainApplication getReactNativeHost(){return this;} MainApplication getReactInstanceManager(){return this;} ReactContext getCurrentReactContext(){return new ReactContext();} }
+  class Looper { static Looper getMainLooper(){return new Looper();} }
+  class Handler { Handler(Looper l){} void post(Runnable work){work.run();} }
+  class Fresco { static int cleared; static boolean hasBeenInitialized(){return true;} static Fresco getImagePipeline(){return new Fresco();} void clearMemoryCaches(){cleared++;} }
+  class Application { public void onTrimMemory(int level){} }
+  class MainApplication extends Application { MainApplication getReactNativeHost(){return this;} MainApplication getReactInstanceManager(){return this;} ReactContext getCurrentReactContext(){return new ReactContext();} ${trim} }
   class WritableMap { String phase; void putString(String k,String v){phase=v;} void putDouble(String k,double v){} void putInt(String k,int v){} }
   class Arguments { static WritableMap createMap(){return new WritableMap();} }
   class DeviceEventManagerModule { interface RCTDeviceEventEmitter { void emit(String name,WritableMap event); } }
@@ -355,8 +371,9 @@ public class Canvas {
   writeStub('android/view/View.java', `package android.view;
 import android.content.Context; import android.content.res.Resources; import android.graphics.*;
 public class View {
-  public static final int VISIBLE = 0;
+  public static final int VISIBLE = 0, GONE = 8;
   public int width, height, screenX, screenY, invalidateCount, softwareDispatchDrawInsideHardwareDraw, rootDrawCount;
+  public int windowVisibility = VISIBLE;
   public int rootDrawColor = 0xff224488, fgDrawColor = 0xffdd5522;
   public float x, y, scaleX = 1f, scaleY = 1f;
   public boolean insideHardwareDraw;
@@ -376,9 +393,9 @@ public class View {
   public float getScaleX() { return scaleX; }
   public float getScaleY() { return scaleY; }
   public boolean isAttachedToWindow() { return true; }
-  public boolean isShown() { return true; }
+  public boolean isShown() { return windowVisibility == VISIBLE; }
   public boolean isHardwareAccelerated() { return true; }
-  public int getWindowVisibility() { return VISIBLE; }
+  public int getWindowVisibility() { return windowVisibility; }
   public View getRootView() { return rootViewRef != null ? rootViewRef : this; }
   public ViewTreeObserver getViewTreeObserver() { return vto; }
   public void getLocationOnScreen(int[] l) { l[0] = screenX; l[1] = screenY; }
@@ -389,8 +406,10 @@ public class View {
   protected void onLayout(boolean changed, int l, int t, int r, int b) {}
   public void onDescendantInvalidated(View c, View t) {}
   public ViewParent invalidateChildInParent(int[] l, Rect d) { return null; }
+  protected void onWindowVisibilityChanged(int visibility) {}
   protected void onAttachedToWindow() {}
   protected void onDetachedFromWindow() {}
+  public void triggerWindowVisibility(int v) { windowVisibility = v; onWindowVisibilityChanged(v); }
   public void triggerAttach() { onAttachedToWindow(); }
   public void triggerDetach() { onDetachedFromWindow(); }
   public void triggerSize(int w, int h) { int ow = width, oh = height; width = w; height = h; onSizeChanged(w, h, ow, oh); }
@@ -535,6 +554,18 @@ public class GlassFlickerProbe {
     mgr.setGlassSamplingPaused(bar, false);
     renderFrame(bar, dock);
     check(root.rootDrawCount == 1, "returning home must resume one shared capture");
+    // 模拟切后台隐藏窗口后，GlassView 释放背景位图且不再采样；回到前台时干净重绘
+    dock.triggerWindowVisibility(View.GONE);
+    bar.triggerWindowVisibility(View.GONE);
+    root.rootDrawCount = 0;
+    for (int i = 0; i < 10; i++) { SystemClock.nowMs += 32; dock.onPreDraw(); bar.onPreDraw(); }
+    check(root.rootDrawCount == 0, "hidden window must not sample backdrop");
+    GlassView.releaseBackgroundMemory(true);
+    dock.triggerWindowVisibility(View.VISIBLE);
+    bar.triggerWindowVisibility(View.VISIBLE);
+    SystemClock.nowMs += 32;
+    renderFrame(bar, dock);
+    check(root.rootDrawCount == 1, "returning to visible window must cleanly recapture once");
     dock.triggerDetach(); bar.triggerDetach();
     System.out.println("PASS: GlassView LSPosed/Kyant0 liquid spring + swell + triple-buffer anti-flicker verified");
   }

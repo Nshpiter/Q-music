@@ -5,6 +5,7 @@ import { openPlaylistSession, assertPlaylistSession, getAccountPlaylists, type A
 import type { MusicAccountProvider } from './types'
 
 export const getWritablePlaylists = async(provider: MusicAccountProvider, signal?: AbortSignal): Promise<AccountPlaylist[]> => {
+  if (provider == 'bi') return []
   if (provider == 'tx') {
     const session = await openAccountSession(provider)
     const lists = await getQQPlaylistTargets(getQQCredentials(session.cookies).uin, async(name, module, method, param) => {

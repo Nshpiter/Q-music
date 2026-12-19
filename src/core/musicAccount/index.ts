@@ -3,6 +3,8 @@ import { getQQOfficialMusicUrl, hasQQLoginCookie } from './qq'
 import { getNeteaseOfficialMusicUrl, hasNeteaseLoginCookie } from './netease'
 import type { MusicAccountProvider, MusicAccountUrlResult } from './types'
 import { clearKugouSession, readKugouSession } from './kugou'
+import { clearBilibiliSession, readBilibiliSession } from './bilibili'
+import { bilibiliClient } from '@/utils/musicSdk/bi'
 
 export type { MusicAccountProvider, MusicAccountConnectionState, MusicAccountUrlResult } from './types'
 export { clearProviderCookies } from './cookies'
@@ -25,6 +27,7 @@ export const isMusicAccountConnected = async(provider: MusicAccountProvider): Pr
   // 原生桥或 CookieManager 异常时一律按未登录处理，绝不向上抛
   try {
     if (provider == 'kg') return Boolean(await readKugouSession())
+    if (provider == 'bi') return Boolean(await readBilibiliSession())
     return provider == 'tx' ? await hasQQLoginCookie() : await hasNeteaseLoginCookie()
   } catch (err) {
     console.warn('[musicAccount] cookie check failed', err)
@@ -41,6 +44,14 @@ export const logoutMusicAccount = async(provider: MusicAccountProvider) => {
     await clearKugouSession()
     const { clearDailyCache } = await import('./daily')
     clearDailyCache()
+    notifyMusicAccountChange(provider)
+    return
+  }
+  if (provider == 'bi') {
+    await clearBilibiliSession()
+    const { clearProviderCookies } = await import('./cookies')
+    await clearProviderCookies(provider)
+    bilibiliClient.invalidateWbiCache()
     notifyMusicAccountChange(provider)
     return
   }
@@ -77,7 +88,7 @@ export const getMusicAccountMusicUrl = async(
     quality,
   })
 
-  if (provider == 'kg') return unavailable('unavailable')
+  if (provider == 'kg' || provider == 'bi') return unavailable('unavailable')
   if (!await isMusicAccountConnected(provider)) return unavailable('login_required')
 
   const cached = getOfficialUrlCache(provider, songId, mediaId, quality)

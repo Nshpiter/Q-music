@@ -426,6 +426,25 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
     observer.addOnPreDrawListener(this);
   }
 
+  @Override protected void onWindowVisibilityChanged(int visibility) {
+    super.onWindowVisibilityChanged(visibility);
+    if (visibility != VISIBLE) {
+      if (touchAnimator != null) touchAnimator.cancel();
+      if (slotAnimator != null) slotAnimator.cancel();
+      slideLift = 0f;
+      slideVelocityFlow = 0f;
+      releaseBackdrop();
+      if (!hasVisibleActiveView()) {
+        clearSharedBandCache();
+      }
+    } else if (glassEnabled) {
+      lastCapture = 0;
+      fgLayerDirty = true;
+      lastBackdropHash = 0L;
+      invalidate();
+    }
+  }
+
   @Override protected void onDetachedFromWindow() {
     ACTIVE_VIEWS.remove(this);
     if (touchAnimator != null) touchAnimator.cancel();
@@ -434,7 +453,49 @@ public class GlassView extends ReactViewGroup implements ViewTreeObserver.OnPreD
     observer = null;
     selectionView = null;
     releaseBackdrop();
+    if (!hasVisibleActiveView()) {
+      clearSharedBandCache();
+    }
     super.onDetachedFromWindow();
+  }
+
+  private static boolean hasVisibleActiveView() {
+    for (GlassView view : ACTIVE_VIEWS.keySet()) {
+      if (view != null && view.glassEnabled && view.getWindowVisibility() == VISIBLE && view.isShown()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static void clearSharedBandCache() {
+    sharedWindowBitmap = null;
+    sharedRootRef = null;
+    sharedUnionLeft = 0;
+    sharedUnionTop = 0;
+    sharedUnionRight = 0;
+    sharedUnionBottom = 0;
+    sharedDrawnWidth = 0;
+    sharedDrawnHeight = 0;
+    sharedCaptureTime = 0L;
+  }
+
+  /**
+   * 后台切换或收到系统 onTrimMemory 通知时主动释放共享采样画布和不可见玻璃视图的三缓冲位图，
+   * 防止长时间切后台导致位图与 RuntimeShader 持续驻留内存（#67）。
+   */
+  public static void releaseBackgroundMemory(boolean forceAll) {
+    clearSharedBandCache();
+    for (GlassView view : ACTIVE_VIEWS.keySet()) {
+      if (view == null) continue;
+      if (forceAll || view.samplingPaused || !view.isShown() || view.getWindowVisibility() != VISIBLE) {
+        if (view.touchAnimator != null) view.touchAnimator.cancel();
+        if (view.slotAnimator != null) view.slotAnimator.cancel();
+        view.slideLift = 0f;
+        view.slideVelocityFlow = 0f;
+        view.releaseBackdrop();
+      }
+    }
   }
 
   private void releaseBackdrop() {

@@ -15,12 +15,19 @@ interface Reader<T> {
   getAll: () => Promise<LX.Music.MusicInfoOnline[]>
 }
 
+const MAX_DETAIL_READERS = 24
+
 export const createDetailCache = <T extends Detail>(fetchPage: (source: LX.OnlineSource, id: string, page: number) => Promise<T>) => {
   const readers = new Map<string, Reader<T>>()
   return (source: LX.OnlineSource, id: string, refresh: boolean): Reader<T> => {
     const key = `${source}__${id}`
     const cached = readers.get(key)
-    if (cached && !refresh) return cached
+    if (cached && !refresh) {
+      // 刷新 LRU 热度，避免频繁访问的详情页被提前淘汰
+      readers.delete(key)
+      readers.set(key, cached)
+      return cached
+    }
 
     const songs: LX.Music.MusicInfoOnline[] = []
     const songIds = new Set<string>()
@@ -76,6 +83,11 @@ export const createDetailCache = <T extends Detail>(fetchPage: (source: LX.Onlin
         if (incomplete) throw new Error('incomplete')
         return songs.slice()
       },
+    }
+    if (readers.has(key)) readers.delete(key)
+    else if (readers.size >= MAX_DETAIL_READERS) {
+      const oldest = readers.keys().next().value
+      if (oldest !== undefined) readers.delete(oldest)
     }
     readers.set(key, reader)
     return reader

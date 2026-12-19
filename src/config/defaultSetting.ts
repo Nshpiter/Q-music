@@ -8,6 +8,8 @@ const defaultSetting: LX.AppSetting = {
   'playDetail.lyricDepth': 8,
   'playDetail.lyricEdgeFade': 22,
   'playDetail.lyricDimming': 0,
+  'playDetail.immersiveBgBlur': 35,
+  'playDetail.isWordLyric': true,
   'common.apiDisplayOrder': [] as string[],
   'common.apiBackupSources': [] as string[],
   'common.sourceNameType': 'real',

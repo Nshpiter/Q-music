@@ -36,7 +36,7 @@ const performSync = async(targetListInfo: LX.List.UserListInfo, automatic = fals
   const settings = (await getListUpdateInfo())[targetListInfo.id]
   if (automatic && (!settings?.isAutoUpdate || (targetListInfo.source == 'tx' && !settings.sourceAccountId))) return
   const account = parseAccountSourceId(targetListInfo.sourceListId)
-  if (account && (targetListInfo.source == 'tx' || targetListInfo.source == 'wy' || targetListInfo.source == 'kg')) {
+  if (account && (targetListInfo.source == 'tx' || targetListInfo.source == 'wy' || targetListInfo.source == 'kg' || targetListInfo.source == 'bi')) {
     const session = await openPlaylistSession(targetListInfo.source)
     if (session.owner != account.owner) throw new Error('account_changed')
     await syncAccountPlaylist(session, { id: account.id, name: targetListInfo.name }, undefined, targetListInfo, automatic)

@@ -152,6 +152,38 @@ test('定时器等当前歌曲播完时保留活动按钮并朗读等待状态�
   assert.equal(button().props.accessibilityLabel, 'timeout_exit_tip_off')
 })
 
+function songRowHarness() {
+  return harness('src/components/SongListRow.tsx', {
+    '@/components/common/Button': 'Button', '@/components/common/Text': 'Text', '@/components/common/Icon': { Icon: 'Icon' },
+    '@/components/TrackArtwork': 'Art', '@/components/SourceLogo': 'Logo', '@/components/SongDownloadButton': 'Download',
+    '@/components/player/PlayingWave': { ActivePlayingWave: 'Wave' }, '@/store/theme/hook': { useTheme: () => ({}) },
+    '@/utils/tools': { createStyle: value => value }, '@/utils/hooks/useAdaptiveLayout': () => ({ songRowHeight: 54 }),
+    '@/theme/ui': { Q_UI: { radius: { item: 12 } } },
+  }, { global: { i18n: { t: key => key } } })
+}
+
+test('歌单共用歌曲行保留多选、宽屏下载按钮和菜单定位', () => {
+  const songRow = songRowHarness()
+  const playlist = harness('src/screens/Home/Views/Mylist/MusicList/ListItem.tsx', { '@/components/SongListRow': 'SongListRow' })
+  const item = { id: 'x', name: '夜曲', source: 'tx', singer: 'ARTIST', meta: {} }
+  const opened = []
+  const render = isMultiSelectMode => songRow.render(playlist.render({
+    item, index: 3, activeIndex: 3, isMultiSelectMode, selectedList: [item], rowInfo: { rowWidth: '100%' },
+    onShowMenu: (track, index, pos) => opened.push([track.id, index, pos.x, pos.y, pos.w, pos.h]),
+  }).props)
+  render(false).props.onLayout({ nativeEvent: { layout: { width: 520 } } })
+  const normal = nodes(render(false))
+  assert.ok(normal.some(node => node.type === 'Download'))
+  const more = normal.find(node => node.props?.accessibilityLabel === '夜曲 · more_actions')
+  more.props.ref.current = { measure: fn => fn(0, 0, 40, 40, 466.5, 12.1) }
+  more.props.onPress()
+  assert.deepEqual(opened, [['x', 3, 467, 13, 40, 40]])
+  const multi = nodes(render(true))
+  assert.ok(!multi.some(node => node.type === 'Download'))
+  assert.ok(multi.some(node => node.props?.accessibilityState?.checked))
+  assert.ok(multi.some(node => node.type === 'Wave'))
+})
+
 test('安卓播放历史筛选后按最近或全局排名播放、移除指定条目，空结果不能清空历史', async () => {
   const entry = (id, name, albumName, playCount, playedAt) => ({
     track: { id, name, singer: 'ARTIST', source: 'tx', meta: { albumName } }, playCount, playedAt,
@@ -159,15 +191,16 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
   let entries = [entry('r', '夜曲 A', 'November', 1, 30), entry('x', 'other', 'Other', 100, 20), entry('p', '夜曲 B', 'November', 2, 10)]
   let notify
   const calls = []
+  const songRow = songRowHarness()
   const h = harness('src/screens/PlayHistory/index.tsx', {
     '@/components/PageContent': 'Page', '@/components/common/StatusBar': 'Status', '@/components/common/Text': 'Text',
     '@/components/common/Button': 'Button', '@/components/common/IconButton': 'IconButton', '@/components/common/Input': 'Input',
-    '@/components/common/Icon': { Icon: 'Icon' }, '@/components/TrackArtwork': 'Art', '@/components/SourceLogo': 'Logo',
+    '@/components/common/Icon': { Icon: 'Icon' }, '@/components/SongListRow': 'SongListRow',
     '@/components/player/FloatingPlayerDock': { default: ({ children }) => children, DockSpacer: 'DockSpacer' }, '@/components/common/ConfirmAlert': 'Confirm', '@/components/MusicAddModal': 'Add',
-    '@/components/SongMenuSheet': 'SongMenuSheet', '@/components/player/PlayingWave': { ActivePlayingWave: 'Wave' },
+    '@/components/SongMenuSheet': 'SongMenuSheet', '@/store/setting/hook': { useSettingValue: () => true },
     '@/core/player/tempPlayList': { addTempPlayList: () => {} },
     '@/components/OnlineList/listAction': { handleDislikeMusic: () => {}, handleShare: () => {}, handleShowMusicSourceDetail: () => {} },
-    '@/utils/songMenu': { buildAndroidSongMenus: () => [] },
+    '@/utils/songMenu': loadTracks('src/utils/songMenu.ts'),
     '@/core/playHistory': { playHistory: { snapshot: () => ({ entries }), subscribe: fn => { notify = fn }, load: async() => {},
       remove: async track => { calls.push(['remove', track.id]); entries = entries.filter(entry => entry.track !== track); notify() } } },
     '@/core/player/selection': {
@@ -190,7 +223,13 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
   button('play_history_rank').props.onPress()
   const view = list()
   assert.deepEqual(Array.from(view.data, row => [row.track.id, row.rank]), [['p', 2], ['r', 3]])
-  const row = view.renderItem({ item: view.data[1], index: 1 })
+  const element = view.renderItem({ item: view.data[1], index: 1 })
+  assert.equal(element.type, 'SongListRow')
+  const row = songRow.render(element.props)
+  assert.equal(row.props.style[1].height, 54)
+  assert.ok(nodes(row).some(node => node.props?.children === 3))
+  assert.ok(nodes(row).some(node => node.props?.children === 'ARTIST · November'))
+  assert.ok(!nodes(row).some(node => node.props?.name === 'close'))
   const menu = () => tree().find(node => node.type === 'SongMenuSheet').props
   nodes(row).find(node => node.type === 'Button').props.onLongPress()
   assert.equal(menu().visible, true)
@@ -201,8 +240,15 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
   assert.equal(menu().musicInfo, null)
   nodes(row).find(node => node.type === 'Button').props.onPress()
   button('play_history_play_results').props.onPress()
-  nodes(row).find(node => node.props?.accessibilityLabel === 'play_history_remove').props.onPress()
-  assert.deepEqual(calls, [['play', 'p', 'r', 1], ['all', 'p', 'r'], ['remove', 'r']])
+  nodes(row).find(node => node.props?.accessibilityLabel === '夜曲 A · more_actions').props.onPress()
+  assert.equal(menu().visible, true)
+  entries = entries.map(entry => entry.track.id === 'r' ? { ...entry, playCount: 5 } : entry)
+  notify()
+  menu().onSelect(menu().menus.find(item => item.action === 'play'))
+  const remove = menu().menus.find(item => item.action === 'remove')
+  assert.equal(remove.label, 'play_history_remove')
+  menu().onSelect(remove)
+  assert.deepEqual(calls, [['play', 'p', 'r', 1], ['all', 'p', 'r'], ['play', 'r', 'p', 0], ['remove', 'r']])
   search('unmatched')
   assert.equal(list().data.length, 0)
   assert.equal(button('play_history_play_results').props.disabled, true)
@@ -311,7 +357,7 @@ test('播放设置关闭后清理子面板，不留下下一帧回调重开；�
   const noop = () => null
   const h = harness('src/screens/PlayDetail/components/SettingPopup/index.tsx', {
     '@/components/common/Popup': 'Popup', '@/lang': { useI18n: () => key => key },
-    './settings/SettingLyricProgress': noop, './settings/SettingVolume': noop, './settings/SettingPlaybackRate': noop,
+    './settings/SettingLyricProgress': noop, './settings/SettingWordLyric': noop, './settings/SettingVolume': noop, './settings/SettingPlaybackRate': noop,
     './settings/SettingLrcFontSize': noop, './settings/SettingLrcAlign': noop, './settings/SettingPlayQuality': noop,
     '@/components/player/PlayerStyleSelector': noop, '@/components/player/LyricFontSelector': noop,
   })

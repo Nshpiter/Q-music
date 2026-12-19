@@ -11,12 +11,18 @@ import {
 } from './screenNames'
 
 import themeState from '@/store/theme/state'
+import commonState from '@/store/common/state'
 import { NAV_SHEAR_NATIVE_IDS } from '@/config/constant'
 import { getStatusBarStyle } from './utils'
 import { windowSizeTools } from '@/utils/windowSizeTools'
 import { type ListInfoItem } from '@/store/songlist/state'
 import settingState from '@/store/setting/state'
 import { getPlayerTheme } from '@/theme/playerAppearance'
+import { pauseHomeGlassDuringTransition } from '@/components/common/GlassSurface'
+import { type MusicAccountProvider } from '@/core/musicAccount/types'
+
+let lastPlayDetailPushAt = 0
+let lastCommentPushAt = 0
 
 // const store = getStore()
 // const getTheme = () => getter('common', 'theme')(store.getState())
@@ -87,30 +93,31 @@ export async function pushHomeScreen() {
     },
   })
 }
-// 播放详情页过渡：详情页从底部升起，下层页面同步缩小变暗形成叠层；顶栏与控制区错峰淡入，返回时原路收回。
-const PLAY_DETAIL_ENTER_MS = 440
-const PLAY_DETAIL_EXIT_MS = 360
-const PLAY_DETAIL_BACKDROP_SCALE = 0.94
-const PLAY_DETAIL_BACKDROP_ALPHA = 0.55
+// 播放详情页过渡：详情页从底部升起，下层页面轻微缩小变暗形成叠层；
+// 去掉容易在 JS 忙时卡住半程的跨桥 elementTransitions / waitForRender，保持原生动画稳定流畅（#58/#67）。
+const PLAY_DETAIL_ENTER_MS = 340
+const PLAY_DETAIL_EXIT_MS = 280
+const PLAY_DETAIL_BACKDROP_SCALE = 0.96
+const PLAY_DETAIL_BACKDROP_ALPHA = 0.62
 const getPlayDetailAnimations = () => {
   const height = windowSizeTools.getSize().height
   const ease = { type: 'fastOutSlowIn' } as const
-  const backdrop = (from: number, to: number, alphaFrom: number, alphaTo: number, duration: number) => ({
-    scaleX: { from, to, duration, interpolation: ease },
-    scaleY: { from, to, duration, interpolation: ease },
-    alpha: { from: alphaFrom, to: alphaTo, duration, interpolation: ease },
-  })
+  const performanceMode = settingState.setting['theme.performanceMode']
+  const backdrop = (from: number, to: number, alphaFrom: number, alphaTo: number, duration: number) => (
+    performanceMode
+      ? { alpha: { from: alphaFrom, to: alphaTo, duration, interpolation: ease } }
+      : {
+          scaleX: { from, to, duration, interpolation: ease },
+          scaleY: { from, to, duration, interpolation: ease },
+          alpha: { from: alphaFrom, to: alphaTo, duration, interpolation: ease },
+        }
+  )
   return {
     push: {
-      waitForRender: true,
       content: {
         enter: { translationY: { from: height, to: 0, duration: PLAY_DETAIL_ENTER_MS, interpolation: ease } },
         exit: backdrop(1, PLAY_DETAIL_BACKDROP_SCALE, 1, PLAY_DETAIL_BACKDROP_ALPHA, PLAY_DETAIL_ENTER_MS),
       },
-      elementTransitions: [
-        { id: NAV_SHEAR_NATIVE_IDS.playDetail_header, alpha: { from: 0, duration: 260, startDelay: 200 }, translationY: { from: -20, duration: 320, startDelay: 200, interpolation: ease } },
-        { id: NAV_SHEAR_NATIVE_IDS.playDetail_player, alpha: { from: 0, duration: 280, startDelay: 140 }, translationY: { from: 48, duration: 380, startDelay: 140, interpolation: ease } },
-      ],
     },
     pop: {
       content: {
@@ -122,6 +129,10 @@ const getPlayDetailAnimations = () => {
 }
 
 export function pushPlayDetailScreen(componentId: string, skipAnimation = false) {
+  const now = Date.now()
+  if (Boolean(commonState.componentIds.playDetail) || now - lastPlayDetailPushAt < 350) return
+  lastPlayDetailPushAt = now
+  pauseHomeGlassDuringTransition(PLAY_DETAIL_ENTER_MS + 120)
   /*
     Navigation.setDefaultOptions({
       topBar: {
@@ -185,6 +196,7 @@ export function pushPlayDetailScreen(componentId: string, skipAnimation = false)
   })
 }
 export function pushSonglistDetailScreen(componentId: string, info: ListInfoItem) {
+  pauseHomeGlassDuringTransition(420)
   const theme = themeState.theme
 
   requestAnimationFrame(() => {
@@ -288,6 +300,10 @@ export function pushSonglistDetailScreen(componentId: string, info: ListInfoItem
   })
 }
 export function pushCommentScreen(componentId: string) {
+  const now = Date.now()
+  if (Boolean(commonState.componentIds.comment) || now - lastCommentPushAt < 350) return
+  lastCommentPushAt = now
+  pauseHomeGlassDuringTransition(380)
   /*
     Navigation.setDefaultOptions({
       topBar: {
@@ -347,18 +363,17 @@ export function pushCommentScreen(componentId: string) {
           },
           animations: {
             push: {
-              waitForRender: true,
               content: {
                 translationY: {
                   from: windowSizeTools.getSize().height,
                   to: 0,
-                  duration: 360,
+                  duration: 300,
                   interpolation: { type: 'fastOutSlowIn' },
                 },
                 alpha: {
-                  from: 0.72,
+                  from: 0.78,
                   to: 1,
-                  duration: 240,
+                  duration: 200,
                 },
               },
             },
@@ -367,7 +382,7 @@ export function pushCommentScreen(componentId: string) {
                 translationY: {
                   from: 0,
                   to: windowSizeTools.getSize().height,
-                  duration: 300,
+                  duration: 250,
                   interpolation: { type: 'fastOutSlowIn' },
                 },
               },
@@ -379,7 +394,8 @@ export function pushCommentScreen(componentId: string) {
   })
 }
 
-export function pushMusicAccountScreen(componentId: string, initialProvider: 'tx' | 'wy' | 'kg' = 'tx') {
+export function pushMusicAccountScreen(componentId: string, initialProvider: MusicAccountProvider = 'tx') {
+  pauseHomeGlassDuringTransition(420)
   requestAnimationFrame(() => {
     const theme = themeState.theme
 
@@ -412,6 +428,7 @@ export function pushMusicAccountScreen(componentId: string, initialProvider: 'tx
 }
 
 export function pushPlayHistoryScreen(componentId: string) {
+  pauseHomeGlassDuringTransition(420)
   const theme = themeState.theme
   void Navigation.push(componentId, {
     component: {

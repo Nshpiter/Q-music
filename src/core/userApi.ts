@@ -1,6 +1,7 @@
 import { action, state as userApiState } from '@/store/userApi'
 import {
   addUserApi,
+  getUserApiScript,
   removeUserApi as removeUserApiFromStore,
   replaceUserApiScript,
   rollbackUserApiScript,
@@ -12,7 +13,7 @@ import { userApiHealth } from './music/userApiFallback'
 import { log as writeLog } from '@/utils/log'
 import settingState from '@/store/setting/state'
 import { httpFetch } from '@/utils/request'
-import { fetchUserApiScript, runUserApiUpdates, type UserApiBatchUpdateResult } from '@/utils/userApiImport'
+import { fetchUserApiScript, runUserApiImports, runUserApiUpdates, type UserApiBatchUpdateResult, type UserApiImportEntry } from '@/utils/userApiImport'
 
 
 export const setUserApi = async(apiId: string) => {
@@ -37,11 +38,15 @@ export const setUserApiList: typeof action['setUserApiList'] = (list) => {
   action.setUserApiList(list)
 }
 
-export const importUserApi = async(script: string, sourceUrl?: string) => {
-  const info = await addUserApi(script, sourceUrl)
-  action.addUserApi(info)
-  return info
-}
+export const importUserApis = async(entries: UserApiImportEntry[]) => runUserApiImports({
+  entries,
+  getInstalled: () => userApiState.list,
+  readScript: getUserApiScript,
+  add: async(script, sourceUrl) => {
+    action.addUserApi(await addUserApi(script, sourceUrl))
+  },
+  replace: replaceUserApiScriptContent,
+})
 
 export const updateUserApiSourceUrl = async(id: string, sourceUrl: string) => {
   const list = await updateUserApiMeta(id, { sourceUrl })

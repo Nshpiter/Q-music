@@ -115,6 +115,15 @@ export const play = (time: number) => {
   lrcTools.lrc!.play(time)
   notifyClock()
 }
+export const syncClock = (time: number, toleranceMs = 180) => {
+  if (!lrcTools.isPlay || !Number.isFinite(time) || time < 0) return false
+  if (Math.abs(time - mediaTime()) <= toleranceMs) return false
+  anchorPosition = time
+  anchorTime = performance.now()
+  lrcTools.lrc?.play(time)
+  notifyClock()
+  return true
+}
 export const pause = () => {
   anchorPosition = mediaTime()
   lrcTools.isPlay = false

@@ -8,8 +8,10 @@ import qqSongList from '@/utils/musicSdk/tx/songList'
 import wySongList from '@/utils/musicSdk/wy/songList'
 import { toNewMusicInfo } from '@/utils'
 import kgSongList from '@/utils/musicSdk/kg/songList'
+import { bilibiliClient } from '@/utils/musicSdk/bi'
 import { assertKugouSession, kugouApi, requireKugouSession } from './kugou'
 import type { KugouSession } from './kugouApi'
+import { assertBilibiliSession, requireBilibiliSession, type BilibiliSession } from './bilibili'
 
 export interface AccountPlaylist {
   writable?: boolean
@@ -21,6 +23,7 @@ export interface AccountPlaylist {
 }
 export interface PlaylistSession {
   kugou?: KugouSession
+  bilibili?: BilibiliSession
   provider: MusicAccountProvider
   owner: string
   encryptedUin: string
@@ -34,6 +37,16 @@ export const openPlaylistSession = async(provider: MusicAccountProvider, signal?
   if (provider == 'kg') {
     const kugou = await requireKugouSession()
     return { provider, owner: kugou.userId, cookies: {}, encryptedUin: '', kugou }
+  }
+  if (provider == 'bi') {
+    const baseSession = await requireBilibiliSession()
+    if (/^[1-9]\d*$/.test(baseSession.mid)) {
+      return { provider, owner: baseSession.mid, cookies: {}, encryptedUin: '', bilibili: baseSession }
+    }
+    const nav = await bilibiliClient.getNavProfile(baseSession.cookie, signal)
+    if (!nav.connected || !nav.mid) fail('login_required')
+    await assertBilibiliSession(baseSession)
+    return { provider, owner: nav.mid, cookies: {}, encryptedUin: '', bilibili: { ...baseSession, mid: nav.mid, name: nav.name } }
   }
   const { cookies } = await openAccountSession(provider)
   const session: PlaylistSession = { provider, cookies, owner: '', encryptedUin: '' }
@@ -61,6 +74,9 @@ export const assertPlaylistSession = async(session: PlaylistSession) => {
   if (session.provider == 'kg') {
     if (!session.kugou) fail('login_required')
     await assertKugouSession(session.kugou!)
+  } else if (session.provider == 'bi') {
+    if (!session.bilibili) fail('login_required')
+    await assertBilibiliSession(session.bilibili!)
   } else await assertAccountSession(session)
 }
 
@@ -123,6 +139,24 @@ export const getAccountPlaylists = async(session: PlaylistSession, signal?: Abor
     if (signal?.aborted) fail('cancelled')
     return lists
   }
+  if (session.provider == 'bi') {
+    if (!session.bilibili) return fail('login_required')
+    const folders = await bilibiliClient.getUserFavoriteFolders(session.owner, session.bilibili.cookie, signal)
+    await assertPlaylistSession(session)
+    if (signal?.aborted) fail('cancelled')
+    return folders.map(folder => {
+      const seasonMatch = folder.kind === 'season' ? /space\.bilibili\.com\/(\d+)\/lists\/(\d+)/.exec(folder.url) : null
+      const playlistId = seasonMatch ? `season:${seasonMatch[1]}:${seasonMatch[2]}` : folder.id
+      const isCreated = folder.kind === 'favorite' && folder.url.includes(`/space.bilibili.com/${session.owner}/favlist`)
+      return {
+        id: playlistId,
+        name: folder.isPrivate ? `${folder.title}（私密）` : folder.title,
+        cover: folder.cover,
+        count: folder.count,
+        kind: isCreated ? 'created' : 'favorite',
+      }
+    })
+  }
   const lists: AccountPlaylist[] = []
   if (session.provider == 'wy') {
     for (let page = 0; page < MAX_PAGES; page++) {
@@ -149,8 +183,23 @@ export const getAccountPlaylists = async(session: PlaylistSession, signal?: Abor
 }
 
 export const getAccountPlaylistTracks = async(session: PlaylistSession, id: string, signal?: AbortSignal, progress?: (current: number, total: number) => void): Promise<LX.Music.MusicInfoOnline[]> => {
-  if (!/^(?:dir:)?\d+$/.test(id)) fail()
+  if (!/^(?:dir:|season:\d+:)?\d+$/.test(id)) fail()
   const tracks: LX.Music.MusicInfoOnline[] = []
+  if (session.provider == 'bi') {
+    if (!session.bilibili) fail('login_required')
+    const seasonMatch = /^season:(\d+):(\d+)$/.exec(id)
+    const targetUrl = seasonMatch
+      ? `https://space.bilibili.com/${seasonMatch[1]}/lists/${seasonMatch[2]}?type=season`
+      : `https://www.bilibili.com/medialist/detail/ml${id}`
+    const result = await bilibiliClient.importCollection(
+      targetUrl,
+      progress,
+      () => !!signal?.aborted,
+      signal,
+    )
+    await assertPlaylistSession(session)
+    return result.list.map(item => toNewMusicInfo(item as unknown as LX.Music.MusicInfoOnline) as LX.Music.MusicInfoOnline)
+  }
   if (session.provider == 'kg') {
     if (!session.kugou) fail('login_required')
     const hashes = await kugouApi.getPlaylistHashes(session.kugou!, id, signal)

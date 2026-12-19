@@ -75,6 +75,7 @@ interface ReadOptions {
 const initReadOptions = {}
 export interface ListProps {
   onConfirm: (path: string) => void
+  onConfirmMultiple?: (paths: string[]) => void
   onHide?: () => void
 }
 
@@ -85,10 +86,12 @@ export interface ListType {
 
 export default forwardRef<ListType, ListProps>(({
   onConfirm,
+  onConfirmMultiple,
   onHide = () => {},
 }: ListProps, ref) => {
   const [path, setPath] = useState('')
   const [list, setList] = useState<PathItem[]>([])
+  const [selected, setSelected] = useState(new Set<string>())
   const isUnmountedRef = useRef(true)
   const readOptions = useRef<ReadOptions>(initReadOptions as ReadOptions)
   const [isReading, setIsReading] = useState(false)
@@ -97,6 +100,7 @@ export default forwardRef<ListType, ListProps>(({
 
   useImperativeHandle(ref, () => ({
     show(title, dir = '', dirOnly = false, filter) {
+      if (onConfirmMultiple) setSelected(new Set())
       readOptions.current = {
         title,
         dirOnly,
@@ -146,12 +150,24 @@ export default forwardRef<ListType, ListProps>(({
     // console.log('onSetPath')
     if (pathInfo.isDir) {
       void readDir(pathInfo.path, readOptions.current.dirOnly, readOptions.current.filter)
+    } else if (onConfirmMultiple) {
+      setSelected(previous => {
+        const next = new Set(previous)
+        if (!next.delete(pathInfo.path)) next.add(pathInfo.path)
+        return next
+      })
     } else {
       onConfirm(pathInfo.path)
       // setPath(pathInfo.path)
     }
   }
   const handleConfirm = () => {
+    if (onConfirmMultiple) {
+      if (!selected.size) return
+      handleHide()
+      onConfirmMultiple([...selected])
+      return
+    }
     if (!path) return
     onConfirm(path)
   }
@@ -180,8 +196,8 @@ export default forwardRef<ListType, ListProps>(({
           onOpenDir={async(path) => readDir(path, readOptions.current.dirOnly, readOptions.current.filter, false, true)}
           title={readOptions.current.title}
           path={path} />
-        <Main list={list} toParentDir={toParentDir} onSetPath={onSetPath} loading={isReading} />
-        <Footer onConfirm={handleConfirm} onHide={handleHide} dirOnly={readOptions.current.dirOnly} />
+        <Main list={list} toParentDir={toParentDir} onSetPath={onSetPath} loading={isReading} selected={onConfirmMultiple ? selected : undefined} />
+        <Footer onConfirm={handleConfirm} onHide={handleHide} dirOnly={readOptions.current.dirOnly} selectedCount={onConfirmMultiple ? selected.size : undefined} />
       </View>
     </Modal>
   )

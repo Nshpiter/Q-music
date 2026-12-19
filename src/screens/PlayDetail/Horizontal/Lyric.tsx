@@ -109,6 +109,7 @@ export default () => {
   const retryCount = useRef(0)
   const listLayoutInfoRef = useRef<{ spaceHeight: number, lineHeights: number[] }>({ spaceHeight: 0, lineHeights: [] })
   const isShowLyricProgressSetting = useSettingValue('playDetail.isShowLyricProgressSetting')
+  const isWordLyric = useSettingValue('playDetail.isWordLyric')
   const handleScrollToActive = useCallback((index = lineRef.current, animated = motion) => {
     if (isPauseScrollRef.current || index < 0 || index >= lyricLines.length) return
     flatListRef.current?.scrollToIndex({ index, animated, viewPosition: 0.5 })
@@ -213,7 +214,7 @@ export default () => {
 
   const renderItem: FlatListType['renderItem'] = ({ item, index }) => {
     return (
-      <LrcLine line={item} words={index === line ? matchingWords(timed, item) : undefined} lineNum={index} activeLine={line} onLayout={handleLineLayout} />
+      <LrcLine line={item} words={isWordLyric && index === line ? matchingWords(timed, item) : undefined} lineNum={index} activeLine={line} onLayout={handleLineLayout} />
     )
   }
   const getkey: FlatListType['keyExtractor'] = (item, index) => `${index}${item.text}`
@@ -229,6 +230,7 @@ export default () => {
       {lyricLines.length ? <FlatList
         key={fontFamily ?? 'default'}
         data={lyricLines}
+        extraData={`${line}:${isWordLyric ? 1 : 0}`}
         renderItem={renderItem}
         keyExtractor={getkey}
         style={styles.container}

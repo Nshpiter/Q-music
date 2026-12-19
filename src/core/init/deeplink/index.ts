@@ -48,12 +48,13 @@ const handleLinkAction = async(link: string) => {
 const handleFileAction = async(link: string) => {
   const file = await stat(link)
   // console.log(file)
-  switch (extname(file.name)) {
+  switch (extname(file.name).toLowerCase()) {
     case 'json':
     case 'lxmc':
       await handleFileLXMCAction(file)
       break
     case 'js':
+    case 'mjs':
       await handleFileJSAction(file)
       break
     case 'ogg':

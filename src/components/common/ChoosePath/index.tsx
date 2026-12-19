@@ -9,6 +9,7 @@ import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/Confirm
 import { toast, TEMP_FILE_PATH, checkStoragePermissions, requestStoragePermission, confirmDialog } from '@/utils/tools'
 import { useI18n } from '@/lang'
 import { selectFile, unlink } from '@/utils/fs'
+import { pickDocuments } from '@/utils/nativeModules/utils'
 import { useUnmounted } from '@/utils/hooks'
 import settingState from '@/store/setting/state'
 import { log } from '@/utils/log'
@@ -22,9 +23,9 @@ export interface ReadOptions {
 }
 const initReadOptions = {}
 
-interface ChoosePathProps {
-  onConfirm: (path: string) => void
-}
+type ChoosePathProps =
+  | { onConfirm: (path: string) => void, onConfirmMultiple?: never }
+  | { onConfirmMultiple: (paths: string[]) => void, onConfirm?: never }
 
 export interface ChoosePathType {
   show: (options: ReadOptions) => void
@@ -32,6 +33,7 @@ export interface ChoosePathType {
 
 export default forwardRef<ChoosePathType, ChoosePathProps>(({
   onConfirm = () => {},
+  onConfirmMultiple,
 }: ChoosePathProps, ref) => {
   const t = useI18n()
   const listRef = useRef<ListType>(null)
@@ -63,7 +65,9 @@ export default forwardRef<ChoosePathType, ChoosePathProps>(({
         //   })
         // }
       } else {
-        void selectFile({
+        const selection = onConfirmMultiple ? pickDocuments().then(paths => {
+          if (paths.length && !isUnmounted.current) onConfirmMultiple(paths)
+        }) : selectFile({
           extTypes: options.filter,
           toPath: TEMP_FILE_PATH,
         }).then((file) => {
@@ -75,7 +79,8 @@ export default forwardRef<ChoosePathType, ChoosePathProps>(({
             return
           }
           onConfirm(file.data)
-        }).catch(err => {
+        })
+        void selection.catch(err => {
           if (isUnmounted.current) return
           log.warn('open document failed: ' + err.message)
           void confirmDialog({
@@ -116,7 +121,7 @@ export default forwardRef<ChoosePathType, ChoosePathProps>(({
 
   return (
     <>
-      <List ref={listRef} onConfirm={onPathConfirm} />
+      <List ref={listRef} onConfirm={onPathConfirm} onConfirmMultiple={onConfirmMultiple} />
       <ConfirmAlert
         ref={confirmAlertRef}
         onCancel={handleTipsCancel}

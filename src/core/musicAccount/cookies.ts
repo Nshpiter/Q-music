@@ -7,12 +7,14 @@ export { getQQCredentials } from './qqCredentials'
 const { UtilsModule } = NativeModules
 
 const COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
+  bi: [],
   kg: [],
   tx: ['https://y.qq.com', 'https://u.y.qq.com', 'https://c6.y.qq.com'],
   wy: ['https://music.163.com'],
 }
 
 const CLEAR_COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
+  bi: ['https://www.bilibili.com', 'https://api.bilibili.com', 'https://passport.bilibili.com'],
   kg: [],
   tx: [
     'https://y.qq.com',

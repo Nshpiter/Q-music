@@ -7,18 +7,17 @@ import Button from '@/components/common/Button'
 import IconButton from '@/components/common/IconButton'
 import Input from '@/components/common/Input'
 import { Icon } from '@/components/common/Icon'
-import TrackArtwork from '@/components/TrackArtwork'
-import SourceLogo from '@/components/SourceLogo'
+import SongListRow from '@/components/SongListRow'
 import FloatingPlayerDock, { DockSpacer } from '@/components/player/FloatingPlayerDock'
 import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
 import MusicAddModal, { type MusicAddModalType } from '@/components/MusicAddModal'
 import SongMenuSheet, { type SongMenuActionItem } from '@/components/SongMenuSheet'
-import { ActivePlayingWave } from '@/components/player/PlayingWave'
 import { playHistory } from '@/core/playHistory'
 import { playFromPage, playAllFromPage } from '@/core/player/selection'
 import { addTempPlayList } from '@/core/player/tempPlayList'
 import { handleDislikeMusic, handleShare, handleShowMusicSourceDetail } from '@/components/OnlineList/listAction'
 import { usePlayMusicInfo } from '@/store/player/hook'
+import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { useStatusbarHeight } from '@/store/common/hook'
@@ -43,6 +42,7 @@ export default ({ componentId }: { componentId: string }) => {
   const motion = useMotion()
   const statusBarHeight = useStatusbarHeight()
   const { musicInfo: currentMusic } = usePlayMusicInfo()
+  const isShowAlbumName = useSettingValue('list.isShowAlbumName')
   const [entries, setEntries] = useState(playHistory.snapshot().entries)
   const [ranked, setRanked] = useState(false)
   const [query, setQuery] = useState<string | null>(null)
@@ -54,10 +54,10 @@ export default ({ componentId }: { componentId: string }) => {
   const segmentProgress = useRef(new Animated.Value(0)).current
   const confirmRef = useRef<ConfirmAlertType>(null)
   const addRef = useRef<MusicAddModalType>(null)
-  const [menuTrack, setMenuTrack] = useState<{ track: LX.Music.MusicInfo, index: number } | null>(null)
+  const [menuTrack, setMenuTrack] = useState<LX.Music.MusicInfo | null>(null)
   const [menuVisible, setMenuVisible] = useState(false)
-  const openMenu = (track: LX.Music.MusicInfo, index: number) => {
-    setMenuTrack({ track, index })
+  const openMenu = (track: LX.Music.MusicInfo) => {
+    setMenuTrack(track)
     setMenuVisible(true)
   }
   const menuItems = useMemo(() => {
@@ -65,14 +65,14 @@ export default ({ componentId }: { componentId: string }) => {
     return buildAndroidSongMenus({
       t,
       control: {
-        musicSourceDetail: menuTrack.track.source != 'local',
+        musicSourceDetail: menuTrack.source != 'local',
         dislike: true,
         remove: true,
       },
       includeDownload: false,
-      includeMusicSourceDetail: menuTrack.track.source != 'local',
+      includeMusicSourceDetail: menuTrack.source != 'local',
       includeRemove: true,
-    })
+    }).map(item => item.action == 'remove' ? { ...item, label: t('play_history_remove') } : item)
   }, [menuTrack, t])
   const run = (action: Promise<void>) => { void action.catch(() => { toast(t('play_history_failed')) }) }
 
@@ -193,73 +193,45 @@ export default ({ componentId }: { componentId: string }) => {
         </View>}
         renderItem={({ item, index }) => {
           const playing = !!currentMusic && !('progress' in currentMusic) && currentMusic.id == item.track.id && currentMusic.source == item.track.source
-          const onlineSource = item.track.source != 'local' ? item.track.source : null
-          return <View style={[styles.row, { backgroundColor: playing ? theme['q-surface-tint'] : theme['q-surface-raised'], borderColor: playing ? theme['q-accent'] : theme['q-outline'] }]}>
-            {playing ? <View pointerEvents="none" style={[styles.playingRail, { backgroundColor: theme['q-accent'] }]} /> : null}
-            <Button
-              style={styles.track}
-              onPress={() => { run(playFromPage('play-history', rows.map(row => row.track), index)) }}
-              onLongPress={() => { openMenu(item.track, index) }}
-            >
-              {ranked ? <Text size={13} style={[styles.rankNum, item.rank <= 3 && styles.rankTop]} color={item.rank <= 3 ? theme['q-accent-text'] : theme['q-text-secondary']}>{item.rank}</Text> : null}
-              <View style={[styles.coverWrap, { backgroundColor: theme['q-surface-tint'] }]}>
-                <TrackArtwork item={item.track} style={styles.cover} />
-              </View>
-              <View style={styles.trackMeta}>
-                <View style={styles.titleLine}>
-                  <Text size={14} style={[styles.trackTitle, playing && styles.playingTitle]} color={playing ? theme['q-accent-text'] : theme['q-text-primary']} numberOfLines={1}>{item.track.name}</Text>
-                  {playing ? <ActivePlayingWave size={12} color={theme['q-accent-text']} style={styles.inlineWave} /> : null}
-                </View>
-                <View style={styles.subRow}>
-                  {onlineSource ? <SourceLogo source={onlineSource} size={13} /> : null}
-                  <Text size={12} style={styles.subText} color={theme['q-text-secondary']} numberOfLines={1}>
-                    {item.track.singer} · {t(item.track.source == 'local' ? 'history_source_local' : `source_real_${item.track.source}`)}
-                  </Text>
-                </View>
-              </View>
-              {ranked
-                ? <View style={styles.rankRight}>
-                    <Text size={11} style={styles.countLabel} color={theme['q-text-secondary']}>{t('play_history_count', { count: item.playCount })}</Text>
-                    <View style={[styles.meterTrack, { backgroundColor: theme['q-outline'] }]}>
-                      <View style={[styles.meterFill, { width: `${Math.max(8, Math.round((item.playCount / maxPlayCount) * 100))}%`, backgroundColor: theme['q-accent'] }]} />
-                    </View>
+          const showMenu = () => { openMenu(item.track) }
+          return <SongListRow
+            item={item.track}
+            ordinal={item.rank}
+            active={playing}
+            ranked={ranked}
+            isShowAlbumName={isShowAlbumName}
+            onPress={() => { run(playFromPage('play-history', rows.map(row => row.track), index)) }}
+            onLongPress={showMenu}
+            onMore={showMenu}
+          >
+            {ranked
+              ? <View style={styles.rankRight}>
+                  <Text size={11} style={styles.countLabel} numberOfLines={1} color={theme['q-text-secondary']}>{t('play_history_count', { count: item.playCount })}</Text>
+                  <View style={[styles.meterTrack, { backgroundColor: theme['q-outline'] }]}>
+                    <View style={[styles.meterFill, { width: `${Math.max(8, Math.round((item.playCount / maxPlayCount) * 100))}%`, backgroundColor: theme['q-accent'] }]} />
                   </View>
-                : <Text size={11} style={styles.timeText} color={theme['q-text-secondary']}>{formatPlayedTime(item.playedAt)}</Text>}
-            </Button>
-            <IconButton
-              name="dots-vertical"
-              iconSize={18}
-              size={40}
-              iconColor={theme['q-text-secondary']}
-              accessibilityLabel={`${item.track.name} · ${t('more_actions')}`}
-              onPress={() => { openMenu(item.track, index) }}
-            />
-            <IconButton
-              name="close"
-              iconSize={18}
-              size={40}
-              iconColor={theme['q-text-secondary']}
-              accessibilityLabel={t('play_history_remove', { name: item.track.name })}
-              onPress={() => { run(playHistory.remove(item.track)) }}
-            />
-          </View>
+                </View>
+              : <Text size={11} style={styles.timeText} numberOfLines={1} color={theme['q-text-secondary']}>{formatPlayedTime(item.playedAt)}</Text>}
+          </SongListRow>
         }}
       />
     </View></FloatingPlayerDock>
     <MusicAddModal ref={addRef} />
     <SongMenuSheet
       visible={menuVisible}
-      musicInfo={menuTrack?.track ?? null}
+      musicInfo={menuTrack}
       menus={menuItems}
       onClose={() => { setMenuVisible(false) }}
       onClosed={() => { setMenuTrack(null) }}
       onSelect={(item: SongMenuActionItem) => {
         if (!menuTrack) return
-        const { track, index } = menuTrack
+        const track = menuTrack
         switch (item.action) {
-          case 'play':
-            run(playFromPage('play-history', rows.map(row => row.track), index))
+          case 'play': {
+            const index = rows.findIndex(row => row.track.source == track.source && row.track.id == track.id)
+            if (index >= 0) run(playFromPage('play-history', rows.map(row => row.track), index))
             break
+          }
           case 'playNext':
             addTempPlayList([{ listId: '', musicInfo: track, isTop: true }])
             break
@@ -394,10 +366,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   listContent: {
-    paddingHorizontal: 12,
     paddingTop: 4,
     paddingBottom: 24,
-    gap: 8,
   },
   emptyContainer: {
     flexGrow: 1,
@@ -421,87 +391,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 20,
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 58,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingRight: 4,
-    overflow: 'hidden',
-  },
-  playingRail: {
-    position: 'absolute',
-    left: 0,
-    top: 8,
-    bottom: 8,
-    width: 3,
-    borderTopRightRadius: 3,
-    borderBottomRightRadius: 3,
-  },
-  track: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 58,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 9,
-    paddingLeft: 12,
-    paddingRight: 4,
-    gap: 10,
-    borderRadius: 12,
-  },
-  rankNum: {
-    width: 22,
-    textAlign: 'center',
-    fontVariant: ['tabular-nums'],
-  },
-  rankTop: {
-    fontWeight: '700',
-  },
-  coverWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 9,
-    overflow: 'hidden',
-    flexShrink: 0,
-  },
-  cover: {
-    width: 40,
-    height: 40,
-    borderRadius: 9,
-  },
-  trackMeta: {
-    flex: 1,
-    minWidth: 0,
-    gap: 4,
-  },
-  titleLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minWidth: 0,
-    gap: 6,
-  },
-  inlineWave: {
-    flexShrink: 0,
-  },
-  trackTitle: {
-    flexShrink: 1,
-    fontWeight: '600',
-  },
-  playingTitle: {
-    fontWeight: '700',
-  },
-  subRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    minWidth: 0,
-  },
-  subText: {
-    flex: 1,
-    minWidth: 0,
-  },
   rankRight: {
     width: 68,
     alignItems: 'flex-end',
@@ -523,6 +412,7 @@ const styles = StyleSheet.create({
   },
   timeText: {
     fontVariant: ['tabular-nums'],
+    maxWidth: '40%',
     flexShrink: 0,
   },
 })

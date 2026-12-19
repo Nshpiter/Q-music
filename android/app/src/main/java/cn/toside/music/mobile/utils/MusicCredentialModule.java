@@ -26,12 +26,15 @@ public class MusicCredentialModule extends ReactContextBaseJavaModule {
   private final AtomicFile kugouStorage;
   private static final String QQ_ACCOUNT_ALIAS = "qmusic.qq.account.v1";
   private final AtomicFile qqAccountStorage;
+  private static final String BILIBILI_ALIAS = "qmusic.bilibili.account.v1";
+  private final AtomicFile bilibiliStorage;
 
   MusicCredentialModule(ReactApplicationContext context) {
     super(context);
     storage = new AtomicFile(new File(context.getNoBackupFilesDir(), "qq-daily.enc"));
     kugouStorage = new AtomicFile(new File(context.getNoBackupFilesDir(), "kugou-account.enc"));
     qqAccountStorage = new AtomicFile(new File(context.getNoBackupFilesDir(), "qq-account.enc"));
+    bilibiliStorage = new AtomicFile(new File(context.getNoBackupFilesDir(), "bilibili-account.enc"));
   }
 
   @Override public String getName() { return "MusicCredentialModule"; }
@@ -176,6 +179,34 @@ public class MusicCredentialModule extends ReactContextBaseJavaModule {
   @ReactMethod public synchronized void clearKugouSession(Promise promise) {
     kugouStorage.delete();
     if (kugouStorage.getBaseFile().exists()) promise.reject("credential_storage", "Unable to clear account credentials");
+    else promise.resolve(null);
+  }
+
+  @ReactMethod public synchronized void getBilibiliSession(Promise promise) {
+    try {
+      JSONObject data = readProtected(bilibiliStorage, BILIBILI_ALIAS);
+      promise.resolve(data == null ? null : data.toString());
+    } catch (Exception error) {
+      promise.reject("credential_storage", "Unable to read protected account credentials");
+    }
+  }
+
+  @ReactMethod public synchronized void setBilibiliSession(String value, Promise promise) {
+    try {
+      if (value == null || value.length() > 16384) throw new IllegalArgumentException();
+      JSONObject data = new JSONObject(value);
+      String cookie = data.optString("cookie", "");
+      if (cookie.isEmpty() || !cookie.contains("SESSDATA=")) throw new IllegalArgumentException();
+      writeProtected(bilibiliStorage, BILIBILI_ALIAS, data);
+      promise.resolve(null);
+    } catch (Exception error) {
+      promise.reject("credential_storage", "Unable to save protected account credentials");
+    }
+  }
+
+  @ReactMethod public synchronized void clearBilibiliSession(Promise promise) {
+    bilibiliStorage.delete();
+    if (bilibiliStorage.getBaseFile().exists()) promise.reject("credential_storage", "Unable to clear account credentials");
     else promise.resolve(null);
   }
 }

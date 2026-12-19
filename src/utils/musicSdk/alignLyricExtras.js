@@ -11,11 +11,11 @@ const timedRows = value => (value || '').split(/\r?\n/).flatMap(line => {
 })
 
 const comparable = text => text.normalize('NFKC').replace(/[\s.,?!:;，。！？、：；"'“”‘’…]/g, '').toLowerCase()
+const isPlaceholderTranslation = text => /^\/+$/.test(text.trim())
+const isForeignLine = text => !/[:：]|\s[-–—]\s/.test(text) && /[a-z]{3,}|[\u3040-\u30ff\uac00-\ud7af]/i.test(text)
 
 // 只检查带时间的正文，避免歌名、制作人员或 LRC 标签触发中文歌补译。
-export const needsTranslation = lyric => timedRows(lyric).some(({ text }) =>
-  !/[:：]|\s[-–—]\s/.test(text) && /[a-z]{3,}|[\u3040-\u30ff\uac00-\ud7af]/i.test(text),
-)
+export const needsTranslation = lyric => timedRows(lyric).some(({ text }) => isForeignLine(text))
 
 const alignRows = (lyric, extras, translation) => {
   const rows = timedRows(lyric)
@@ -24,6 +24,7 @@ const alignRows = (lyric, extras, translation) => {
   for (const extra of extras) {
     const aligned = new Map()
     for (const row of timedRows(extra)) {
+      if (translation && isPlaceholderTranslation(row.text)) continue
       let target = exact.get(row.time)
       if (!target) {
         // 遇到连唱、对唱时只接受唯一的邻近行。
@@ -44,3 +45,21 @@ const alignRows = (lyric, extras, translation) => {
 
 export const alignLyricExtras = (lyric, ...extras) => alignRows(lyric, extras, false)
 export const alignTranslation = (lyric, ...extras) => alignRows(lyric, extras, true)
+
+export const translationCoverage = (lyric, tlyric) => {
+  const foreign = timedRows(lyric).filter(({ text }) => isForeignLine(text))
+  if (!foreign.length) return { total: 0, translated: 0, ratio: 1 }
+  const aligned = alignTranslation(lyric, tlyric)
+  const translatedTimes = new Set(timedRows(aligned).map(row => row.time))
+  let translated = 0
+  for (const row of foreign) if (translatedTimes.has(row.time)) translated++
+  return { total: foreign.length, translated, ratio: translated / foreign.length }
+}
+
+// 译文缺失、仅含 // 占位，或有效外文句覆盖率不足 72% 时尝试跨平台补全。
+export const needsTranslationSupplement = (lyric, tlyric) => {
+  const { total, translated, ratio } = translationCoverage(lyric, tlyric)
+  if (!total) return false
+  if (!translated) return true
+  return total >= 4 && ratio < 0.72
+}
