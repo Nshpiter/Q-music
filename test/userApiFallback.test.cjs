@@ -30,6 +30,28 @@ const harness = (overrides = {}) => {
   return { calls, run: () => resolveUserApiFallback(options), options }
 }
 
+test('an unsupported platform cannot reappear from a lower quality cache', async() => {
+  const h = harness({
+    quality: 'flac', preferQuality: true,
+    getInfo: async id => id === primary ? { id, name: id, sources: {} } : info(id, ['320k']),
+    readCache: async(id, quality) => id === primary && quality === '320k' ? 'https://music.example/stale.mp3' : null,
+  })
+  assert.equal((await h.run()).providerId, backup)
+})
+
+test('script rejection without an Error is reported without interrupting fallback', async() => {
+  for (const failure of [null, 'Cancel request', { message: 'Cancel request' }]) {
+    const failures = []
+    const h = harness({
+      request: id => ({ promise: id === primary ? Promise.reject(failure) : Promise.resolve('https://audio.test/ok') }),
+      onFailure: (id, quality, error) => { failures.push(error.message) },
+    })
+    assert.equal((await h.run()).providerId, backup)
+    assert.equal(typeof failures[0], 'string')
+    assert.notEqual(failures[0], USER_API_CANCELLED)
+  }
+})
+
 test('strict quality ignores lower-quality cache and never requests a lower tier', async() => {
   const cacheReads = []
   const h = harness({ quality: 'flac', allowQualityFallback: false,
@@ -427,6 +449,31 @@ test('获胜后，仍在初始化或读缓存的另一源不会再取址或更�
     assert.deepEqual(requests, [primary])
     assert.deepEqual(reports, [])
   }
+})
+
+test('同一脚本各平台独立冷却，其他平台成功不清除原平台冷却', () => {
+  const tracker = sandbox.exports.createUserApiHealthTracker()
+  const candidates = [primary, backup]
+  const blocked = source => tracker.isCoolingDown(primary, candidates, Date.now(), source)
+  for (const source of ['tx', 'wy', 'tx']) tracker.recordFailure(primary, Error('timeout'), 0, false, source)
+  assert.equal(blocked('tx'), true)
+  assert.equal(blocked('wy'), false)
+  assert.equal(blocked('kg'), false)
+  tracker.recordSuccess(primary, 50, 'wy')
+  assert.equal(blocked('tx'), true)
+  tracker.reset(primary)
+  assert.equal(blocked('tx'), false)
+})
+
+test('缓存读取卡住后不逐档重复等待，仍向当前脚本取址', async() => {
+  let reads = 0
+  const h = harness({
+    quality: 'flac',
+    readCache: async() => { reads++; return new Promise(() => {}) },
+    request: () => ({ promise: Promise.resolve('https://music.example/fresh.mp3') }),
+  })
+  assert.equal((await h.run()).providerId, primary)
+  assert.equal(reads, 1)
 })
 
 test('health tracker trips cooldown on consecutive transport errors but keeps half-open safety valve when all cool down', () => {

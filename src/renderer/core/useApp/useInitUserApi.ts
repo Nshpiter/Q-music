@@ -133,6 +133,8 @@ export default () => {
         userApi.apis = apis
       }
     } else {
+      qualityList.value = {}
+      userApi.apis = {}
       if (message && !appSetting['common.apiBackupSources'].length) {
         void dialog({
           message: `${t('user_api__init_failed_alert', { name: apiInfo.name })}\n${message}`,
@@ -141,7 +143,9 @@ export default () => {
         })
       }
     }
+    // 同一 ID 的脚本更新或回滚不会触发配置变更，不能沿用上一次初始化结果。
     if (!window.lx.apiInitPromise[1]) window.lx.apiInitPromise[2](status)
+    else window.lx.apiInitPromise[0] = Promise.resolve(status)
   })
 
   const rUserApiShowUpdateAlert = onShowUserApiUpdateAlert(({ params: { id, name, log, updateUrl } }) => {

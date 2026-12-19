@@ -5,10 +5,10 @@ const path = require('node:path')
 const vm = require('node:vm')
 const ts = require('typescript')
 
-function load(file, dependencies = {}) {
+function load(file, dependencies = {}, globals = {}) {
   const source = fs.readFileSync(path.join(__dirname, '../src', file), 'utf8')
   const code = file.endsWith('.vue') ? source.match(/<script>([\s\S]*?)<\/script>/)[1] : source
-  const context = { exports: {}, Buffer, Error, require: key => dependencies[key] }
+  const context = { exports: {}, Buffer, Error, require: key => dependencies[key], ...globals }
   vm.runInNewContext(ts.transpileModule(code, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText, context, { filename: file })
@@ -47,6 +47,61 @@ function fixture() {
 }
 
 const script = (version, author = 'A') => `/**\n * @name Demo\n * @author ${author}\n * @version ${version}\n */\nvoid 0`
+
+test('PC 备用转主只更新一次，快速切换和同 ID 热加载保留当前脚本状态', async() => {
+  const a = 'user_api_a', b = 'user_api_b'
+  const changes = [], pending = []
+  const window = { lxData: {}, lx: { apiInitPromise: [Promise.resolve(false), true] } }
+  const store = { apiSource: {}, qualityList: {}, userApi: {} }
+  let onStatus, rejectOld
+  const notify = (id, status) => onStatus({ params: { status, apiInfo: {
+    id, sources: { tx: { type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } },
+  } } })
+  const ipc = {
+    onUserApiStatus: fn => { onStatus = fn },
+    onShowUserApiUpdateAlert() {},
+    updateSetting: patch => {
+      changes.push(structuredClone(patch))
+      setting.mergeSetting(patch)
+      pending.push(core.setUserApi(patch['common.apiSource']))
+    },
+    setUserApi: async id => {
+      if (!rejectOld) return new Promise((resolve, reject) => { rejectOld = reject })
+      notify(id, true)
+    },
+  }
+  const deps = {
+    '@common/utils/vueTools': { reactive: x => x, computed: fn => fn, onBeforeUnmount() {} },
+    '@common/defaultSetting': { 'common.apiSource': a, 'common.apiBackupSources': [b, 'user_api_c'] },
+    '@renderer/plugins/i18n': { useI18n() {} },
+    '@renderer/utils/ipc': ipc,
+    '@renderer/store': store,
+    './music/userApiFallback': { userApiHealth: { reset() {} } },
+  }
+  const setting = deps['@renderer/store/setting'] = load('renderer/store/setting.ts', deps, { window })
+  const core = deps['@renderer/core/apiSource'] = load('renderer/core/apiSource.ts', deps, { window })
+  load('renderer/core/useApp/useInitUserApi.ts', deps, { window }).default()
+  const modal = load('renderer/views/Setting/components/UserApiModal.vue', deps, { window }).default.methods
+  modal.setPrimary(b)
+  assert.deepEqual(changes, [{ 'common.apiSource': b, 'common.apiBackupSources': ['user_api_c'] }])
+  modal.setPrimary(a)
+  modal.setPrimary(b)
+  rejectOld(Error('stale failure'))
+  await Promise.all(pending)
+  notify(a, false)
+  assert.equal(changes.length, 3)
+  assert.equal(store.apiSource.value, b)
+  assert.equal(store.userApi.status, true)
+  assert.equal(window.lx.apiInitPromise[1], true)
+  assert.equal(await window.lx.apiInitPromise[0], true)
+  notify(b, false)
+  assert.equal(await window.lx.apiInitPromise[0], false)
+  assert.equal(store.qualityList.value.tx, undefined)
+  assert.equal(store.userApi.apis.tx, undefined)
+  notify(b, true)
+  assert.equal(await window.lx.apiInitPromise[0], true)
+  assert.equal(store.qualityList.value.tx[0], '128k')
+})
 
 test('PC 多选脚本中含无法读取、格式错误、重复和同名不同作者的文件', async() => {
   const h = fixture()

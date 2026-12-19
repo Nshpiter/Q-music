@@ -3,7 +3,7 @@ import { onTimeupdate, getCurrentTime, getPlaybackRate, endCrossfade, canCrossfa
 import { playProgress } from '@renderer/store/player/playProgress'
 import { isPlay, musicInfo, tempPlayList } from '@renderer/store/player/state'
 // import { getList } from '@renderer/store/utils'
-import { getNextPlayMusicInfo, playNext, resetRandomNextMusicInfo } from '@renderer/core/player'
+import { getNextPlayMusicInfo, getPlaybackTarget, playNext, resetRandomNextMusicInfo } from '@renderer/core/player'
 import { getMusicUrl } from '@renderer/core/music'
 import { appSetting } from '@renderer/store/setting'
 
@@ -46,8 +46,11 @@ const preloadMusicInfo = {
   ready: false,
 }
 let revision = 0
+let pendingUrl: AbortController | undefined
 const resetPreloadInfo = () => {
   ++revision
+  pendingUrl?.abort()
+  pendingUrl = undefined
   cancelProbe?.()
   if (audio?.hasAttribute('src')) {
     audio.removeAttribute('src')
@@ -68,22 +71,25 @@ const preloadNextMusicUrl = async(curTime: number) => {
   if (token !== revision) return
   if (info) {
     preloadMusicInfo.info = info
-    const url = await getMusicUrl({ musicInfo: info.musicInfo }).catch(() => '')
+    const target = getPlaybackTarget(info.musicInfo)
+    const controller = new AbortController()
+    pendingUrl = controller
+    const requestOptions = { ...target.requestOptions, signal: controller.signal }
+    const url = await getMusicUrl({ ...target, requestOptions }).catch(() => '')
     if (token !== revision) return
     if (url) {
-      console.log('preload url', url)
       const result = await checkMusicUrl(url)
       if (token !== revision) return
       preloadMusicInfo.ready = result
       if (!result) {
-        const url = await getMusicUrl({ musicInfo: info.musicInfo, isRefresh: true }).catch(() => '')
+        const url = await getMusicUrl({ ...target, requestOptions, isRefresh: true }).catch(() => '')
         if (token !== revision) return
         const playable = !!url && await checkMusicUrl(url)
         if (token !== revision) return
         preloadMusicInfo.ready = playable
-        console.log('preload url refresh', url)
       }
     }
+    if (pendingUrl === controller) pendingUrl = undefined
   }
   preloadMusicInfo.isLoading = false
 }
@@ -133,4 +139,5 @@ export default () => {
     window.app_event.off('setProgress', setProgress)
     window.app_event.off('musicToggled', handleSetPlayInfo)
   })
+  return resetPreloadInfo
 }

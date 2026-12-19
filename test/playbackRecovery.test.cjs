@@ -104,6 +104,162 @@ if (!mobile) test('播放器将勾选备用的歌曲交给统一的限时竞速�
   assert.deepEqual(h.resources, ['https://example.test/resolved.mp3'])
 })
 
+if (!mobile) test('手选歌曲平台不强制官方线路，关闭跨平台时不回退原曲', async() => {
+  for (const fallback of [true, false]) {
+    const h = harness()
+    const selected = { ...h.tracks[0], source: 'wy', id: 'selected', meta: {} }
+    h.tracks[0].meta.toggleMusicInfo = selected
+    h.setting['player.autoSourceFallback'] = fallback
+    h.setting['common.apiSource'] = 'user_api_primary'
+    h.setting['common.apiBackupSources'] = ['user_api_backup']
+    const attempts = []
+    h.request(async({ musicInfo, allowToggleSource, requestOptions }) => {
+      attempts.push([musicInfo.id, allowToggleSource, requestOptions.routeStrategy, requestOptions.originalMusicInfo?.id])
+      return 'https://example.test/' + requestOptions.routeStrategy
+    })
+    await h.start()
+    assert.deepEqual(attempts, [['selected', fallback, 'all', fallback ? 'one' : undefined]])
+  }
+})
+
+if (!mobile) test('关闭跨平台时，自定义与官方都失败也只走一次统一策略', async() => {
+  const h = harness()
+  h.setting['player.autoSourceFallback'] = false
+  const attempts = []
+  h.request(async({ allowToggleSource, requestOptions }) => {
+    attempts.push([allowToggleSource, requestOptions.routeStrategy])
+    throw Error('unavailable')
+  })
+  await h.start()
+  assert.deepEqual(attempts, [[false, 'all']])
+  assert.equal(h.status(), 'unavailable')
+})
+
+function watchApiSettings(h, t, preload) {
+  const vue = require('vue')
+  const scope = vue.effectScope()
+  t.after(() => scope.stop())
+  const setting = vue.reactive(h.setting)
+  const noop = () => {}
+  const dependencies = {
+    '@common/utils/vueTools': { watch: vue.watch, onBeforeUnmount: noop },
+    '@renderer/store/setting': { appSetting: setting },
+    '@renderer/plugins/i18n': { useI18n: () => key => key },
+    '@renderer/utils': {}, '@renderer/plugins/player': {}, '@renderer/store/player/action': {},
+    '@renderer/store/player/state': h.state, '@renderer/core/player/utils': {}, '@renderer/core/player': h.api,
+    '@common/hotKey': { HOTKEY_PLAYER: new Proxy({}, { get: () => ({ action: '' }) }) },
+  }
+  for (const name of ['MediaSessionInfo', 'PlayProgress', 'PlayEvent', 'Lyric', 'Volume', 'WatchList', 'PlaybackRate',
+    'SoundEffect', 'MaxOutputChannelCount', 'PreloadNextMusic', 'OfficialPlaybackReport', 'PlayHistory', 'KeyboardSeek']) {
+    dependencies['./use' + name] = () => noop
+  }
+  const globals = { window: { app_event: { on: noop }, key_event: { on: noop } } }
+  if (preload) {
+    dependencies['./usePreloadNextMusic'] = load('src/renderer/core/useApp/usePlayer/usePreloadNextMusic.ts', {
+      ...dependencies,
+      '@renderer/store/player/playProgress': { playProgress: { maxPlayTime: 100 } },
+      '@renderer/plugins/player': { onTimeupdate: fn => { preload.tick = fn }, getCurrentTime: () => 95, getPlaybackRate: () => 1 },
+      '@renderer/core/player': { ...h.api, getNextPlayMusicInfo: async() => ({ musicInfo: h.tracks[1] }) },
+      '@renderer/core/music': { getMusicUrl: preload.request },
+    }, { ...globals, Audio: class { constructor() { preload.probes++ } } }).default
+  }
+  scope.run(() => load('src/renderer/core/useApp/usePlayer/usePlayer.ts', dependencies, globals).default())
+  return setting
+}
+
+if (!mobile) test('预加载沿用手选平台与跨平台策略；换源中止旧预加载，迟到结果不试播', async t => {
+  const h = harness(), pending = deferred(), calls = []
+  h.tracks[1].meta.toggleMusicInfo = { id: 'picked', source: 'kg', meta: {} }
+  h.setting['player.crossfadeSeconds'] = 0
+  h.setting['player.autoSourceFallback'] = false
+  const preload = { probes: 0, request: async options => { calls.push(options); return calls.length === 1 ? pending.promise : '' } }
+  const setting = watchApiSettings(h, t, preload)
+  preload.tick()
+  await flush()
+  assert.equal(calls[0].musicInfo.id, 'picked')
+  assert.equal(calls[0].allowToggleSource, false)
+  setting['common.apiSource'] = 'user_api_new'
+  await flush()
+  assert.equal(calls[0].requestOptions.signal.aborted, true)
+  pending.resolve('https://example.test/old')
+  await flush()
+  assert.equal(preload.probes, 0)
+  preload.tick()
+  await flush()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].requestOptions.signal.aborted, false)
+})
+
+if (!mobile) test('等待官方地址时修改线路立即取消并重取，迟到的旧地址不能抢回', async t => {
+  const h = harness(), old = deferred()
+  h.setting['common.apiSource'] = 'user_api_a'
+  const setting = watchApiSettings(h, t)
+  const signals = []
+  h.request(async({ requestOptions }) => {
+    signals.push(requestOptions.signal)
+    return signals.length == 1 ? old.promise : 'https://example.test/new'
+  })
+  await h.start()
+  setting['common.apiSource'] = 'user_api_b'
+  setting['common.apiBackupSources'] = ['user_api_a']
+  await flush()
+  assert.equal(signals[0].aborted, true)
+  old.resolve('https://example.test/old')
+  await flush()
+  assert.equal(signals.length, 2)
+  assert.deepEqual(h.resources, ['https://example.test/new'])
+})
+
+if (!mobile) test('备用变化不打断稳定主源，换主源续播，暂停时换源等待下一次播放', async t => {
+  const h = harness()
+  h.setting['common.apiSource'] = 'user_api_a'
+  const setting = watchApiSettings(h, t)
+  h.request(async({ onResolved }) => {
+    const id = setting['common.apiSource']
+    onResolved({ mode: 'api', resolvedSource: 'tx', cacheProviderId: id, routeKey: 'api:' + id, quality: '128k' })
+    return 'https://example.test/' + id
+  })
+  await h.start()
+  h.state.isPlay = true
+  h.state.isPlayPending = false
+  h.state.progress.nowPlayTime = 37
+  setting['common.apiBackupSources'] = ['user_api_b']
+  await flush()
+  assert.equal(h.resources.length, 1)
+  setting['common.apiSource'] = 'user_api_b'
+  await flush()
+  assert.deepEqual(h.positions, [0, 37])
+  h.state.progress.nowPlayTime = 64
+  h.api.pause()
+  setting['common.apiSource'] = 'user_api_c'
+  await flush()
+  assert.equal(h.resources.length, 2)
+  assert.equal(h.state.isPlayPending, false)
+  h.api.play()
+  await flush()
+  assert.equal(h.resources.at(-1), 'https://example.test/user_api_c')
+  assert.equal(h.positions.at(-1), 64)
+})
+
+if (!mobile) test('添加可用备用源时重新尝试官方兜底歌曲，不打断本地、下载或 B 站', async t => {
+  for (const mode of ['official', 'local', 'download', 'bi']) {
+    const h = harness()
+    h.setting['common.apiSource'] = 'user_api_a'
+    if (mode == 'bi') h.tracks[0].source = 'bi'
+    const setting = watchApiSettings(h, t)
+    h.request(async({ onResolved }) => {
+      onResolved({ mode, resolvedSource: h.tracks[0].source, cacheProviderId: 'user_api_a', quality: '128k' })
+      return 'https://example.test/' + mode
+    })
+    await h.start()
+    h.state.isPlay = true
+    h.state.isPlayPending = false
+    setting['common.apiBackupSources'] = ['user_api_b']
+    await flush()
+    assert.equal(h.resources.length, mode == 'official' ? 2 : 1)
+  }
+})
+
 if (!mobile) test('设置更换音源取消当前解析时，当前歌曲按新配置重新取址；连续取消后退出并报错', async() => {
   const h = harness(), pending = deferred()
   const providers = []
@@ -132,14 +288,14 @@ if (!mobile) test('缓冲中手选音质继续播放，暂停中换源等到下�
   const h = harness(), old = deferred()
   h.request(() => old.promise)
   await h.start()
-  h.request(async() => 'https://example.test/new')
+  h.request(async({ isRefresh }) => isRefresh ? 'https://example.test/new' : 'https://example.test/stale')
   h.api.reloadCurrentMusic('flac')
   await flush()
   old.resolve('https://example.test/old')
   await flush()
   assert.deepEqual(h.resources, ['https://example.test/new'])
   h.api.pause()
-  h.request(async() => 'https://example.test/resumed')
+  h.request(async({ isRefresh }) => isRefresh ? 'https://example.test/resumed' : 'https://example.test/stale')
   h.api.reloadCurrentMusic('320k')
   await flush()
   assert.equal(h.resources.length, 1)

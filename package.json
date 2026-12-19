@@ -1,12 +1,12 @@
 {
   "name": "q-music",
-  "version": "0.4.51",
+  "version": "0.4.52",
   "description": "一个免费的音乐查找助手",
   "main": "./dist/main.js",
   "private": true,
   "scripts": {
     "test:cloud-config": "node --test --experimental-strip-types test/cloudSnapshot.test.cjs test/cloudConfigBackup.test.cjs test/cloudLibrary.test.mts",
-    "test:api-fallback": "node --test test/userApiFallback.test.cjs test/userApiRuntime.test.cjs test/userApiRouting.test.cjs test/userApiImport.test.cjs test/userApiBatchImport.test.cjs",
+    "test:api-fallback": "node --test test/userApiFallback.test.cjs test/userApiRuntime.test.cjs test/userApiRouting.test.cjs test/userApiImport.test.cjs test/userApiBatchImport.test.cjs test/musicSourceCandidates.test.cjs test/playbackPolicy.test.cjs",
     "test:feedback": "node --test test/accountAvailability.test.cjs test/audioPlayback.test.cjs test/officialAccountLogin.test.cjs test/musicAccounts.test.cjs test/playbackRecovery.test.cjs",
     "test:account-transfer": "node --test test/accountTransfer.test.cjs",
     "pack": "node build-config/pack.js && npm run pack:win:setup:x64",

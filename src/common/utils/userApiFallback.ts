@@ -1,6 +1,7 @@
 /** 自定义脚本之间的备用切换；不修改用户选中的主源，也不负责跨平台找歌。 */
 const QUALITY_ORDER: LX.Quality[] = ['flac24bit', 'flac', 'wav', 'ape', '320k', '192k', '128k']
 export const USER_API_CANCELLED = 'Cancel request'
+const asApiError = (error: unknown) => error instanceof Error ? error : new Error(String((error as Error | null)?.message ?? error))
 export type UserApiProviderScope = 'all' | 'primary' | 'backup'
 
 const qualityRank = (quality: LX.Quality) => {
@@ -141,8 +142,8 @@ export const createUserApiHealthTracker = ({
 } = {}) => {
   interface Entry {
     samples: Array<{ ok: boolean, latencyMs: number }>
-    consecutiveTransportFailures: number
-    cooldownUntil: number
+    // 同一个脚本可能连接多个不同的服务，不能因某个平台超时就跳过整个脚本。
+    failures: Map<string, { count: number, until: number }>
     lastError: string
   }
   const records = new Map<string, Entry>()
@@ -151,24 +152,23 @@ export const createUserApiHealthTracker = ({
   const ensure = (id: string): Entry => {
     let entry = records.get(id)
     if (!entry) {
-      entry = { samples: [], consecutiveTransportFailures: 0, cooldownUntil: 0, lastError: '' }
+      entry = { samples: [], failures: new Map(), lastError: '' }
       records.set(id, entry)
     }
     return entry
   }
 
   return {
-    recordSuccess(id: string, latencyMs: number) {
+    recordSuccess(id: string, latencyMs: number, platform = '') {
       if (!id) return
       const entry = ensure(id)
       entry.samples.push({ ok: true, latencyMs: Math.max(1, Math.round(latencyMs)) })
       if (entry.samples.length > windowSize) entry.samples.shift()
-      entry.consecutiveTransportFailures = 0
-      entry.cooldownUntil = 0
+      entry.failures.delete(platform)
       entry.lastError = ''
       notify()
     },
-    recordFailure(id: string, error: unknown, latencyMs = 0, forceTransport = false) {
+    recordFailure(id: string, error: unknown, latencyMs = 0, forceTransport = false, platform = '') {
       if (!id) return
       const message = error instanceof Error ? error.message : String(error)
       if (message === USER_API_CANCELLED) return
@@ -178,19 +178,17 @@ export const createUserApiHealthTracker = ({
       if (entry.samples.length > windowSize) entry.samples.shift()
       entry.lastError = message
       if (transport) {
-        entry.consecutiveTransportFailures++
-        if (entry.consecutiveTransportFailures >= failureThreshold) {
-          entry.cooldownUntil = Date.now() + cooldownMs
-        }
-      }
+        const count = (entry.failures.get(platform)?.count ?? 0) + 1
+        entry.failures.set(platform, { count, until: count >= failureThreshold ? Date.now() + cooldownMs : 0 })
+      } else if (platform) entry.failures.delete(platform)
       notify()
     },
-    isCoolingDown(id: string, candidateIds?: readonly string[], now = Date.now()): boolean {
-      const entry = records.get(id)
-      if (!entry || entry.cooldownUntil <= now) return false
+    isCoolingDown(id: string, candidateIds?: readonly string[], now = Date.now(), platform = ''): boolean {
+      const until = (key: string) => records.get(key)?.failures.get(platform)?.until ?? 0
+      if (until(id) <= now) return false
       // 兜底保护：如果所有候选源都在冷却中（例如刚恢复联网），自动放行最早恢复的源探测，绝不锁死播放。
-      if (candidateIds?.length && candidateIds.every(cid => (records.get(cid)?.cooldownUntil ?? 0) > now)) {
-        const earliest = [...candidateIds].sort((a, b) => (records.get(a)?.cooldownUntil ?? 0) - (records.get(b)?.cooldownUntil ?? 0))[0]
+      if (candidateIds?.length && candidateIds.every(cid => until(cid) > now)) {
+        const earliest = [...candidateIds].sort((a, b) => until(a) - until(b))[0]
         if (earliest === id) return false
       }
       return true
@@ -203,14 +201,16 @@ export const createUserApiHealthTracker = ({
       const successes = okSamples.length
       const latencyPool = okSamples.length ? okSamples : entry.samples
       const avgLatencyMs = Math.round(latencyPool.reduce((sum, s) => sum + s.latencyMs, 0) / latencyPool.length)
+      const failures = [...entry.failures.values()]
+      const cooldownUntil = Math.max(0, ...failures.map(failure => failure.until))
       return {
         total,
         successes,
         successRate: Math.round((successes / total) * 100),
         avgLatencyMs,
-        consecutiveTransportFailures: entry.consecutiveTransportFailures,
-        cooldownUntil: entry.cooldownUntil,
-        coolingDown: entry.cooldownUntil > now,
+        consecutiveTransportFailures: Math.max(0, ...failures.map(failure => failure.count)),
+        cooldownUntil,
+        coolingDown: cooldownUntil > now,
         lastError: entry.lastError,
       }
     },
@@ -272,7 +272,7 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
   const assertCurrent = (branch?: AbortSignal) => {
     if (branch?.aborted === true || options.signal?.aborted === true || options.isCurrent?.() === false) throw new Error(USER_API_CANCELLED)
   }
-  const wait = async<T>(operation: Cancelable<T>, branch?: AbortSignal): Promise<T> => {
+  const wait = async<T>(operation: Cancelable<T>, branch?: AbortSignal, limit = timeoutMs): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined
     let abort: (() => void) | undefined
     try {
@@ -284,7 +284,7 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
             // 先确定超时结果，再清理请求；取消回调也可能拒绝 Promise，不能被误判为用户取消。
             reject(new Error('music API request timeout'))
             operation.cancel?.()
-          }, Math.max(1, Math.min(timeoutMs, deadline - Date.now())))
+          }, Math.max(1, Math.min(limit, deadline - Date.now())))
           abort = () => {
             reject(new Error(USER_API_CANCELLED))
             operation.cancel?.()
@@ -344,8 +344,8 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
       return loaded
     } catch (error) {
       assertCurrent(branch)
-      lastError = error as Error
-      if (lastError.message === USER_API_CANCELLED) throw error
+      const failure = asApiError(error)
+      lastError = failure.message === USER_API_CANCELLED ? new Error('source init interrupted') : failure
       unavailable.add(id)
       options.onFailure?.(id, null, lastError)
       return null
@@ -363,6 +363,8 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
       assertCurrent(branch)
       if (!loaded) return null
       info = loaded
+    }
+    if (info) {
       const declared = info.sources?.[options.source]
       if (declared?.type !== 'music' || !declared.actions.includes('musicUrl')) return null
     }
@@ -372,7 +374,7 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
       for (const quality of cacheTiers) {
         if (options.isExcluded?.(id, quality, true)) continue
         try {
-          const cached = await wait({ promise: options.readCache(id, quality) }, branch)
+          const cached = await wait({ promise: options.readCache(id, quality) }, branch, Math.min(1000, timeoutMs))
           assertCurrent(branch)
           if (!cached) continue
           const url = normalize(cached)
@@ -398,7 +400,7 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
           }
         } catch (error) {
           assertCurrent(branch)
-          if ((error as Error).message === USER_API_CANCELLED) throw error
+          if ((error as Error)?.message === 'music API request timeout') break
           // 无效或已过期的缓存不能阻止向同一脚本重新取址。
         }
       }
@@ -453,11 +455,13 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
         }
       } catch (error) {
         assertCurrent(branch)
-        lastError = error as Error
-        if (lastError.message === USER_API_CANCELLED) throw error
+        // 切歌、设置变化和竞速取消已由 assertCurrent 处理。脚本自行取消只淘汰当前线路。
+        const failure = asApiError(error)
+        const interrupted = failure.message === USER_API_CANCELLED
+        lastError = interrupted ? new Error('music API request interrupted') : failure
         options.onFailure?.(id, quality, lastError, url)
         // 连接失败/超时不逐档重复等待，直接尝试下一个脚本。
-        if (isTransportFailureError(lastError)) {
+        if (interrupted || isTransportFailureError(lastError)) {
           unavailable.add(id)
           break
         }

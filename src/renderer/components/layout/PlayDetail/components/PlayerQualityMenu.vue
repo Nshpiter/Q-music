@@ -55,7 +55,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from '@c
 import { useI18n } from '@renderer/plugins/i18n'
 import { appSetting } from '@renderer/store/setting'
 import { apiSource, qualityList, userApi } from '@renderer/store'
-import { playbackSourceInfo } from '@renderer/store/player/state'
+import { isPlayPending, playbackSourceInfo } from '@renderer/store/player/state'
 import SourceIcon from '@renderer/components/common/SourceIcon.vue'
 import { getOtherSource, isCustomApiSource } from '@renderer/core/music/utils'
 
@@ -198,7 +198,7 @@ const playbackModeText = computed(() => {
   const quality = info.quality ? ` · ${info.quality == 'flac24bit' ? 'Hi-Res' : info.quality.toUpperCase()}` : ''
   const fallback = info.isFallback ? ` · ${t('player__quality_route_fallback')}` : ''
   const primaryId = appSetting['common.apiSource'] || apiSource.value
-  const providerId = info.cacheProviderId ?? (info.mode == 'api' ? primaryId : '')
+  const providerId = info.mode == 'api' || info.mode == 'cache' ? info.cacheProviderId ?? primaryId : ''
   const customApi = isCustomApiSource(providerId) ? getCustomApiName(providerId) : ''
   let customApiText = ''
   if (customApi) {
@@ -258,7 +258,13 @@ onBeforeUnmount(() => {
 })
 const selectQuality = value => { emit('select', value); close() }
 const selectSource = item => {
-  if (item.source != effectiveSource.value) emit('select-source', item.source == props.musicInfo?.source ? null : item)
+  const info = activePlaybackSourceInfo.value
+  const primary = appSetting['common.apiSource'] || apiSource.value
+  const provider = info?.cacheProviderId
+  const usingBackup = (info?.mode == 'api' || info?.mode == 'cache') && provider && provider != primary && isCustomApiSource(provider)
+  // 已勾选的平台仍可能在用官方或备用线路；再次点选时允许主源重新取址。
+  const retry = !isPlayPending.value && item.source != 'bi' && isCustomApiSource(primary) && (info?.mode == 'official' || usingBackup)
+  if (item.source != effectiveSource.value || retry) emit('select-source', item.source == props.musicInfo?.source ? null : item)
   close()
 }
 </script>

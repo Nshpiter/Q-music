@@ -108,7 +108,14 @@ export const setTogglePlayMode = (mode: LX.AppSetting['player.togglePlayMethod']
  * @param sourceId
  */
 export const setApiSource = (sourceId: string) => {
-  updateSetting({ 'common.apiSource': sourceId })
+  // 主备一次提交，等配置同步后由 useSettingSync 启动新脚本。
+  const current = appSetting['common.apiSource']
+  const backups = appSetting['common.apiBackupSources']
+  const next = backups.filter(id => id !== current && id !== sourceId)
+  updateSetting({
+    'common.apiSource': sourceId,
+    ...(next.length !== backups.length ? { 'common.apiBackupSources': next } : {}),
+  })
 }
 
 /**

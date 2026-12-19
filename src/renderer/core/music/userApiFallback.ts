@@ -38,7 +38,7 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
       quality,
       metadataQualitys: 'progress' in musicInfo || musicInfo.source === 'local' ? undefined : musicInfo.meta?._qualitys,
       signal: controller.signal,
-      isProviderBlocked: id => Boolean(options.isProviderBlocked?.(id)) || userApiHealth.isCoolingDown(id, allConfigured),
+      isProviderBlocked: id => Boolean(options.isProviderBlocked?.(id)) || userApiHealth.isCoolingDown(id, allConfigured, Date.now(), musicInfo.source),
       readCache: options.readCache
         ? async(id, type) => {
           const cached = await options.readCache!(id, type)
@@ -47,10 +47,10 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
         }
         : undefined,
       onSuccess(id, _actualQuality, latencyMs, isFromCache) {
-        if (!isFromCache) userApiHealth.recordSuccess(id, latencyMs)
+        if (!isFromCache) userApiHealth.recordSuccess(id, latencyMs, musicInfo.source)
       },
       onFailure(id, targetQuality, error, url) {
-        userApiHealth.recordFailure(id, error)
+        userApiHealth.recordFailure(id, error, 0, false, musicInfo.source)
         options.onFailure?.(id, targetQuality, error, url)
       },
       async getInfo(id) {

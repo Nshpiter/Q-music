@@ -13,9 +13,6 @@ import {
 } from './utils'
 
 
-let userApiId: string | null
-let selectionRevision = 0
-
 export const getApiList = getUserApis
 
 export const importApi = async(script: string, sourceUrl?: string): Promise<LX.UserApi.ImportUserApi> => {
@@ -63,22 +60,14 @@ export const setAutoUpdate = (id: string, enable: boolean): LX.UserApi.UserApiIn
 }
 
 export const removeApi = async(ids: string[]): Promise<LX.UserApi.UserApiInfo[]> => {
-  if (userApiId && ids.includes(userApiId)) {
-    userApiId = null
-  }
   await closeApis(ids)
   handleRemoveApi(ids)
   return getUserApis()
 }
 
 export const setApi = async(id: string) => {
-  const revision = ++selectionRevision
-  if (userApiId) {
-    userApiId = null
-  }
-  await closeApis()
-  if (revision !== selectionRevision) return
-  userApiId ||= id
+  // closeApis 同步摘除旧实例；独立会话的缓存清理不能阻塞新主源的授权和取址。
+  void closeApis().catch(error => { console.warn('[userApi] session cleanup failed', error) })
   await loadApi(id)
 }
 

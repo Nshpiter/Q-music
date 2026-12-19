@@ -41,6 +41,9 @@ export interface MusicUrlResolvedInfo {
 
 export interface MusicUrlRequestOptions {
   allowQualityFallback?: boolean
+  /** 手动指定的平台不可用时优先回到原曲，避免重新搜索同一首歌。 */
+  originalMusicInfo?: LX.Music.MusicInfoOnline
+  timedOutOfficialSources?: Set<LX.Source>
   userApiScope?: UserApiProviderScope
   /** all 会遵循设置中的自定义 API 优先策略；显式值用于单次线路尝试。 */
   routeStrategy?: 'all' | 'official' | 'api'

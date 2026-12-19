@@ -23,7 +23,7 @@ const finishInit = (runtime: Runtime, status: LX.UserApi.UserApiStatus) => {
   clearTimeout(runtime.timeout)
   runtime.status = status
   runtime.settle(status)
-  if (runtime.info.id === primaryId) sendStatusChange(status)
+  if (runtimes.get(primaryId) === runtime) sendStatusChange(status)
 }
 
 export const cancelRequest = (key: string) => {
@@ -35,7 +35,8 @@ export const cancelRequest = (key: string) => {
 }
 
 export const closeApis = async(ids = [...runtimes.keys()]) => {
-  for (const id of ids) {
+  // 一次摘除旧实例，避免等待某个窗口清缓存时误关后来同 ID 的新窗口。
+  await Promise.all(ids.map(async id => {
     const runtime = runtimes.get(id)
     if (runtime) {
       runtimes.delete(id)
@@ -43,7 +44,7 @@ export const closeApis = async(ids = [...runtimes.keys()]) => {
     }
     for (const [key, request] of requests) if (request.apiId === id) cancelRequest(key)
     await closeWindow(id)
-  }
+  }))
 }
 
 const ensureRuntime = async(id: string): Promise<LX.UserApi.UserApiStatus> => {
@@ -74,7 +75,9 @@ const ensureRuntime = async(id: string): Promise<LX.UserApi.UserApiStatus> => {
       if (!window.isDestroyed()) window.destroy()
       return
     }
-    window.webContents.once('render-process-gone', () => { void closeApis([id]) })
+    window.webContents.once('render-process-gone', () => {
+      if (runtimes.get(id) === runtime) void closeApis([id])
+    })
     window.once('closed', () => {
       if (runtimes.get(id) === runtime && runtime.status?.status !== false) void closeApis([id])
     })
@@ -88,8 +91,10 @@ const ensureRuntime = async(id: string): Promise<LX.UserApi.UserApiStatus> => {
 
 export const loadApi = async(id: string) => {
   primaryId = id
-  if (!getUserApis().some(api => api.id === id)) return
-  await ensureRuntime(id)
+  if (!/^user_api/.test(id)) return
+  const existing = runtimes.get(id)?.status
+  const status = await ensureRuntime(id)
+  if (existing === status && runtimes.get(primaryId)?.status === status) sendStatusChange(status)
 }
 
 export const reloadLoadedApi = async(id: string) => {

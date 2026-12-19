@@ -106,7 +106,7 @@ dd
     .gap-top(v-for="item in apiSources" :key="item.id")
       base-checkbox(
         :id="`setting_api_source_${item.id}`" name="setting_api_source"
-        need :model-value="appSetting['common.apiSource']" :disabled="item.disabled" :value="item.id" :aria-label="item.label" @update:model-value="updateSetting({'common.apiSource': $event})")
+        need :model-value="appSetting['common.apiSource']" :disabled="item.disabled" :value="item.id" :aria-label="item.label" @update:model-value="setApiSource")
         span(:class="$style.sourceLabel")
           | {{ item.name }}
           span(v-if="item.desc" :class="$style.desc") {{ item.desc }}
@@ -197,7 +197,7 @@ import UserApiModal from './UserApiModal.vue'
 import SliderBar from '@renderer/components/base/SliderBar.vue'
 import { focusSettingSection } from '../settingCatalog'
 import { useApiSources } from './apiSources'
-import { appSetting, updateSetting } from '@renderer/store/setting'
+import { appSetting, setApiSource, updateSetting } from '@renderer/store/setting'
 import { getThemes, applyTheme, buildBgUrl } from '@renderer/store/utils'
 import { isUrl, encodePath } from '@common/utils/common'
 
@@ -382,6 +382,7 @@ export default {
     return {
       appSetting,
       updateSetting,
+      setApiSource,
       userThemes,
       appearance,
       setAppearance,

@@ -31,7 +31,7 @@ import useLyric from './useLyric'
 import useVolume from './useVolume'
 import useWatchList from './useWatchList'
 import { HOTKEY_PLAYER } from '@common/hotKey'
-import { playNext, pause, playPrev, togglePlay, collectMusic, uncollectMusic, dislikeMusic } from '@renderer/core/player'
+import { playNext, pause, playPrev, togglePlay, collectMusic, uncollectMusic, dislikeMusic, reloadForApiChange } from '@renderer/core/player'
 import usePlaybackRate from './usePlaybackRate'
 import useSoundEffect from './useSoundEffect'
 import useMaxOutputChannelCount from './useMaxOutputChannelCount'
@@ -57,7 +57,16 @@ export default () => {
   useSoundEffect()
   usePlaybackRate()
   useWatchList()
-  usePreloadNextMusic()
+  const resetPreload = usePreloadNextMusic()
+
+  watch([
+    () => appSetting['common.apiSource'],
+    () => appSetting['common.apiPreferQuality'],
+    () => JSON.stringify(appSetting['common.apiBackupSources']),
+  ], ([primary], [previous]) => {
+    resetPreload()
+    reloadForApiChange(primary != previous)
+  }, { flush: 'post' })
 
   const handlePlayNext = () => {
     void playNext()

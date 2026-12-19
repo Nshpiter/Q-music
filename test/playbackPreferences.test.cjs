@@ -179,15 +179,17 @@ test('音质面板勾选跟随实际回退来源和音质，仍允许重新请�
   const source = fs.readFileSync(path.join(__dirname, '../src/renderer/components/layout/PlayDetail/components/PlayerQualityMenu.vue'), 'utf8')
   const script = compiler.compileScript(compiler.parse(source).descriptor, { id: 'quality-test' }).content
   const route = vue.ref({ musicKey: 'tx:one', requestedSource: 'tx', resolvedSource: 'wy', quality: '320k', mode: 'api', isFallback: true })
+  const appSetting = vue.reactive({ 'player.playQuality': 'flac', 'common.apiSource': '' })
+  const isPlayPending = vue.ref(false)
   const deps = {
     '@common/utils/vueTools': { ...vue, onMounted() {}, onBeforeUnmount() {} },
     '@renderer/plugins/i18n': { useI18n: () => key => key },
-    '@renderer/store/setting': { appSetting: { 'player.playQuality': 'flac' } },
+    '@renderer/store/setting': { appSetting },
     '@renderer/store': { apiSource: vue.ref(''), qualityList: vue.ref({}), userApi: { list: [] } },
-    '@renderer/store/player/state': { playbackSourceInfo: route },
+    '@renderer/store/player/state': { playbackSourceInfo: route, isPlayPending },
     '@renderer/components/common/SourceIcon.vue': {},
     '@renderer/utils/compositions/useMenuOutsideClick': () => {},
-    '@renderer/core/music/utils': { getOtherSource: async() => [], isCustomApiSource: () => false },
+    '@renderer/core/music/utils': { getOtherSource: async() => [], isCustomApiSource: (id = appSetting['common.apiSource']) => id.startsWith('user_api_') },
   }
   const context = { exports: {}, require: id => { if (!(id in deps)) throw Error(id); return deps[id] } }
   vm.runInNewContext(ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText, context)
@@ -204,5 +206,23 @@ test('音质面板勾选跟随实际回退来源和音质，仍允许重新请�
     assert.equal(state.activeQuality.value, 'flac')
     route.value = { ...route.value, mode: 'local', quality: null }
     assert.equal(state.activeQuality.value, null)
+    const retry = (mode, cacheProviderId = 'user_api_primary') => {
+      events.length = 0
+      route.value = { ...route.value, mode, cacheProviderId, isFallback: false }
+      state.selectSource(track('one'))
+      return events.some(([name]) => name == 'select-source')
+    }
+    assert.equal(retry('official'), false)
+    appSetting['common.apiSource'] = 'user_api_primary'
+    assert.equal(retry('official'), true)
+    assert.equal(state.playbackModeText.value, 'player__quality_route_official')
+    assert.equal(retry('api', 'user_api_backup'), true)
+    assert.equal(retry('cache', 'user_api_backup'), true)
+    assert.equal(retry('api'), false)
+    assert.equal(retry('cache'), false)
+    assert.equal(retry('local'), false)
+    isPlayPending.value = true
+    assert.equal(retry('official'), false)
+    assert.equal(retry('api', 'user_api_backup'), false)
   } finally { scope.stop() }
 })

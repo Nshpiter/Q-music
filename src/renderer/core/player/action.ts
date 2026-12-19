@@ -18,7 +18,7 @@ import {
   removePlayedList,
 } from '@renderer/store/player/action'
 import { appSetting } from '@renderer/store/setting'
-import { getMusicUrl, getPicPath, getLyricInfo, isCustomApiSource } from '../music/index'
+import { getMusicUrl, getPicPath, getLyricInfo } from '../music/index'
 import { findMatchedTranslation } from '../music/translation'
 import type { MusicUrlRequestOptions, MusicUrlResolvedInfo } from '../music/index'
 import { filterList } from './utils'
@@ -32,6 +32,7 @@ import { removeMusicUrl as removeStoreMusicUrl } from '@renderer/utils/ipc'
 // import { checkMusicFileAvailable } from '@renderer/utils/music'
 
 let gettingUrlId = ''
+let refreshOnResumeId = ''
 let reloadPosition = 0
 let unidentifiedMediaFailures = 0
 let musicUrlRequestId = 0
@@ -194,6 +195,22 @@ const diffCurrentMusicInfo = (curMusicInfo: LX.Music.MusicInfo | LX.Download.Lis
   return gettingUrlId != createGettingUrlId(curMusicInfo) || curMusicInfo.id != playMusicInfo.musicInfo?.id
 }
 
+// 手选的是歌曲版本，不是官方线路。预加载和正式播放共用相同的平台、回退和音源策略。
+export const getPlaybackTarget = (track: LX.Music.MusicInfo | LX.Download.ListItem) => {
+  const online = 'progress' in track || track.source == 'local' ? undefined : track
+  const toggle = online?.meta.toggleMusicInfo
+  const selected = online && toggle && (toggle.id != online.id || toggle.source != online.source) ? toggle : undefined
+  const allowToggleSource = appSetting['player.autoSourceFallback'] !== false
+  return {
+    musicInfo: selected ?? track,
+    allowToggleSource,
+    requestOptions: {
+      routeStrategy: 'all' as const,
+      originalMusicInfo: selected && allowToggleSource ? online : undefined,
+    },
+  }
+}
+
 let cancelDelayRetry: (() => void) | null = null
 const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, requestId: number, signal: AbortSignal, isRefresh = false, quality?: LX.Quality): Promise<string | null> => {
   // if (cancelDelayRetry) cancelDelayRetry()
@@ -224,13 +241,8 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   releaseRateLimitedRoutes()
 
   const originalMusicInfo = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
-  const explicitToggleMusicInfo = originalMusicInfo.meta.toggleMusicInfo
-  const hasExplicitToggle = !!explicitToggleMusicInfo && (
-    explicitToggleMusicInfo.id != originalMusicInfo.id ||
-    explicitToggleMusicInfo.source != originalMusicInfo.source
-  )
-  // 手动切换的平台是用户真正请求的源；自动跨平台回退仍以原曲源为请求源。
-  const requestedSource = hasExplicitToggle ? explicitToggleMusicInfo.source : originalMusicInfo.source
+  const target = getPlaybackTarget(originalMusicInfo)
+  const requestedSource = 'progress' in target.musicInfo ? originalMusicInfo.source : target.musicInfo.source
   const blockedApiProviders = new Map<string, Error>()
   for (const routeKey of playbackRouteState.rateLimitedRouteKeys.keys()) {
     if (routeKey.startsWith('api-provider:')) {
@@ -287,50 +299,9 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
     }
   }
 
-  const attempts: Array<{
-    musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
-    allowToggleSource: boolean
-    routeStrategy: MusicUrlRequestOptions['routeStrategy']
-    userApiScope?: MusicUrlRequestOptions['userApiScope']
-    directOnly?: boolean
-  }> = []
-  const addOnlineAttempts = (onlineMusicInfo: LX.Music.MusicInfoOnline) => {
-    const targetToggleMusicInfo = onlineMusicInfo.meta.toggleMusicInfo
-    const hasExplicitToggle = !!targetToggleMusicInfo && (targetToggleMusicInfo.id != onlineMusicInfo.id || targetToggleMusicInfo.source != onlineMusicInfo.source)
-    const primaryMusicInfo = hasExplicitToggle ? targetToggleMusicInfo : onlineMusicInfo
-    const exactCandidates = hasExplicitToggle ? (appSetting['player.autoSourceFallback'] ? [primaryMusicInfo, onlineMusicInfo] : [primaryMusicInfo]) : [onlineMusicInfo]
-    const preferCustomApi = isCustomApiSource() && !hasExplicitToggle
-    const hasSlowBackup = preferCustomApi && !appSetting['common.apiPreferQuality'] && appSetting['common.apiBackupSources']?.length
-    if (!hasExplicitToggle && (appSetting['player.fallbackOrder'] == 'quality' || hasSlowBackup)) {
-      attempts.push({ musicInfo: primaryMusicInfo, allowToggleSource: !!appSetting['player.autoSourceFallback'], routeStrategy: 'all' })
-      return
-    }
-    for (const candidate of exactCandidates) {
-      // 自定义 API 是默认线路；手动点选平台时保留明确的平台优先意图，
-      // 官方失败后仍会尝试自定义 API。
-      if (preferCustomApi) {
-        attempts.push({ musicInfo: candidate, allowToggleSource: false, routeStrategy: 'api', userApiScope: appSetting['common.apiPreferQuality'] ? 'all' : 'primary' })
-        if (candidate.source == 'tx' || candidate.source == 'wy') {
-          attempts.push({ musicInfo: candidate, allowToggleSource: false, routeStrategy: 'official' })
-        }
-      } else {
-        if (candidate.source == 'tx' || candidate.source == 'wy') {
-          attempts.push({ musicInfo: candidate, allowToggleSource: false, routeStrategy: 'official' })
-        }
-        attempts.push({ musicInfo: candidate, allowToggleSource: false, routeStrategy: 'api' })
-      }
-    }
-    attempts.push({ musicInfo: primaryMusicInfo, allowToggleSource: true, routeStrategy: 'all' })
-  }
-  if ('progress' in musicInfo) {
-    attempts.push({ musicInfo, allowToggleSource: false, routeStrategy: 'all', directOnly: true })
-    addOnlineAttempts(originalMusicInfo as LX.Music.MusicInfoOnline)
-  } else if (originalMusicInfo.source == 'local') {
-    attempts.push({ musicInfo, allowToggleSource: false, routeStrategy: 'all', directOnly: true })
-    attempts.push({ musicInfo, allowToggleSource: true, routeStrategy: 'all' })
-  } else {
-    addOnlineAttempts(originalMusicInfo)
-  }
+  const attempts = 'progress' in musicInfo
+    ? [{ musicInfo, allowToggleSource: false, requestOptions: { directOnly: true } }, target]
+    : [target]
 
   let lastError: unknown = new Error('music URL unavailable')
   let rateLimitError: Error | null = null
@@ -343,10 +314,10 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
         quality,
         isRefresh,
         allowToggleSource: attempt.allowToggleSource,
-        requestOptions: { ...requestOptions, routeStrategy: attempt.routeStrategy, userApiScope: attempt.userApiScope, directOnly: attempt.directOnly },
+        requestOptions: { ...requestOptions, ...attempt.requestOptions },
         onResolved: handleResolved,
         onToggleSource() {
-          if (diffCurrentMusicInfo(musicInfo)) return
+          if (requestId != musicUrlRequestId || diffCurrentMusicInfo(musicInfo)) return
           setAllStatus(window.i18n.t('toggle_source_try'))
         },
       })
@@ -380,6 +351,7 @@ const setMusicUrlInternal = (musicInfo: LX.Music.MusicInfo | LX.Download.ListIte
   clearDelayNextTimeout()
   playbackSourceInfo.value = null
   gettingUrlId = createGettingUrlId(musicInfo)
+  refreshOnResumeId = ''
   const requestId = ++musicUrlRequestId
   isPlayPending.value = true
   const resolveUrl = async() => getMusicPlayUrl(musicInfo, requestId, abortController.signal, isRefresh, false, quality)
@@ -920,7 +892,8 @@ export const play = () => {
   window.lx.isPlayedStop &&= false
   if (playMusicInfo.musicInfo == null) return
   if (isEmpty()) {
-    if (createGettingUrlId(playMusicInfo.musicInfo) != gettingUrlId) setMusicUrl(playMusicInfo.musicInfo)
+    const id = createGettingUrlId(playMusicInfo.musicInfo)
+    if (id != gettingUrlId) setMusicUrl(playMusicInfo.musicInfo, id == refreshOnResumeId)
     return
   }
   setPlay()
@@ -930,15 +903,31 @@ export const play = () => {
 export const reloadCurrentMusic = (quality: LX.Quality) => {
   const track = playMusicInfo.musicInfo
   if (!track || 'progress' in track || track.source == 'local') return
-  const shouldResume = isPlay.value || isPlayPending.value
+  const shouldResume = !playbackRecovery.isCancelled() && (isPlay.value || isPlayPending.value)
   if (!isEmpty()) reloadPosition = getCurrentTime()
   cancelPendingPlayback()
   setStop()
   window.app_event.pause()
   playbackSourceInfo.value = null
-  if (!shouldResume) return
+  if (!shouldResume) {
+    // 暂停时只记录这次强制换源；恢复播放时不能命中过去的地址。
+    refreshOnResumeId = createGettingUrlId(track)
+    return
+  }
   playbackRecovery.begin()
   setMusicUrl(track, true, quality)
+}
+
+export const reloadForApiChange = (primaryChanged: boolean) => {
+  const track = playMusicInfo.musicInfo
+  if (!track || 'progress' in track || track.source == 'local' || track.source == 'bi') return
+  if (window.lx.isPlayedStop || (!isPlayPending.value && isEmpty())) return
+  const active = playbackRouteState.currentResolvedInfo
+  if (active?.mode == 'local' || active?.mode == 'download' || active?.resolvedSource == 'bi') return
+  // 当前主源播放稳定时，调整备用列表不打断音乐。官方兜底与备用流则按新配置重新取址。
+  if (!primaryChanged && !isPlayPending.value && (active?.mode == 'api' || active?.mode == 'cache') &&
+      active.cacheProviderId == appSetting['common.apiSource']) return
+  reloadCurrentMusic(appSetting['player.playQuality'])
 }
 
 /**

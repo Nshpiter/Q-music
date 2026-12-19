@@ -82,11 +82,10 @@ import { readFile } from '@common/utils/nodejs'
 import { openUrl } from '@common/utils/electron'
 import { httpFetch } from '@renderer/utils/request'
 import { normalizeUserApiUrl, runUserApiUpdates } from '@common/utils/userApiImport'
-import { setUserApi } from '@renderer/core/apiSource'
 import { userApiHealth } from '@renderer/core/music/userApiFallback'
 import apiSourceInfo from '@renderer/utils/musicSdk/api-source-info'
 import { userApi } from '@renderer/store'
-import { appSetting, updateSetting } from '@renderer/store/setting'
+import { appSetting, setApiSource, updateSetting } from '@renderer/store/setting'
 import { computed, onBeforeUnmount, ref } from '@common/utils/vueTools'
 import { dialog } from '@renderer/plugins/Dialog'
 
@@ -185,8 +184,7 @@ export default {
     },
     setPrimary(id) {
       if (appSetting['common.apiSource'] === id) return
-      if (this.backupIds.includes(id)) this.handleBackup(id, false)
-      void setUserApi(id)
+      setApiSource(id)
     },
     resetHealth(id) {
       userApiHealth.reset(id)
@@ -378,13 +376,12 @@ export default {
     async handleRemove(index) {
       const api = this.apiList[index]
       if (!api) return
+      userApi.list = await removeUserApi([api.id])
       userApiHealth.reset(api.id)
       if (appSetting['common.apiSource'] == api.id) {
-        const backApiId = this.backupIds[0] ?? apiSourceInfo.find(api => !api.disabled)?.id ?? userApi.list.find(item => item.id != api.id)?.id ?? ''
-        void setUserApi(backApiId)
-      }
-      userApi.list = await removeUserApi([api.id])
-      this.handleBackup(api.id, false)
+        const backApiId = this.backupIds[0] ?? apiSourceInfo.find(api => !api.disabled)?.id ?? userApi.list[0]?.id ?? ''
+        setApiSource(backApiId)
+      } else if (appSetting['common.apiBackupSources'].includes(api.id)) this.handleBackup(api.id, false)
     },
     handleClose() {
       this.$emit('update:modelValue', false)
