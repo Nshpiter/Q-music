@@ -51,9 +51,9 @@ const applyLyricInfo = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, ly
     rawlrc: lyricInfo.rawlrcInfo.lyric,
   })
   window.app_event.lyricUpdated()
-  if ('progress' in musicInfo || musicInfo.source == 'local' || lyricInfo.tlyric) return
+  if ('progress' in musicInfo || musicInfo.source == 'local') return
   void findMatchedTranslation(musicInfo, lyricInfo).then(translation => {
-    if (!translation || musicInfo.id != playMusicInfo.musicInfo?.id || _musicInfo.tlrc) return
+    if (!translation || musicInfo.id != playMusicInfo.musicInfo?.id || _musicInfo.lrc != lyricInfo.lyric || _musicInfo.tlrc === translation) return
     setMusicInfo({ tlrc: translation })
     window.app_event.lyricUpdated()
   })

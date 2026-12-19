@@ -6,6 +6,205 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, file),'utf
 const { createBilibiliClient, isBilibiliMediaUrl } = context.exports
 const bvid = 'BV1xx411c7mD'
 
+function loadRenderer(relativePath, dependencies) {
+  const source = fs.readFileSync(path.join(root, relativePath), 'utf8')
+  const script = relativePath.endsWith('.vue') ? source.split('<script>')[1].split('</script>')[0] : source
+  const sandbox = { exports: {}, require: id => dependencies[id] ?? {} }
+  vm.runInNewContext(ts.transpileModule(script, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, sandbox)
+  return sandbox.exports.default
+}
+
+test('PC 已登录的 B 站进入账号导入，未登录时仍可直接导入分享链接', async() => {
+  const vue = require('vue')
+  for (const [initialProvider, connected, expected] of [['bi', true, 'account'], ['', true, 'account'], ['bi', false, 'link']]) {
+    const component = loadRenderer('src/renderer/views/List/MyList/components/ExternalImportModal.vue', {
+      '@common/utils/vueTools': vue,
+      '@renderer/plugins/i18n': { useI18n: () => key => key },
+      '@renderer/utils/ipc': {
+        getMusicAccountStatus: async() => ({ bi: connected, accounts: { bi: { hasSession: connected } } }),
+        getMusicAccountPlaylists: async provider => ({ status: 'available', playlists: [{ id: provider + '-playlist' }] }),
+        loginMusicAccount: async() => ({ status: 'cancelled' }),
+      },
+    })
+    const props = vue.reactive({ visible: false, initialProvider })
+    const scope = vue.effectScope()
+    const modal = scope.run(() => component.setup(props, {}))
+    props.visible = true
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(modal.mode.value, expected)
+    if (connected) {
+      await modal.handleAccountProvider('tx')
+      assert.equal(modal.accountProvider.value, 'bi')
+      assert.equal(modal.selectedAccountPlaylistId.value, 'bi-playlist')
+    } else assert.equal(modal.source.value, 'bi')
+    scope.stop()
+  }
+})
+
+test('PC 同步按导入时保存的来源区分 B 站账号、订阅合集和公开链接', async() => {
+  const calls = []
+  const userLists = ['account:42:1', 'account:42:season:123:2', 'ml3'].map(id => ({ id, source: 'bi', sourceListId: id }))
+  const sync = loadRenderer('src/renderer/store/list/syncSourceList.ts', {
+    '@common/utils/vueTools': { reactive: value => value },
+    '@renderer/utils/data': { getListUpdateInfo: async() => ({}), setListSourceSnapshot() {}, setListUpdateTime() {} },
+    '@common/utils/playlistMerge': { mergeSourcePlaylist: (_, list) => list, createSourceSnapshot() {} },
+    './state': { userLists },
+    './action': { setFetchingListStatus() {}, getListMusics: async() => [], overwriteListMusics() {} },
+    '@renderer/views/List/MyList/importPlaylist': { loadAccountPlaylistMusic: async(provider, id) => { calls.push([provider, id]); return [] } },
+    '@renderer/utils/musicSdk/bi': { bilibiliClient: { importCollection: async id => { calls.push(['link', id]); return { list: [] } } } },
+  })
+  for (const list of userLists) assert.equal(await sync(list), true)
+  assert.deepEqual(calls, [['bi', 'account:42:1'], ['bi', 'account:42:season:123:2'], ['link', 'ml3']])
+})
+
+test('扫码确认与空间链接不依赖浏览器 URL API；只接受官方回调与单个凭据字段', async() => {
+  const origin = 'https://passport.biligame.com/x/passport-login/web/crossDomain'
+  const client = createBilibiliClient(async() => ({ code: 0, data: {
+    code: 0, url: origin + '?DedeUserID=42&SESSDATA=test%2Bvalue%3D%3D&bili_jct=abc#ignored',
+  } }))
+  const result = await client.pollQrLogin('mock')
+  assert.equal(result.status, 'connected')
+  assert.equal(result.mid, '42')
+  assert.equal(result.cookie, 'SESSDATA=test+value==; DedeUserID=42; bili_jct=abc')
+  const { extractBilibiliAuthFromQrUrl, parseBilibiliCollection } = context.exports
+  assert.equal(extractBilibiliAuthFromQrUrl('https://passport.bilibili.com.example.org/x?SESSDATA=test'), null)
+  assert.equal(extractBilibiliAuthFromQrUrl(origin + '?SESSDATA=test%3Bother=oops'), null)
+  assert.equal(parseBilibiliCollection('https://space.bilibili.com/42/favlist?tab=3&fid=%31%32%33#foo').id, '123')
+})
+
+test('授权成功优先使用本次登录响应头，兼容多行与 RN / Electron 合并头', async() => {
+  const rows = [
+    'unrelated=skip; Path=/',
+    'DedeUserID=42; Expires=Wed, 09 Jun 2032 10:18:14 GMT; Path=/',
+    'SESSDATA=test%2Cvalue%2Cabc%2A==; HttpOnly; Secure',
+    'bili_jct=token; Path=/; SameSite=None',
+  ]
+  for (const value of [rows, rows.join(', '), [rows.join(', ')]]) {
+    const client = createBilibiliClient(async(url, headers, signal, onSetCookie) => {
+      if (url.includes('/qrcode/poll')) {
+        assert.equal(headers.Cookie, undefined)
+        onSetCookie(value)
+        return { code: 0, data: { code: 0, url: 'https://passport.biligame.com/login?SESSDATA=other' } }
+      }
+      assert.match(url, /\/x\/web-interface\/nav$/)
+      assert.equal(onSetCookie, undefined)
+      assert.equal(headers.Cookie, 'SESSDATA=test%2Cvalue%2Cabc%2A==; DedeUserID=42; bili_jct=token')
+      return { code: 0, data: { isLogin: true, mid: 42 } }
+    }, { getAuthCookie: () => 'SESSDATA=old' })
+    const result = await client.pollQrLogin('mock')
+    assert.equal(result.mid, '42')
+    assert.equal((await client.verifyQrLogin(result)).mid, '42')
+  }
+})
+
+test('扫码成功只读本次凭据；过期、缺字段和未知状态分开处理', async() => {
+  const responses = [
+    { code: 0, data: { code: 86090 } },
+    { code: 0, data: { code: 0, url: '' } },
+    { code: 0, data: { code: null } },
+    { code: 0, data: { code: 12345 } },
+    { code: 0, data: { code: 86038 } },
+  ]
+  const client = createBilibiliClient(async(url, headers, signal, onSetCookie) => {
+    if (responses.length == 5) onSetCookie('SESSDATA=previous')
+    return responses.shift()
+  })
+  assert.equal((await client.pollQrLogin('test')).status, 'scanned')
+  await assert.rejects(client.pollQrLogin('test'), /missing_session_cookie/)
+  await assert.rejects(client.pollQrLogin('test'), /qr_status_unavailable/)
+  await assert.rejects(client.pollQrLogin('test'), /qr_status_unavailable/)
+  assert.equal((await client.pollQrLogin('test')).status, 'expired')
+  for (const value of ['a%2Cb', 'a%252Cb']) {
+    const auth = context.exports.extractBilibiliAuthFromQrUrl('https://passport.biligame.com/crossDomain?SESSDATA=' + value)
+    assert.equal(auth.cookie, 'SESSDATA=a%2Cb')
+  }
+})
+
+test('扫码等待和过期兼容外层及字符串状态，但缺失、空值和外层错误不能授权', async() => {
+  for (const [code, expected] of [[86101, 'waiting'], [86090, 'scanned'], [86038, 'expired']]) {
+    for (const response of [{ code }, { code: String(code) }, { code: '0', data: { code: String(code) } }]) {
+      const client = createBilibiliClient(async() => response)
+      assert.equal((await client.pollQrLogin('fixture')).status, expected)
+    }
+  }
+  for (const code of [null, undefined, '', false, -412]) {
+    const client = createBilibiliClient(async() => ({ code, data: { code: 0, url: 'https://passport.bilibili.com/?SESSDATA=fixture' } }))
+    await assert.rejects(client.pollQrLogin('fixture'), /qr_status_unavailable/)
+  }
+})
+
+test('扫码校验区分登录失效、账号错配和接口暂不可用', async() => {
+  const result = { status: 'connected', cookie: 'SESSDATA=test', mid: '42' }
+  for (const response of [{ code: -412 }, { code: 0 }, { code: 0, data: { isLogin: true, mid: 0 } }]) {
+    const client = createBilibiliClient(async() => response)
+    await assert.rejects(client.getNavProfile(result.cookie), /profile_unavailable/)
+    await assert.rejects(client.verifyQrLogin(result), /profile_unavailable/)
+  }
+  const expired = createBilibiliClient(async() => ({ code: -101 }))
+  assert.equal((await expired.getNavProfile(result.cookie)).connected, false)
+  await assert.rejects(expired.verifyQrLogin(result), /qr_session_invalid/)
+  const mismatch = createBilibiliClient(async() => ({ code: 0, data: { isLogin: true, mid: 24 } }))
+  await assert.rejects(mismatch.verifyQrLogin(result), /qr_session_invalid/)
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(mismatch.verifyQrLogin(result, controller.signal), /cancelled/)
+})
+
+test('自建私密收藏夹与多页订阅合并，收藏夹和同编号合集各保留一项', async() => {
+  const pages = []
+  const client = createBilibiliClient(async(url, headers) => {
+    assert.equal(headers.Cookie, 'SESSDATA=test')
+    if (url.includes('/created/list-all')) return { code: 0, data: { list: [{ id: 1, attr: 1, title: '私密' }] } }
+    const p = Number(new URL(url).searchParams.get('pn'))
+    pages.push(p)
+    const list = p == 1 ? [{ id: 1, type: 11 }, { id: 2, type: 11 }] : [{ id: 1, type: 21, mid: 33 }]
+    return { code: 0, data: { list, count: 3, has_more: p == 1 } }
+  })
+  const folders = await client.getUserFavoriteFolders('42', 'SESSDATA=test')
+  assert.deepEqual(pages, [1, 2])
+  assert.deepEqual(Array.from(folders, f => f.kind + ':' + f.id), ['favorite:1', 'favorite:2', 'season:1'])
+  assert.equal(folders[0].isPrivate, true)
+  assert.equal(folders[0].title, '私密')
+  assert.equal(folders[2].url, 'https://space.bilibili.com/33/lists/1?type=season')
+})
+
+test('订阅列表中断或取消不能静默返回第一页', async() => {
+  for (const failure of ['empty', 'duplicate', 'abort']) {
+    const controller = new AbortController()
+    const client = createBilibiliClient(async url => {
+      if (url.includes('/created/list-all')) return { code: 0, data: { list: [] } }
+      const first = new URL(url).searchParams.get('pn') == '1'
+      if (!first && failure == 'abort') controller.abort()
+      return { code: 0, data: { list: !first && failure == 'empty' ? [] : [{ id: 2 }], count: 2 } }
+    })
+    await assert.rejects(client.getUserFavoriteFolders('42', 'SESSDATA=test', controller.signal), failure == 'abort' ? /cancelled/ : /incomplete/)
+  }
+})
+
+test('收藏夹中断、重复页和缺损稿件不能覆盖本地快照；仅跳过明确失效项', async() => {
+  const first = { type: 2, bvid, title: '第一首' }
+  const next = { type: 2, bvid: 'BV0000000002', title: '下一首' }
+  for (const failure of ['early', 'empty', 'duplicate', 'missing', 'changed', 'extra']) {
+    const client = createBilibiliClient(async url => {
+      const page = Number(new URL(url).searchParams.get('pn'))
+      const info = { media_count: page == 2 && failure == 'changed' ? 3 : 2 }
+      if (page == 1) return { code: 0, data: { info, has_more: failure != 'early', medias: [first] } }
+      const medias = { empty: [], duplicate: [first], missing: [{ type: 2 }], extra: [next, next] }[failure] ?? [next]
+      return { code: 0, data: { info, has_more: false, medias } }
+    })
+    await assert.rejects(client.importCollection('ml123'), /incomplete/)
+  }
+  const client = createBilibiliClient(async url => {
+    const page = Number(new URL(url).searchParams.get('pn'))
+    return { code: 0, data: { info: { media_count: 3 }, medias: page == 1 ? [first, { type: 2, attr: 9 }] : [next] } }
+  })
+  const result = await client.importCollection('ml123')
+  assert.equal(result.skipped, 1)
+  assert.equal(result.list.length, 2)
+})
+
 test('B站联想使用官方suggest，清除高亮、解码实体、去重，不掺其他平台', async() => {
   const client = createBilibiliClient(async(url, headers) => {
     const parsed = new URL(url)
@@ -158,4 +357,77 @@ test('主音频为非常规节点时，使用接口提供的常规 CDN 备用地
     ? { code: 0, data: { pages: [{ cid: 1 }] } }
     : { code: 0, data: { dash: { audio: [{ codecs: 'mp4a.40.2', bandwidth: 128000, baseUrl: 'https://node.edge.mountaintoys.cn/audio', backupUrl: ['https://upos-sz-mirrorcos.bilivideo.com/audio.m4a'] }] } } })
   assert.equal((await client.playback(bvid + ':1')).url, 'https://upos-sz-mirrorcos.bilivideo.com/audio.m4a')
+})
+
+test('PC端 B站 WBI 签名、扫码登录、收藏夹失效项跳过与大会员 Hi-Res FLAC 取流', async() => {
+  const { computeWbiMixinKey, signWbiParams, parseBilibiliCollection } = context.exports
+  const mixinKey = computeWbiMixinKey(
+    'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+    'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+  )
+  assert.equal(mixinKey, 'ea1db124af3c7062474693fa704f4ff8')
+  assert.equal(signWbiParams({ foo: '114', bar: '514', zab: '1919810' }, mixinKey, 1702204169).w_rid, '8f6f2b5b3d485fe1886cec6a0be8c5d4')
+  assert.equal(parseBilibiliCollection('分享收藏夹 https://www.bilibili.com/list/ml556677').id, '556677')
+
+  const client = createBilibiliClient(async(url, headers) => {
+    if (url.includes('/finger/spi')) return { code: 0, data: { b_3: 'b3', b_4: 'b4' } }
+    if (url.includes('/x/web-interface/nav')) {
+      return {
+        code: 0,
+        data: {
+          isLogin: true,
+          mid: 10086,
+          uname: '桌面大会员',
+          face: 'http://i0.hdslb.com/a.jpg',
+          vipStatus: 1,
+          vipType: 2,
+          vip_label: { text: '年度大会员' },
+          wbi_img: {
+            img_url: 'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+            sub_url: 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+          },
+        },
+      }
+    }
+    if (url.includes('/x/v3/fav/resource/list')) {
+      return {
+        code: 0,
+        data: {
+          info: { title: 'B站私密收藏', media_count: 2 },
+          has_more: false,
+          medias: [
+            { type: 2, bvid, title: '有效歌曲', upper: { name: 'UP' }, duration: 210, attr: 0 },
+            { type: 2, bvid: 'BV1xx411c7mE', title: '失效稿件', upper: { name: 'UP' }, duration: 0, attr: 9 },
+          ],
+        },
+      }
+    }
+    if (url.includes('/view')) return { code: 0, data: { bvid, pages: [{ cid: 99 }] } }
+    if (url.includes('/x/player/wbi/playurl')) {
+      assert.match(headers.Cookie || '', /SESSDATA=pc_vip/)
+      return {
+        code: 0,
+        data: {
+          dash: {
+            flac: { audio: { id: 30251, codecs: 'fLaC', baseUrl: 'https://upos-sz-mirrorcos.bilivideo.com/pc-hires.m4s' } },
+            audio: [{ id: 30280, codecs: 'mp4a.40.2', bandwidth: 192000, baseUrl: 'https://upos-sz-mirrorcos.bilivideo.com/pc-192k.m4s' }],
+          },
+        },
+      }
+    }
+    throw new Error('unexpected url: ' + url)
+  }, { getAuthCookie: () => 'SESSDATA=pc_vip; DedeUserID=10086' })
+
+  const nav = await client.getNavProfile()
+  assert.equal(nav.vip, true)
+  assert.equal(nav.vipLabel, '年度大会员')
+
+  const fav = await client.importCollection('ml556677')
+  assert.equal(fav.list.length, 1)
+  assert.equal(fav.skipped, 1)
+
+  const stream = await client.playback(bvid + ':99', undefined, 'flac24bit')
+  assert.equal(stream.quality, 'flac24bit')
+  assert.equal(stream.url, 'https://upos-sz-mirrorcos.bilivideo.com/pc-hires.m4s')
+  assert.equal(stream.fallbackUrl, 'https://upos-sz-mirrorcos.bilivideo.com/pc-192k.m4s')
 })

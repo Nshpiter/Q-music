@@ -258,10 +258,15 @@ export default {
       scheduleImmersiveControlsHide()
     }
     const detailBgStyle = computed(() => {
-      if (!musicInfo.pic) return {}
-      return {
-        '--play-detail-cover': `url("${String(musicInfo.pic).replace(/"/g, '\\"')}")`,
+      const style = {}
+      if (musicInfo.pic) {
+        style['--play-detail-cover'] = `url("${String(musicInfo.pic).replace(/"/g, '\\"')}")`
       }
+      if (appSetting['playDetail.style.layout'] == 'immersive') {
+        const blurPercent = Math.max(0, Math.min(100, Number(appSetting['playDetail.immersiveBgBlur'] ?? 35)))
+        style['--play-detail-bg-blur'] = `${Math.round(blurPercent * 0.96)}px`
+      }
+      return style
     })
     const mainStyle = computed(() => {
       return isCommentLayoutVisible.value
@@ -796,7 +801,7 @@ export default {
   background:
     var(--play-detail-cover) center / cover no-repeat,
     var(--background-image) var(--background-image-position) / var(--background-image-size) no-repeat;
-  filter: blur(76px) saturate(1.42) brightness(.76);
+  filter: blur(var(--play-detail-bg-blur, 76px)) saturate(1.42) brightness(.76);
   transform: scale(1.2);
   opacity: .88;
   z-index: -1;
@@ -829,7 +834,7 @@ export default {
 
 // 原生 Wayland 避免对超出视口的放大背景执行 76px 模糊；视觉仍由渐变遮罩与封面色维持。
 :global(.nativeWayland) .bg {
-  filter: blur(36px) saturate(1.24) brightness(.74);
+  filter: blur(min(var(--play-detail-bg-blur, 36px), 36px)) saturate(1.24) brightness(.74);
   transform: scale(1.1);
 }
 // .bg2 {

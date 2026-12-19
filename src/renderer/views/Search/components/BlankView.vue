@@ -19,6 +19,7 @@
                 <source-icon v-if="accountStatus.accounts.tx.hasSession" source="tx" :size="20" />
                 <source-icon v-if="accountStatus.accounts.wy.hasSession" source="wy" :size="20" />
                 <source-icon v-if="accountStatus.accounts.kg.hasSession" source="kg" :size="20" />
+                <source-icon v-if="accountStatus.accounts.bi?.hasSession" source="bi" :size="20" />
                 <svg-icon v-if="!hasMusicAccountSession" name="headphones" />
               </span>
               <span>{{ accountActionText }}</span>
@@ -29,7 +30,7 @@
           <nav :class="$style.recommendProviders" :aria-label="$t('search__recommend_provider')">
             <span>{{ $t('search__recommend_provider') }}</span>
             <button
-              v-for="provider in accountProviderOptions" :key="provider.id" type="button"
+              v-for="provider in dailyProviderOptions" :key="provider.id" type="button"
               :aria-pressed="selectedDailyProvider == provider.id" :class="{ [$style.providerSelected]: selectedDailyProvider == provider.id }"
               @click="selectDailyProvider(provider.id)"
             >
@@ -168,15 +169,16 @@
       <header :class="$style.accountModalHeader">
         <div :class="$style.qrHeading">
           <div :class="$style.qrIcon" aria-hidden="true">
-            <source-icon source="tx" :size="28" />
-            <source-icon source="wy" :size="28" />
-            <source-icon source="kg" :size="28" />
+            <source-icon source="tx" :size="26" />
+            <source-icon source="wy" :size="26" />
+            <source-icon source="kg" :size="26" />
+            <source-icon source="bi" :size="26" />
           </div>
           <div :class="$style.qrHeadingCopy">
             <div :class="$style.qrTitleRow">
               <h2>{{ $t('search__account_title') }}</h2>
               <span :class="[$style.connectedSummaryPill, { [$style.connectedSummaryActive]: connectedAccountCount > 0 }]">
-                已连接 {{ connectedAccountCount }} / 3
+                已连接 {{ connectedAccountCount }} / 4
               </span>
             </div>
             <p>{{ $t('search__account_desc') }}</p>
@@ -210,6 +212,9 @@
               <div :class="$style.providerMeta">
                 <div :class="$style.providerNameRow">
                   <strong>{{ accountStatus.accounts[provider.id].displayName || $t(provider.nameKey) }}</strong>
+                  <span v-if="accountStatus.accounts[provider.id].isVip && accountStatus.accounts[provider.id].vipLabel" :class="$style.vipBadge">
+                    {{ accountStatus.accounts[provider.id].vipLabel }}
+                  </span>
                   <span :class="[$style.statusBadge, $style[accountStatusTone(provider.id)]]">
                     <i :class="$style.statusDot" aria-hidden="true" />
                     {{ accountStatusShortLabel(provider.id) }}
@@ -233,7 +238,7 @@
           >
             <div :class="$style.providerRevealInner">
               <div :class="$style.providerDetails">
-                <p :class="$style.providerDesc">{{ $t(provider.id == 'tx' ? 'search__recommend_qq_desc' : provider.id == 'wy' ? 'search__recommend_wy_desc' : 'search__recommend_kg_desc') }}</p>
+                <p :class="$style.providerDesc">{{ $t(provider.id == 'tx' ? 'search__recommend_qq_desc' : provider.id == 'wy' ? 'search__recommend_wy_desc' : provider.id == 'bi' ? 'search__recommend_bi_desc' : 'search__recommend_kg_desc') }}</p>
                 <div :class="$style.providerTools">
                   <button
                     v-if="!accountStatus[provider.id]" type="button" :class="$style.primaryActionBtn"
@@ -259,6 +264,7 @@
                     <span>{{ $t('search__account_import') }}</span>
                   </button>
                   <button
+                    v-if="provider.id != 'bi'"
                     type="button" :class="[$style.secondaryActionBtn, { [$style.activeActionBtn]: selectedDailyProvider == provider.id }]"
                     :aria-pressed="selectedDailyProvider == provider.id"
                     @click="useAccountRecommendation(provider.id)"
@@ -415,13 +421,28 @@ const qqDailyKeyStatus = ref({ configured: false, encryptionAvailable: true, mas
 const qqDailyKeySaveState = ref('idle')
 const isQQDailyKeySaving = ref(false)
 const isQQDailyKeyVerifying = ref(false)
-const createEmptyAccountProfile = () => ({ state: 'disconnected', displayName: '', avatar: '', accountHint: '', hasSession: false })
-const createEmptyAccountStatus = () => ({ tx: false, wy: false, kg: false, accounts: { tx: createEmptyAccountProfile(), wy: createEmptyAccountProfile(), kg: createEmptyAccountProfile() } })
+const createEmptyAccountProfile = () => ({ state: 'disconnected', displayName: '', avatar: '', accountHint: '', vipLabel: '', isVip: false, hasSession: false })
+const createEmptyAccountStatus = () => ({
+  tx: false,
+  wy: false,
+  kg: false,
+  bi: false,
+  accounts: {
+    tx: createEmptyAccountProfile(),
+    wy: createEmptyAccountProfile(),
+    kg: createEmptyAccountProfile(),
+    bi: createEmptyAccountProfile(),
+  },
+})
 const accountStatus = ref(createEmptyAccountStatus())
-const accountProviderOptions = [
+const dailyProviderOptions = [
   { id: 'tx', nameKey: 'search__account_qq' },
   { id: 'wy', nameKey: 'search__account_netease' },
   { id: 'kg', nameKey: 'source_kg' },
+]
+const accountProviderOptions = [
+  ...dailyProviderOptions,
+  { id: 'bi', nameKey: 'source_bi' },
 ]
 const storedDailyProvider = window.localStorage.getItem('qmusic.dailyRecommend.provider')
 const selectedDailyProvider = ref(['tx', 'wy', 'kg'].includes(storedDailyProvider) ? storedDailyProvider : 'tx')
@@ -445,8 +466,8 @@ const now = new Date()
 const todayDay = String(now.getDate()).padStart(2, '0')
 const todayMonth = new Intl.DateTimeFormat(window.i18n.locale || 'zh-CN', { month: 'short' }).format(now)
 const todayLabel = new Intl.DateTimeFormat(window.i18n.locale || 'zh-CN', { month: 'long', day: 'numeric' }).format(now)
-const hasMusicAccount = computed(() => accountStatus.value.tx || accountStatus.value.wy || accountStatus.value.kg)
-const connectedAccountCount = computed(() => Number(!!accountStatus.value.tx) + Number(!!accountStatus.value.wy) + Number(!!accountStatus.value.kg))
+const hasMusicAccount = computed(() => accountStatus.value.tx || accountStatus.value.wy || accountStatus.value.kg || accountStatus.value.bi)
+const connectedAccountCount = computed(() => Number(!!accountStatus.value.tx) + Number(!!accountStatus.value.wy) + Number(!!accountStatus.value.kg) + Number(!!accountStatus.value.bi))
 const hasMusicAccountSession = computed(() => Object.values(accountStatus.value.accounts).some(account => account.hasSession))
 const dailyTitle = computed(() => {
   const title = dailyRecommendMode.value == 'fallback' ? window.i18n.t('search__daily_local') : selectedDailyProvider.value == 'tx'
@@ -486,7 +507,7 @@ const dailySourceText = computed(() => {
   return mode
 })
 const accountActionText = computed(() => {
-  if (accountStatus.value.kg) return '音乐账号已登录'
+  if (accountStatus.value.kg || accountStatus.value.bi) return '音乐账号已登录'
   if (accountStatus.value.tx && accountStatus.value.wy) return window.i18n.t('search__account_both_connected')
   if (accountStatus.value.tx) return window.i18n.t('search__account_qq_connected')
   if (accountStatus.value.wy) return window.i18n.t('search__account_netease_connected')
@@ -500,6 +521,7 @@ const accountProviderStatusText = provider => {
   if (account.state == 'expired') return window.i18n.t('search__account_expired')
   if (account.state == 'unavailable') return window.i18n.t('search__account_unavailable')
   if (provider == 'kg') return window.i18n.t('search__account_kugou_tip')
+  if (provider == 'bi') return window.i18n.t('search__account_bilibili_tip')
   return window.i18n.t(provider == 'tx' ? 'search__account_qq_tip' : 'search__account_netease_tip')
 }
 const accountStatusTone = provider => {
@@ -696,7 +718,10 @@ const openAccountPlaylist = async(playlist) => {
       return
     }
     if (Array.isArray(result?.ids) && result.ids.length) {
-      if (provider == 'kg') {
+      if (provider == 'bi') {
+        const list = (result.tracks ?? []).map(item => toNewMusicInfo(item))
+        if (requestId == playlistDetailRequestId) playlistDetailList.value = list
+      } else if (provider == 'kg') {
         const { loadKugouHashMusic } = await import('@renderer/views/List/MyList/importPlaylist')
         const list = await loadKugouHashMusic(result.ids, undefined, () => requestId != playlistDetailRequestId)
         if (requestId == playlistDetailRequestId) playlistDetailList.value = list
@@ -750,7 +775,7 @@ const refreshAccountStatus = async() => {
   }
   const playlistProvider = canReadAccountPlaylists(accountPlaylistsProvider.value)
     ? accountPlaylistsProvider.value
-    : [selectedDailyProvider.value, 'tx', 'wy', 'kg'].find(canReadAccountPlaylists)
+    : [selectedDailyProvider.value, 'tx', 'wy', 'kg', 'bi'].find(canReadAccountPlaylists)
   if (playlistProvider) void loadAccountPlaylists(false, playlistProvider)
 }
 
@@ -1703,6 +1728,17 @@ void refreshAccountStatus().then(() => {
   color: var(--color-primary);
   background: var(--color-primary-alpha-900);
   box-shadow: inset 0 0 0 1px var(--color-primary-alpha-600);
+}
+.vipBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #b45309;
+  background: rgba(245, 158, 11, .16);
+  white-space: nowrap;
 }
 .providerReveal {
   display: grid;

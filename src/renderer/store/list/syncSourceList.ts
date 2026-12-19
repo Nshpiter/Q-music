@@ -35,14 +35,14 @@ const performSync = async(target: LX.List.UserListInfo, automatic: boolean) => {
   try {
     let list: LX.Music.MusicInfo[]
     let accountId: string | undefined
-    if (source == 'bi') {
+    if (source == 'bi' && !sourceListId.startsWith('account:')) {
       const result = await bilibiliClient.importCollection(sourceListId, (current, total) => {
         listSyncStates[id] = { phase: 'fetch', current, total }
       }, () => !stillLinked())
       list = result.list.map(item => toNewMusicInfo(item as unknown as LX.Music.MusicInfoOnline))
     } else if (sourceListId.startsWith('board__')) {
       list = await getBoardListAll(sourceListId.replace(/^board__/, ''), true)
-    } else if (source == 'tx' || source == 'wy' || (source == 'kg' && /^account:\d+:\d+$/.test(sourceListId))) {
+    } else if (source == 'tx' || source == 'wy' || source == 'bi' || (source == 'kg' && /^account:\d+:\d+$/.test(sourceListId))) {
       const { loadAccountPlaylistMusic } = await import('@renderer/views/List/MyList/importPlaylist')
       list = await loadAccountPlaylistMusic(source, sourceListId, progress => {
         listSyncStates[id] = { ...progress, phase: 'fetch' }

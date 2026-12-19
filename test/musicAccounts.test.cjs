@@ -39,6 +39,89 @@ const qr = { key: 'test-code', mid: session.mid, expiresAt: Date.now() + 120000 
 const response = data => ({ ok: true, status: 200, json: async () => ({ status: 1, error_code: 0, data }) })
 const hash = n => n.toString(16).padStart(32, '0').toUpperCase()
 
+function bilibiliSessionHarness(fetch) {
+  let stored
+  let clears = 0
+  const partition = { fetch, setProxy: async () => {}, clearStorageData: async () => { clears++ } }
+  const sdk = load('src/common/utils/bilibili.ts')
+  const account = load('src/main/modules/winMain/bilibiliAccount.ts', {
+    electron: {
+      session: { fromPartition: () => partition },
+      safeStorage: { isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString() },
+    },
+    '@main/utils': { getProxy: () => null },
+    '@main/utils/store': () => ({ get: () => stored, set: (_, value) => { stored = value } }),
+    '@common/utils/bilibili': sdk, qrcode: {},
+  }, { Buffer })
+  return { account, sdk, clears: () => clears }
+}
+
+test('B 站退出或切换账号后，迟到的资料不能写回旧会话', async () => {
+  let resolveNav, begin
+  const started = new Promise(resolve => { begin = resolve })
+  const { account, clears } = bilibiliSessionHarness(async () => {
+    begin()
+    const data = await new Promise(resolve => { resolveNav = resolve })
+    return { ok: true, json: async () => ({ code: 0, data }) }
+  })
+  account.saveBilibiliSession({ cookie: 'SESSDATA=old; DedeUserID=101' })
+  const pending = account.inspectBilibiliAccount()
+  await started
+  await account.logoutBilibili()
+  assert.equal(clears(), 1)
+  assert.equal(account.readBilibiliSession(), null)
+  account.saveBilibiliSession({ cookie: 'SESSDATA=new; DedeUserID=202' })
+  resolveNav({ isLogin: true, mid: 101, uname: 'old profile' })
+  assert.equal((await pending).hasSession, false)
+  assert.equal(account.readBilibiliSession().mid, '202')
+})
+
+test('B 站只代理指定接口；Hi-Res 地址失效后切到同一分 P 的 AAC，均失效则终止', async () => {
+  const cookie = 'SESSDATA=fixture; DedeUserID=111; buvid3=fixture'
+  const primary = 'https://media.bilivideo.com/lossless'
+  const backup = 'https://media.bilivideo.com/normal'
+  const { account, sdk } = bilibiliSessionHarness(async (url, options) => {
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.redirect, 'error')
+    assert.equal(options.headers.Cookie, cookie)
+    if (url.endsWith('/nav')) return { ok: true, json: async () => ({ code: 0, data: {} }) }
+    assert.equal(new URL(url).searchParams.get('cid'), '77')
+    return { ok: true, json: async () => ({ code: 0, data: { dash: {
+      audio: [{ codecs: 'mp4a.40.2', baseUrl: backup }], flac: { audio: { baseUrl: primary } },
+    } } }) }
+  })
+  account.saveBilibiliSession({ cookie })
+  for (const target of ['https://api.bilibili.com.example.test/x/player/playurl', 'https://api.bilibili.com/x/web-interface/nav', 'http://api.bilibili.com/x/player/playurl']) {
+    await assert.rejects(account.getBilibiliResource(target), /invalid_request/)
+  }
+  const bi = load('src/renderer/utils/musicSdk/bi/index.ts', {
+    '@common/utils/bilibili': sdk, '@renderer/utils/ipc': { getBilibiliResource: account.getBilibiliResource },
+    '../../request': { httpFetch(url, { headers }) {
+      assert.equal(headers.Cookie, undefined)
+      assert.ok(url.includes('/view?'))
+      return { promise: Promise.resolve({ statusCode: 200, body: { code: 0, data: { pages: [{ cid: 77 }] } } }) }
+    } },
+  })
+  const music = load('src/renderer/core/music/online.ts', {
+    '@renderer/utils/musicSdk/bi': bi, '@renderer/utils/musicSdk/alignLyricExtras': {},
+    '@renderer/store/list/action': {}, '@renderer/store/setting': {}, '@renderer/utils/ipc': {}, './utils': {},
+  })
+  const excludedUrls = new Set()
+  let result
+  const request = () => music.getMusicUrl({
+    musicInfo: { source: 'bi', meta: { songId: 'BV1xx411c7mD:77' } }, quality: 'flac24bit',
+    requestOptions: { excludedUrls }, onResolved: info => { result = info },
+  })
+  assert.equal(await request(), primary)
+  assert.equal(result.quality, 'flac24bit')
+  excludedUrls.add(primary)
+  assert.equal(await request(), backup)
+  assert.equal(result.quality, '192k')
+  assert.equal(result.routeKey, 'bilibili:public')
+  excludedUrls.add(backup)
+  await assert.rejects(request(), /audio_unavailable/)
+})
+
 test('酷狗安全验证不再误报为账号失效或普通网络失败', async () => {
   const api = kg.createKugouApi(async () => ({ ok: true, status: 200, json: async () => ({ status: 0, error_code: 20028, data: {} }) }), md5)
   await assert.rejects(api.getPlaylists(session), /verification_required/)
@@ -101,7 +184,7 @@ if (!mobile) {
       electron: { session: { fromPartition: () => accountSession }, safeStorage: {}, shell: {} },
       '@main/utils': { getProxy: () => null }, '@main/utils/store': () => ({}),
       '@main/utils/navigationPolicy': {}, 'node:crypto': require('node:crypto'),
-      '@common/utils/qqCredentials': qq, '@common/utils/qqPlaylist': load('src/common/utils/qqPlaylist.ts'), '@common/utils/qqSign': signing, './kugouAccount': {}, './accountLoginLayout': {}, './officialAccountLogin': {},
+      '@common/utils/qqCredentials': qq, '@common/utils/qqPlaylist': load('src/common/utils/qqPlaylist.ts'), '@common/utils/qqSign': signing, './kugouAccount': {}, './bilibiliAccount': { readBilibiliSession: () => null, inspectBilibiliAccount: async() => ({ state: 'disconnected', displayName: '', avatar: '', accountHint: '', vipLabel: '', isVip: false, hasSession: false }) }, './accountLoginLayout': {}, './officialAccountLogin': {},
     }, { Buffer, setTimeout: callback => setTimeout(callback, 0) })
     return { add: (value = songMid, action) => api.addQQFavoriteSong({ songMid: value, action }), calls, writes: () => calls.filter(x => x.body.favorite) }
   }
@@ -499,6 +582,7 @@ if (!mobile) {
       'node:crypto': require('node:crypto'), '@common/utils/qqCredentials': qq,
       '@common/utils/qqPlaylist': load('src/common/utils/qqPlaylist.ts'), '@common/utils/qqSign': load('src/common/utils/qqSign.ts', { 'node:crypto': require('node:crypto') }, { Buffer }),
       './kugouAccount': { readKugouSession: () => null },
+      './bilibiliAccount': { readBilibiliSession: () => null, inspectBilibiliAccount: async() => ({ state: 'disconnected', displayName: '', avatar: '', accountHint: '', vipLabel: '', isVip: false, hasSession: false }) },
       './accountLoginLayout': {},
       './officialAccountLogin': { openOfficialAccountLogin: async (provider, options) => {
         assert.equal(provider, 'tx'); assert.equal(options.session, accountSession)

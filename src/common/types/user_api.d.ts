@@ -1,5 +1,7 @@
-declare namespace LX {
-  namespace UserApi {
+import type { UserApiImportEntry, UserApiImportSummary } from '../utils/userApiImport'
+
+declare global {
+  namespace LX.UserApi {
     type UserApiSourceInfoType = 'music'
     type UserApiSourceInfoActions = 'musicUrl' | 'lyric' | 'pic'
 
@@ -60,9 +62,13 @@ declare namespace LX {
       enable: boolean
     }
 
-    interface ImportUserApiParams {
-      script: string
-      sourceUrl?: string
+    type ImportUserApiParams = UserApiImportEntry
+    type ImportUserApiInput = string | ImportUserApiParams | ImportUserApiParams[]
+
+    interface ImportUserApiResult {
+      summary: UserApiImportSummary
+      updatedIds: string[]
+      apiList: UserApiInfo[]
     }
 
     interface UserApiReplaceScriptParams {

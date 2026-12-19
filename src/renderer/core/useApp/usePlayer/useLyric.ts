@@ -34,6 +34,7 @@ export default () => {
   watch(() => appSetting['player.isShowLyricTranslation'], setLyric)
   watch(() => appSetting['player.isShowLyricRoma'], setLyric)
   watch(() => appSetting['player.isSwapLyricTranslationAndRoma'], setLyric)
+  watch(() => appSetting['playDetail.isWordLyric'], setLyric)
   window.app_event.on('play', play)
   window.app_event.on('setProgress', seek)
   window.app_event.on('pause', pause)

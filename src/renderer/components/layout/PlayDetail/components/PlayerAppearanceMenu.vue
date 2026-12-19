@@ -9,11 +9,24 @@
           <div :class="$style.groupTitle">{{ $t('setting__play_detail_layout') }}</div>
           <div :class="$style.options"><button v-for="option in layoutOptions" :key="option.value" type="button" :class="[$style.option, { [$style.active]: appSetting['playDetail.style.layout'] == option.value }]" :aria-pressed="appSetting['playDetail.style.layout'] == option.value" @click="selectLayout(option.value)">{{ option.label }}</button></div>
         </div>
+        <div v-if="appSetting['playDetail.style.layout'] == 'immersive'" :class="$style.group">
+          <div :class="$style.rangeHead">
+            <span :class="$style.groupTitle">{{ $t('play_detail_immersive_bg_blur') }}</span>
+            <span :class="$style.rangeValue">{{ appSetting['playDetail.immersiveBgBlur'] }}%</span>
+          </div>
+          <input type="range" min="0" max="100" step="5" :class="$style.rangeInput" :aria-label="$t('play_detail_immersive_bg_blur')" :value="appSetting['playDetail.immersiveBgBlur']" @input="updateSetting({ 'playDetail.immersiveBgBlur': Number($event.target.value) })">
+        </div>
         <div :class="$style.group">
           <div :class="$style.groupTitle">{{ $t('lyric_arrangement') }}</div>
           <LyricArrangement />
         </div>
         <div :class="$style.group">
+          <div :class="$style.groupTitle">{{ $t('play_detail_word_lyric_mode') }}</div>
+          <div :class="$style.options">
+            <button v-for="enabled in [true, false]" :key="String(enabled)" type="button" :class="[$style.option, { [$style.active]: appSetting['playDetail.isWordLyric'] === enabled }]" :aria-pressed="appSetting['playDetail.isWordLyric'] === enabled" @click="updateSetting({ 'playDetail.isWordLyric': enabled })">{{ $t(enabled ? 'play_detail_word_lyric_word' : 'play_detail_word_lyric_line') }}</button>
+          </div>
+        </div>
+        <div v-if="appSetting['playDetail.isWordLyric']" :class="$style.group">
           <div :class="$style.groupTitle">{{ $t('play_detail_word_motion') }}</div>
           <div :class="$style.options">
             <button v-for="enabled in [false, true]" :key="String(enabled)" type="button" :class="[$style.option, { [$style.active]: appSetting['playDetail.wordMotion'] === enabled }]" :aria-pressed="appSetting['playDetail.wordMotion'] === enabled" @click="updateSetting({ 'playDetail.wordMotion': enabled })">{{ $t(enabled ? 'play_detail_word_motion_lift' : 'play_detail_word_motion_original') }}</button>
@@ -126,6 +139,9 @@ const selectVisualization = value => { emit('select-visualization', value) }
 }
 .group + .group { margin-top: 12px; }
 .groupTitle { padding: 0 2px 5px; font-size: 11px; font-weight: 650; opacity: .7; }
+.rangeHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rangeValue { font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; opacity: .82; }
+.rangeInput { width: 100%; margin: 2px 0 0; accent-color: var(--color-primary); cursor: pointer; }
 .windows {
   margin-top: 12px;
   padding-top: 4px;

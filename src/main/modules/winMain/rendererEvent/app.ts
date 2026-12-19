@@ -30,6 +30,7 @@ import { managePlugin } from '@main/modules/betterPlugins'
 import { getWebContents } from '../main'
 import { getAllThemes, removeTheme, saveTheme, setPowerSaveBlocker } from '@main/utils'
 import { openDirInExplorer } from '@common/utils/electron'
+import { getBilibiliResource } from '../bilibiliAccount'
 import { addQQFavoriteSong, getMusicAccountDailySongIds, getMusicAccountMusicUrl, getMusicAccountPlaylistDetail, getMusicAccountPlaylists, getMusicAccountStatus, getQQDailyKeyStatus, logoutMusicAccount, openMusicAccountLogin, openQQDailyKeyPage, reportMusicAccountPlayback, saveQQDailyApiKey, type MusicAccountDailyResult, type MusicAccountLoginResult, type MusicAccountLogoutResult, type MusicAccountMusicUrlRequest, type MusicAccountMusicUrlResult, type MusicAccountPlaybackReportRequest, type MusicAccountPlaybackReportResult, type MusicAccountPlaylistDetailResult, type MusicAccountPlaylistsResult, type MusicAccountProvider, type QQDailyKeySaveResult } from '../musicAccount'
 import { type QQFavoriteRequest, type QQFavoriteResult } from '@common/types/qqFavorite'
 import type { NeteaseFavoriteRequest, NeteaseFavoriteResult } from '@common/utils/neteaseFavorite'
@@ -228,6 +229,10 @@ export default () => {
   mainHandle<{ verify?: boolean } | undefined, Awaited<ReturnType<typeof getQQDailyKeyStatus>>>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_status, async({ params }) => getQQDailyKeyStatus(params?.verify === true))
   mainHandle<string, QQDailyKeySaveResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_save, async({ params }) => saveQQDailyApiKey(params))
   mainHandle<QQDailyKeySaveResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_page, async() => openQQDailyKeyPage())
+  mainHandle<string, Awaited<ReturnType<typeof getBilibiliResource>>>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_bilibili_resource, async({ event, params }) => {
+    if (event.senderFrame !== getWebContents().mainFrame) throw Error('invalid_sender')
+    return getBilibiliResource(params)
+  })
 }
 
 export const sendFocus = () => {

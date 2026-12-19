@@ -172,6 +172,7 @@ const accountProviderOptions = [
   { id: 'tx', name: 'source_tx' },
   { id: 'wy', name: 'source_wy' },
   { id: 'kg', name: 'source_kg' },
+  { id: 'bi', name: 'source_bi' },
 ]
 
 export default {
@@ -200,8 +201,8 @@ export default {
     const cancelRequested = ref(false)
     const statusText = ref('')
     const accountProvider = ref('tx')
-    const accountStatus = ref({ tx: false, wy: false, kg: false })
-    const accountHasSession = ref({ tx: false, wy: false, kg: false })
+    const accountStatus = ref({ tx: false, wy: false, kg: false, bi: false })
+    const accountHasSession = ref({ tx: false, wy: false, kg: false, bi: false })
     const accountPlaylists = ref(/** @type {import('@renderer/utils/ipc').MusicAccountPlaylist[]} */ ([]))
     const selectedAccountPlaylistId = ref('')
     const isAccountLoading = ref(false)
@@ -290,7 +291,7 @@ export default {
       try {
         const result = await getMusicAccountStatus()
         accountStatus.value = result
-        for (const provider of ['tx', 'wy', 'kg']) accountHasSession.value[provider] = result.accounts[provider].hasSession
+        for (const provider of ['tx', 'wy', 'kg', 'bi']) accountHasSession.value[provider] = Boolean(result.accounts[provider]?.hasSession)
       } catch {
         // 网络失败不覆盖已有登录态，歌单读取仍可独立重试。
         accountLoadError.value = 'unavailable'
@@ -327,12 +328,13 @@ export default {
 
     const handleAccountProvider = async(provider, login = false) => {
       if (isLoading.value || isAccountLoading.value) return
-      accountProvider.value = provider
       if (login || (!accountStatus.value[provider] && !accountHasSession.value[provider])) {
         const result = await loginMusicAccount(provider).catch(() => ({ status: 'cancelled' }))
-        if (result.status != 'connected') return
+        if (result.status != 'connected' || !props.visible) return
         await refreshAccountStatus()
+        if (!props.visible) return
       }
+      // 登录取消时保留原平台和对应歌单，成功后再一起切换。
       await loadAccountPlaylists(provider)
     }
 
@@ -428,10 +430,16 @@ export default {
       if (!visible) return
       mode.value = 'account'
       target.value = 'new'
-      if (props.initialProvider == 'bi') { mode.value = 'link'; source.value = 'bi'; reset(); return }
       await refreshAccountStatus()
+      if (!props.visible) return
+      if (props.initialProvider == 'bi' && !accountStatus.value.bi && !accountHasSession.value.bi) {
+        mode.value = 'link'
+        source.value = 'bi'
+        reset()
+        return
+      }
       const preferredProvider = accountProviderOptions.some(item => item.id == props.initialProvider) ? props.initialProvider
-        : ['tx', 'wy', 'kg'].find(provider => accountStatus.value[provider]) ?? 'tx'
+        : accountProviderOptions.find(item => accountStatus.value[item.id])?.id ?? 'tx'
       await loadAccountPlaylists(preferredProvider)
     })
 
@@ -545,7 +553,7 @@ export default {
 
 .accountProviders {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 10px;
 }
 

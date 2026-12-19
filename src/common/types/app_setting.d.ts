@@ -34,6 +34,8 @@ declare global {
       'common.apiSource': string
       'common.apiPreferQuality': boolean
       'playDetail.lyricEdgeFade': number
+      'playDetail.immersiveBgBlur': number
+      'playDetail.isWordLyric': boolean
       'playDetail.wordMotion': boolean
       'playDetail.fanLyrics': boolean
       'playDetail.fanCurvature': number

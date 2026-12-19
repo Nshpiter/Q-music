@@ -14,6 +14,8 @@ const defaultSetting: LX.AppSetting = {
   'common.apiSource': 'temp',
   'common.apiPreferQuality': false,
   'playDetail.lyricEdgeFade': 22,
+  'playDetail.immersiveBgBlur': 35,
+  'playDetail.isWordLyric': true,
   'playDetail.wordMotion': true,
   'playDetail.fanLyrics': false,
   'playDetail.fanCurvature': 30,

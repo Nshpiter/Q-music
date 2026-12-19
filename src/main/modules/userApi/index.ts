@@ -1,5 +1,7 @@
 import { closeApis, loadApi, reloadLoadedApi, setAllowShowUpdateAlert as setRendererEventAllowShowUpdateAlert, init } from './runtime'
+import { runUserApiImports, type UserApiImportEntry } from '@common/utils/userApiImport'
 import {
+  getScript,
   getUserApis,
   importApi as handleImportApi,
   removeApi as handleRemoveApi,
@@ -27,6 +29,23 @@ export const replaceApiScript = async(id: string, script: string, sourceUrl?: st
   const result = await handleReplaceApiScript(id, script, sourceUrl)
   if (result.changed) await reloadLoadedApi(id)
   return result
+}
+
+// 手动导入按版本去重。备份恢复仍使用 importApi，还原快照指定的脚本。
+export const importApis = async(entries: UserApiImportEntry[]) => {
+  const updatedIds: string[] = []
+  const summary = await runUserApiImports({
+    entries,
+    getInstalled: getUserApis,
+    readScript: getScript,
+    add: handleImportApi,
+    replace: async(id, script, sourceUrl) => {
+      const result = await replaceApiScript(id, script, sourceUrl)
+      if (result.changed) updatedIds.push(id)
+      return result
+    },
+  })
+  return { summary, updatedIds, apiList: getUserApis() }
 }
 
 export const rollbackApiScript = async(id: string): Promise<LX.UserApi.UserApiRollbackScriptResult> => {

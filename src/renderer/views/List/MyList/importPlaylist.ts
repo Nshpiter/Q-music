@@ -212,6 +212,12 @@ export const loadAccountPlaylistMusic = async(
   }
   if (!result.ids.length) return []
   if (provider == 'kg') return loadKugouHashMusic(result.ids, onProgress, shouldCancel)
+  if (provider == 'bi') {
+    const tracks = Array.isArray(result.tracks) ? result.tracks : []
+    const list = tracks.map(item => toNewMusicInfo(item as unknown as LX.Music.MusicInfoOnline))
+    onProgress?.({ stage: 'fetch', current: list.length, total: list.length })
+    return filterMusicList(list)
+  }
 
   const list: LX.Music.MusicInfo[] = []
   const authenticated = result.tracks && result.privileges

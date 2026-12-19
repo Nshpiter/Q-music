@@ -138,7 +138,14 @@ export const createWindow = () => {
     options.fullscreen = true
   }
   browserWindow = new BrowserWindow(options)
-  browserWindow.webContents.session.webRequest.onBeforeSendHeaders({ urls: ['https://*.bilivideo.com/*', 'https://*.bilivideo.cn/*', 'https://upos-hz-mirrorakam.akamaized.net/*'] }, (details, callback) => {
+  browserWindow.webContents.session.webRequest.onBeforeSendHeaders({
+    urls: [
+      'https://*.bilivideo.com/*',
+      'https://*.bilivideo.cn/*',
+      'https://*.bilivideo.net/*',
+      'https://*.akamaized.net/*',
+    ],
+  }, (details, callback) => {
     callback({ requestHeaders: { ...details.requestHeaders, ...BILIBILI_HEADERS } })
   })
 

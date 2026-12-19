@@ -1,4 +1,4 @@
-import { alignTranslation } from '@renderer/utils/musicSdk/alignLyricExtras'
+import { alignTranslation, needsTranslationSupplement } from '@renderer/utils/musicSdk/alignLyricExtras'
 import { bilibiliClient } from '@renderer/utils/musicSdk/bi'
 import { updateListMusics } from '@renderer/store/list/action'
 import { appSetting } from '@renderer/store/setting'
@@ -48,10 +48,25 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
   onResolved?: (info: MusicUrlResolvedInfo) => void
   requestOptions?: MusicUrlRequestOptions
 }): Promise<string> => {
+  const targetQuality = quality ?? appSetting['player.playQuality']
   if (musicInfo.source == 'bi') {
-    const result = await bilibiliClient.playback(String(musicInfo.meta.songId), requestOptions?.signal)
-    onResolved?.({ requestedSource: 'bi', resolvedSource: 'bi', quality: result.quality, mode: 'official', routeKey: 'bilibili:public', resolvedMusicInfo: musicInfo })
-    return result.url
+    const result = await bilibiliClient.playback(String(musicInfo.meta.songId), requestOptions?.signal, targetQuality)
+    const rejected = (url: string, route: string) => requestOptions?.excludedUrls?.has(url) === true || requestOptions?.excludedRouteKeys?.has(route) === true
+    const fallback = result.quality != '192k' && rejected(result.url, 'bilibili:account')
+    const url = fallback ? result.fallbackUrl : result.url
+    const resolvedQuality = fallback ? '192k' : result.quality
+    const routeKey = resolvedQuality == '192k' ? 'bilibili:public' : 'bilibili:account'
+    if (!url || rejected(url, routeKey)) throw new Error('Bilibili: audio_unavailable')
+    onResolved?.({
+      requestedSource: 'bi',
+      resolvedSource: 'bi',
+      quality: resolvedQuality,
+      mode: 'official',
+      routeKey,
+      isFallback: fallback,
+      resolvedMusicInfo: musicInfo,
+    })
+    return url
   }
   // if (!musicInfo._types[type]) {
   //   // 兼容旧版酷我源搜索列表过滤128k音质的bug
@@ -59,7 +74,6 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
 
   //   // return Promise.reject(new Error('该歌曲没有可播放的音频'))
   // }
-  const targetQuality = quality ?? appSetting['player.playQuality']
   return handleGetOnlineMusicUrl({ musicInfo, quality: targetQuality, onToggleSource, isRefresh, allowToggleSource, requestOptions }).then(({ url, quality: resolvedQuality, musicInfo: targetMusicInfo, isFromCache, isOfficial, routeKey, transportMode, cacheProviderId, officialReportSongId }) => {
     onResolved?.({
       requestedSource: musicInfo.source,
@@ -110,7 +124,7 @@ export const getLyricInfo = async({ musicInfo, isRefresh, allowToggleSource = tr
         ? { ...stored, tlyric: alignTranslation(stored.lyric, stored.tlyric) }
         : stored
       const cached = await buildLyricInfo(lyricInfo)
-      return { ...cached, retrySourceTranslation: !cached.tlyric }
+      return { ...cached, retrySourceTranslation: needsTranslationSupplement(cached.lyric, cached.tlyric) }
     }
   }
 

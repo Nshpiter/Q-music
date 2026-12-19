@@ -2,7 +2,7 @@ import { WIN_MAIN_RENDERER_EVENT_NAME } from '@common/ipcNames'
 import { mainHandle, mainOn } from '@common/mainIpc'
 import {
   getApiList,
-  importApi,
+  importApis,
   removeApi,
   replaceApiScript,
   rollbackApiScript,
@@ -17,9 +17,9 @@ import {
 import { sendEvent } from '@main/modules/winMain/main'
 
 export default () => {
-  mainHandle<string | LX.UserApi.ImportUserApiParams, LX.UserApi.ImportUserApi>(WIN_MAIN_RENDERER_EVENT_NAME.import_user_api, async({ params }) => {
-    if (typeof params == 'string') return importApi(params)
-    return importApi(params.script, params.sourceUrl)
+  mainHandle<LX.UserApi.ImportUserApiInput, LX.UserApi.ImportUserApiResult>(WIN_MAIN_RENDERER_EVENT_NAME.import_user_api, async({ params }) => {
+    if (Array.isArray(params)) return importApis(params)
+    return importApis([typeof params == 'string' ? { script: params } : params])
   })
 
   mainHandle<LX.UserApi.UserApiReplaceScriptParams, LX.UserApi.UserApiReplaceScriptResult>(WIN_MAIN_RENDERER_EVENT_NAME.replace_user_api_script, async({ params }) => {

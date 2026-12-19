@@ -42,7 +42,7 @@ export const getUserApis = (): LX.UserApi.UserApiInfo[] => {
     }
   } else {
     infoFull = defaultUserApis
-    electronStore_userApi.set('userApis', userApis)
+    electronStore_userApi.set('userApis', infoFull)
   }
   userApis = infoFull.map(api => {
     if (api.allowShowUpdateAlert == null) api.allowShowUpdateAlert = false
@@ -60,43 +60,19 @@ export const getUserApis = (): LX.UserApi.UserApiInfo[] => {
   return userApis
 }
 
-const INFO_NAMES = {
-  name: 24,
-  description: 36,
-  author: 56,
-  homepage: 1024,
-  version: 36,
-} as const
-type INFO_NAMES_Type = typeof INFO_NAMES
-const matchInfo = (scriptInfo: string) => {
-  const infoArr = scriptInfo.split(/\r?\n/)
-  const rxp = /^\s?\*\s?@(\w+)\s(.+)$/
-  const infos: Partial<Record<keyof typeof INFO_NAMES, string>> = {}
-  for (const info of infoArr) {
-    const result = rxp.exec(info)
-    if (!result) continue
-    const key = result[1] as keyof typeof INFO_NAMES
-    if (INFO_NAMES[key] == null) continue
-    infos[key] = result[2].trim()
-  }
-
-  for (const [key, len] of Object.entries(INFO_NAMES) as Array<{ [K in keyof INFO_NAMES_Type]: [K, INFO_NAMES_Type[K]] }[keyof INFO_NAMES_Type]>) {
-    infos[key] ||= ''
-    if (infos[key] == null) infos[key] = ''
-    else if (infos[key].length > len) infos[key] = infos[key].substring(0, len) + '...'
-  }
-
-  return infos as Record<keyof typeof INFO_NAMES, string>
-}
 const parseScriptInfo = (script: string) => {
-  const result = /^\/\*[\S|\s]+?\*\//.exec(script)
-  if (!result) throw new Error('无效的自定义源文件')
+  const meta = parseUserApiScriptMeta(script)
+  if (!meta) throw new Error('无效的自定义源文件')
   validateUserApiScriptSyntax(script)
-
-  let scriptInfo = matchInfo(result[0])
-
-  scriptInfo.name ||= `user_api_${new Date().toLocaleString()}`
-  return scriptInfo
+  const limit = (value: string, length: number) => value.length > length ? value.slice(0, length) + '...' : value
+  return {
+    name: limit(meta.name, 24) || `user_api_${new Date().toLocaleString()}`,
+    description: limit(meta.description, 36),
+    author: limit(meta.author, 56),
+    homepage: limit(meta.homepage, 1024),
+    version: limit(meta.version, 36),
+    updateLog: meta.updateLog ? meta.updateLog.slice(0, 160) : undefined,
+  }
 }
 const deflateScript = async(script: string) => new Promise<string>((resolve, reject) => {
   zlib.deflate(Buffer.from(script, 'utf8'), (err, buf) => {
@@ -119,10 +95,9 @@ const inflateScript = async(script: string) => new Promise<string>((resolve, rej
   } else resolve(script)
 })
 export const importApi = async(scriptRaw: string, sourceUrl?: string): Promise<LX.UserApi.UserApiInfo> => {
-  let scriptInfo = parseScriptInfo(scriptRaw)
-  const parsedMeta = parseUserApiScriptMeta(scriptRaw)
+  const scriptInfo = parseScriptInfo(scriptRaw)
   const script = await deflateScript(scriptRaw)
-  userApis ??= []
+  userApis ??= getUserApis()
   for (const api of userApis) {
     const existingScript = scripts.get(api.id)
     if (existingScript === script) {
@@ -133,13 +108,18 @@ export const importApi = async(scriptRaw: string, sourceUrl?: string): Promise<L
   const apiInfo: LX.UserApi.UserApiInfo = {
     id: `user_api_${Math.random().toString().substring(2, 5)}_${Date.now()}`,
     ...scriptInfo,
-    ...(parsedMeta?.updateLog ? { updateLog: parsedMeta.updateLog.slice(0, 160) } : {}),
     allowShowUpdateAlert: true,
     ...(normalizedUrl ? { sourceUrl: normalizedUrl } : {}),
   }
   userApis.push(apiInfo)
   scripts.set(apiInfo.id, script)
-  saveData()
+  try {
+    saveData()
+  } catch (error) {
+    userApis.pop()
+    scripts.delete(apiInfo.id)
+    throw error
+  }
   return apiInfo
 }
 
@@ -148,8 +128,8 @@ export const replaceApiScript = async(id: string, scriptRaw: string, sourceUrl?:
   const targetApi = userApis.find(api => api.id == id)
   if (!targetApi) throw new Error('API not found')
   const scriptInfo = parseScriptInfo(scriptRaw)
-  const parsedMeta = parseUserApiScriptMeta(scriptRaw)
   const script = await deflateScript(scriptRaw)
+  if (!userApis.includes(targetApi)) throw new Error('API not found')
   const currentCompressed = scripts.get(id)
   const nextUrl = sourceUrl && normalizeUserApiUrl(sourceUrl)
   if (currentCompressed === script) {
@@ -167,6 +147,8 @@ export const replaceApiScript = async(id: string, scriptRaw: string, sourceUrl?:
     }
   }
   const previousVersion = targetApi.version ?? ''
+  const previousInfo = { ...targetApi }
+  const previousBackup = rollbackScripts.get(id)
   if (currentCompressed) rollbackScripts.set(id, currentCompressed)
   Object.assign(targetApi, {
     ...scriptInfo,
@@ -174,10 +156,18 @@ export const replaceApiScript = async(id: string, scriptRaw: string, sourceUrl?:
     hasRollback: Boolean(currentCompressed),
     ...(nextUrl ? { sourceUrl: nextUrl } : {}),
     previousVersion,
-    updateLog: parsedMeta?.updateLog ? parsedMeta.updateLog.slice(0, 160) : undefined,
   })
   scripts.set(id, script)
-  saveData()
+  try {
+    saveData()
+  } catch (error) {
+    userApis[userApis.indexOf(targetApi)] = previousInfo
+    if (currentCompressed != null) scripts.set(id, currentCompressed)
+    else scripts.delete(id)
+    if (previousBackup) rollbackScripts.set(id, previousBackup)
+    else rollbackScripts.delete(id)
+    throw error
+  }
   return {
     changed: true,
     apiInfo: targetApi,
@@ -199,11 +189,9 @@ export const rollbackApiScript = async(id: string): Promise<LX.UserApi.UserApiRo
   }
   const backupRaw = await inflateScript(backupCompressed)
   const scriptInfo = parseScriptInfo(backupRaw)
-  const parsedMeta = parseUserApiScriptMeta(backupRaw)
   Object.assign(targetApi, {
     ...scriptInfo,
     name: scriptInfo.name || targetApi.name,
-    updateLog: parsedMeta?.updateLog ? parsedMeta.updateLog.slice(0, 160) : undefined,
   })
   delete targetApi.hasRollback
   delete targetApi.previousVersion

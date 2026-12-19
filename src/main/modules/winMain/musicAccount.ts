@@ -18,9 +18,10 @@ import { closeOfficialAccountLogin, openOfficialAccountLogin } from './officialA
 import { allowAccountLoginNavigation, upgradeAccountLoginNavigation } from './accountLoginNavigation'
 import { fitAccountLoginWindow, getAccountLoginBounds } from './accountLoginLayout'
 import { getKugouDailyHashes, getKugouPlaylistHashes, getKugouPlaylists, logoutKugou, openKugouLogin, readKugouSession, saveKugouSession } from './kugouAccount'
+import { getBilibiliPlaylists, getBilibiliPlaylistTracks, inspectBilibiliAccount, logoutBilibili, openBilibiliLogin, readBilibiliSession } from './bilibiliAccount'
 import { parseSnapshotAccounts, type CloudSnapshot } from '@common/utils/cloudSnapshot'
 
-export type MusicAccountProvider = 'tx' | 'wy' | 'kg'
+export type MusicAccountProvider = 'tx' | 'wy' | 'kg' | 'bi'
 
 // 仅在用户勾选账号备份后调用；不导出 QQ/微信通用站点 Cookie。
 export const exportSnapshotAccounts = async(): Promise<NonNullable<CloudSnapshot['accounts']>> => {
@@ -62,6 +63,8 @@ export interface MusicAccountProfile {
   displayName: string
   avatar: string
   accountHint: string
+  vipLabel?: string
+  isVip?: boolean
   hasSession: boolean
 }
 
@@ -69,6 +72,7 @@ export interface MusicAccountStatus {
   tx: boolean
   wy: boolean
   kg: boolean
+  bi: boolean
   accounts: Record<MusicAccountProvider, MusicAccountProfile>
 }
 
@@ -168,6 +172,12 @@ export interface MusicAccountPlaybackReportResult {
 }
 
 const providerConfig = {
+  bi: {
+    partition: 'persist:qmusic-account-bilibili',
+    title: '哔哩哔哩账号登录',
+    loginUrl: 'https://passport.bilibili.com/login',
+    domains: ['bilibili.com'],
+  },
   kg: {
     partition: 'persist:qmusic-account-kugou',
     title: '酷狗音乐账号登录',
@@ -235,6 +245,7 @@ const isAllowedHost = (provider: MusicAccountProvider, target: string) => {
 
 const hasLoginCookie = async(provider: MusicAccountProvider) => {
   if (provider == 'kg') return Boolean(readKugouSession())
+  if (provider == 'bi') return Boolean(readBilibiliSession())
   if (provider == 'tx') {
     const { uin, authst } = await getQQAccountCredentials()
     return Boolean(uin && authst)
@@ -1402,6 +1413,11 @@ const validateMusicAccount = async(provider: MusicAccountProvider, force = false
     const connected = Boolean(readKugouSession())
     return { connected, state: (connected ? 'connected' : 'disconnected') as MusicAccountConnectionState, expiresAt: Date.now() + 2000 }
   }
+  if (provider == 'bi') {
+    const profile = await inspectBilibiliAccount()
+    const connected = profile.state == 'connected'
+    return { connected, state: profile.state as MusicAccountConnectionState, expiresAt: Date.now() + (connected ? 15_000 : 2_000) }
+  }
   const cached = accountValidationCache.get(provider)
   if (!force && cached && cached.expiresAt > Date.now()) return cached
 
@@ -1452,6 +1468,7 @@ export const getMusicAccountStatus = async(): Promise<MusicAccountStatus> => {
       const account = readKugouSession()
       return { state: account ? 'connected' : 'disconnected', displayName: account?.nickname ?? '', avatar: account?.avatar ?? '', accountHint: account ? `酷狗 · ${maskAccountId(account.userId)}` : '', hasSession: Boolean(account) }
     }
+    if (provider == 'bi') return inspectBilibiliAccount()
     const validation = await validateMusicAccount(provider, true)
     if (!validation.connected) {
       let accountHint = ''
@@ -1476,12 +1493,18 @@ export const getMusicAccountStatus = async(): Promise<MusicAccountStatus> => {
     return { state: 'connected', displayName: profile.displayName, avatar: profile.avatar, accountHint: profile.accountHint, hasSession: true }
   }
 
-  const [txAccount, wyAccount, kgAccount] = await Promise.all([inspectAccount('tx'), inspectAccount('wy'), inspectAccount('kg')])
+  const [txAccount, wyAccount, kgAccount, biAccount] = await Promise.all([
+    inspectAccount('tx'),
+    inspectAccount('wy'),
+    inspectAccount('kg'),
+    inspectAccount('bi'),
+  ])
   return {
     tx: txAccount.state == 'connected',
     wy: wyAccount.state == 'connected',
     kg: kgAccount.state == 'connected',
-    accounts: { tx: txAccount, wy: wyAccount, kg: kgAccount },
+    bi: biAccount.state == 'connected',
+    accounts: { tx: txAccount, wy: wyAccount, kg: kgAccount, bi: biAccount },
   }
 }
 
@@ -1490,6 +1513,7 @@ export const getMusicAccountPlaylists = async(provider: MusicAccountProvider, ow
   if (!validation.connected) return { provider, playlists: [], status: validation.state == 'unavailable' ? 'unavailable' : 'login_required' }
   try {
     if (provider == 'kg') return { provider, playlists: await getKugouPlaylists(), status: 'available' }
+    if (provider == 'bi') return { provider, playlists: await getBilibiliPlaylists(), status: 'available' }
     if (provider == 'tx') {
       const { uin, authst, cookies } = await getQQAccountCredentials()
       if (!uin || !authst) return { provider, playlists: [], status: 'login_required' }
@@ -1571,6 +1595,10 @@ export const getMusicAccountPlaylistDetail = async(
   if (!validation.connected) return { provider, id, ids: [], status: validation.state == 'unavailable' ? 'unavailable' : 'login_required' }
   try {
     if (provider == 'kg') return { provider, id, ids: await getKugouPlaylistHashes(id), status: 'available' }
+    if (provider == 'bi') {
+      const detail = await getBilibiliPlaylistTracks(id)
+      return { provider, id, ids: detail.ids, tracks: detail.tracks, status: 'available' }
+    }
     if (provider == 'tx') {
       const dirMatch = /^dir:(\d+)$/.exec(id)
       const dirId = dirMatch ? Number(dirMatch[1]) : id == '0' ? 201 : 0
@@ -1635,6 +1663,7 @@ export const getMusicAccountPlaylistDetail = async(
 }
 
 export const getMusicAccountDailySongIds = async(provider: MusicAccountProvider): Promise<MusicAccountDailyResult> => {
+  if (provider == 'bi') return { provider, ids: [], status: 'unavailable' }
   const validation = await validateMusicAccount(provider)
   if (!validation.connected) return { provider, ids: [], status: validation.state == 'unavailable' ? 'unavailable' : 'login_required' }
   try {
@@ -1661,6 +1690,7 @@ export const getMusicAccountDailySongIds = async(provider: MusicAccountProvider)
 
 export const openMusicAccountLogin = async(provider: MusicAccountProvider): Promise<MusicAccountLoginResult> => {
   if (provider == 'kg') return { provider, status: await openKugouLogin() }
+  if (provider == 'bi') return { provider, status: await openBilibiliLogin() }
   const accountSession = session.fromPartition(providerConfig[provider].partition)
   const status = await openOfficialAccountLogin(provider, {
     title: providerConfig[provider].title,
@@ -1678,6 +1708,7 @@ export const logoutMusicAccount = async(provider: MusicAccountProvider): Promise
   if (provider === 'wy') cloudCatalog = undefined
   try {
     if (provider == 'kg') { logoutKugou(); return { provider, status: 'disconnected' } }
+    if (provider == 'bi') { await logoutBilibili(); return { provider, status: 'disconnected' } }
     closeOfficialAccountLogin(provider)
     if (provider == 'tx' && qqDailyKeyWindow && !qqDailyKeyWindow.isDestroyed()) qqDailyKeyWindow.close()
 

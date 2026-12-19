@@ -169,6 +169,7 @@ const modules = {
     music_account_qq_daily_key_status: 'music_account_qq_daily_key_status',
     music_account_qq_daily_key_save: 'music_account_qq_daily_key_save',
     music_account_qq_daily_key_page: 'music_account_qq_daily_key_page',
+    music_account_bilibili_resource: 'music_account_bilibili_resource',
     cloud_config_get: 'cloud_config_get',
     cloud_backup_key: 'cloud_backup_key',
     cloud_backup_list: 'cloud_backup_list',

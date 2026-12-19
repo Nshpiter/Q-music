@@ -7,6 +7,111 @@ const context={exports:{}}
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,context)
 const {isInstrumental}=context.exports
 
+const loadLyricModule = (rel, deps = {}) => {
+  const code = ts.transpileModule(fs.readFileSync(path.join(root, 'src/renderer', rel), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const ctx = { exports: {}, require: id => {
+    if (!(id in deps)) throw Error('Missing lyric mock: ' + id)
+    return deps[id]
+  } }
+  vm.runInNewContext(code, ctx)
+  return ctx.exports
+}
+
+test('#68 补译保留搜索方法接收者，部分补译可见且只缓存最终合并结果', async() => {
+  const stamps = Array.from({ length: 10 }, (_, i) => '[00:0' + i + '.000]')
+  const lyric = stamps.map((stamp, i) => stamp + 'foreign line ' + i).join('\n')
+  const translations = stamps.map((stamp, i) => stamp + '译文' + i)
+  const track = { id: 'wy_01', source: 'wy', name: 'Example', singer: 'Test', interval: '3:30' }
+  const info = { lyric, tlyric: translations[0], retrySourceTranslation: true }
+  const writes = []
+  let alternate = false
+  const sdk = {
+    wy: { getLyric: () => ({ promise: Promise.resolve({ lyric, tlyric: translations.slice(0, 6).join('\n') }) }) },
+    tx: {
+      musicSearch: {
+        getList() { return alternate ? [{ ...track, source: 'tx', id: 'tx_01' }] : [] },
+        async search() { return { list: this.getList() } },
+      },
+      getLyric: () => ({ promise: Promise.resolve({ lyric, tlyric: translations.slice(6).join('\n') }) }),
+    },
+  }
+  const { findMatchedTranslation } = loadLyricModule('core/music/translation.ts', {
+    '@renderer/utils/musicSdk/alignLyricExtras': loadLyricModule('utils/musicSdk/alignLyricExtras.js'),
+    '@renderer/utils/musicSdk': { default: sdk },
+    '@renderer/utils': { toOldMusicInfo: song => song, toNewMusicInfo: song => song },
+    '@renderer/utils/ipc': { saveLyric: async(_, data) => { writes.push(data.tlyric) } },
+    './utils': { getOtherSource: async() => { throw Error('offline') } },
+    './translationMatch': loadLyricModule('core/music/translationMatch.ts'),
+  })
+  const partial = translations.slice(0, 6).join('\n')
+  assert.equal(await findMatchedTranslation(track, info), partial)
+  alternate = true
+  assert.equal(await findMatchedTranslation({ ...track, id: 'wy_02' }, info), translations.join('\n'))
+  assert.deepEqual(writes, [partial, translations.join('\n')])
+})
+
+test('#68 QQ 逐字缺行回退且暂停切换、重开桌面歌词都保留进度', async() => {
+  const sdk = loadLyricModule('utils/musicSdk/tx/lyric.js', {
+    '../alignLyricExtras': loadLyricModule('utils/musicSdk/alignLyricExtras.js'),
+    '../../request': {}, './musicInfo': {},
+    '@common/ipcNames': { WIN_MAIN_RENDERER_EVENT_NAME: {} },
+    '@common/rendererIpc': { rendererInvoke: async(_, { lrc }) => ({ lyric: lrc }) },
+  }).default
+  const info = { id: 'tx_1' }
+  const setting = { 'playDetail.isWordLyric': true }
+  const mainLog = []
+  const desktopLog = []
+  const desktopLyrics = {}
+  const mainPort = { postMessage: data => desktopPort.onmessage({ data }) }
+  const desktopPort = { postMessage: data => mainPort.onmessage({ data }) }
+  const attach = port => callback => callback({ event: { ports: [port] } })
+  const main = loadLyricModule('core/lyric.ts', {
+    '@common/utils/lyric-font-player': { default: class {
+      setLyric(text) { mainLog.push(text) }
+      play(time) { mainLog.push(time) }
+      pause() { mainLog.push('paused') }
+    } },
+    '@renderer/plugins/player': { getCurrentTime: () => 3.5 },
+    '@renderer/store/player/lyric': { lyric: { line: 1 } },
+    '@renderer/store/player/state': { musicInfo: info, isPlay: { value: false } },
+    '@renderer/store/player/action': {}, '@common/utils/vueTools': {},
+    '@renderer/store/setting': { appSetting: setting },
+    '@renderer/utils/ipc': { onNewDesktopLyricProcess: attach(mainPort) },
+  })
+  const desktop = loadLyricModule('../renderer-lyric/core/mainWindowChannel.ts', {
+    '@lyric/utils/ipc': { onProvideMainWindowChannel: attach(desktopPort) },
+    '@common/utils/vueTools': {}, '@lyric/store/lyric': { lyrics: desktopLyrics },
+    '../store/action': { setMusicInfo() {}, setIsPlay(active) { assert.equal(active, false) } },
+    './lyric': {
+      setLyric() { desktopLog.push(desktopLyrics.lxlyric || desktopLyrics.lyric) },
+      play(time) { desktopLog.push(time) }, pause() { desktopLog.push('paused') },
+    },
+  })
+  const parse = async raw => {
+    const { lyric, lxlyric } = await sdk.parseLyric(raw)
+    Object.assign(info, { lrc: lyric, lxlrc: lxlyric })
+  }
+  await parse('[offset:12]\n[00:01.00]hello\n[00:03.00]goodbye')
+  main.init()
+  desktop.init()
+  main.setLyric()
+  assert.deepEqual(mainLog.slice(-3), [info.lrc, 3500, 'paused'])
+  assert.deepEqual(desktopLog.slice(-3), mainLog.slice(-3))
+  await parse('[1000,1200]hello(1000,1200)\n[3000,1500]goodbye')
+  main.setLyric()
+  assert.deepEqual(mainLog.slice(-3), ['[00:01.000]<0,1200>hello\n[00:03.000]goodbye', 3500, 'paused'])
+  assert.deepEqual(desktopLog.slice(-3), mainLog.slice(-3))
+  setting['playDetail.isWordLyric'] = false
+  main.setLyric()
+  assert.deepEqual(mainLog.slice(-3), [info.lrc, 3500, 'paused'])
+  assert.deepEqual(desktopLog.slice(-3), mainLog.slice(-3))
+  desktopLog.length = 0
+  desktop.getInfo()
+  assert.deepEqual(desktopLog, mainLog.slice(-3))
+})
+
 test('桌面歌词只在确实存在可展示的歌词时出现', () => {
  const available = (...lines) => context.exports.hasDisplayLyrics(lines.map(text => ({text})), 'Piano (Instrumental)')
  assert.equal(available(), false)

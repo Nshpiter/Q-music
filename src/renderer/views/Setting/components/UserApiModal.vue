@@ -6,8 +6,8 @@ material-modal(:show="modelValue" bg-close teleport="#root" width="min(620px, ca
       div(:class="$style.modeOptions")
         base-checkbox(v-for="mode in ['play', 'quality']" :id="`user-api-mode-${mode}`" :key="mode" name="user-api-mode" need :value="mode" :model-value="appSetting['common.apiPreferQuality'] ? 'quality' : 'play'" :label="$t(`user_api_${mode}_first`)" @update:model-value="setMode")
       div(:class="$style.updateAllRow")
-        base-btn(outline :disabled="isUpdatingAll" @click="handleUpdateAll") {{ isUpdatingAll ? $t('user_api__btn_updating') : $t('user_api__btn_update_all') }}
-        span(v-if="updateSummaryText" :class="$style.updateSummary") {{ updateSummaryText }}
+        base-btn(outline :disabled="importDisabled" @click="handleUpdateAll") {{ isUpdatingAll ? $t('user_api__btn_updating') : $t('user_api__btn_update_all') }}
+        span(v-if="updateSummaryText" role="status" :class="$style.updateSummary") {{ updateSummaryText }}
     p(:class="$style.backupHint") {{ $t(appSetting['common.apiPreferQuality'] ? 'user_api_quality_hint' : 'user_api_backup_hint') }}
     ul.scroll(v-if="apiList.length" :class="$style.content")
       li(v-for="(api, index) in apiList" :key="api.id" :class="[$style.listItem, {[$style.active]: appSetting['common.apiSource'] == api.id}]")
@@ -24,7 +24,7 @@ material-modal(:show="modelValue" bg-close teleport="#root" width="min(620px, ca
             div(:class="$style.headerRight")
               span(v-if="appSetting['common.apiSource'] == api.id" :class="$style.primaryBadge") {{ $t('user_api_primary') }}
               base-btn(v-else outline :class="$style.compactBtn" @click="setPrimary(api.id)") {{ $t('user_api__set_primary') }}
-              base-btn(:class="$style.listBtn" outline :aria-label="$t('user_api__btn_remove')" @click.stop="handleRemove(index)")
+              base-btn(:class="$style.listBtn" outline :disabled="importing" :aria-label="$t('user_api__btn_remove')" @click.stop="handleRemove(index)")
                 svg(v-once version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 212.982 212.982" space="preserve")
                   use(xlink:href="#icon-delete")
           p(v-if="api.description" :class="$style.descText") {{ api.description }}
@@ -36,8 +36,8 @@ material-modal(:show="modelValue" bg-close teleport="#root" width="min(620px, ca
                 base-btn(outline :class="$style.compactBtn" :disabled="backupIds.indexOf(api.id) == 0" @click="moveBackup(api.id, -1)") {{ $t('user_api_backup_up') }}
                 base-btn(outline :class="$style.compactBtn" :disabled="backupIds.indexOf(api.id) == backupIds.length - 1" @click="moveBackup(api.id, 1)") {{ $t('user_api_backup_down') }}
             div(:class="$style.quickBtns")
-              base-btn(outline :class="$style.compactBtn" :disabled="Boolean(updatingIds[api.id]) || isUpdatingAll" @click="handleUpdateOne(api)") {{ updatingIds[api.id] ? $t('user_api__btn_updating') : $t('user_api__btn_update') }}
-              base-btn(v-if="api.hasRollback" outline :class="$style.compactBtn" :disabled="Boolean(updatingIds[api.id]) || isUpdatingAll" @click="handleRollbackOne(api)") {{ $t('user_api__btn_rollback') }}
+              base-btn(outline :class="$style.compactBtn" :disabled="Boolean(updatingIds[api.id]) || isUpdatingAll || importing" @click="handleUpdateOne(api)") {{ updatingIds[api.id] ? $t('user_api__btn_updating') : $t('user_api__btn_update') }}
+              base-btn(v-if="api.hasRollback" outline :class="$style.compactBtn" :disabled="Boolean(updatingIds[api.id]) || isUpdatingAll || importing" @click="handleRollbackOne(api)") {{ $t('user_api__btn_rollback') }}
               base-btn(outline :class="$style.compactBtn" @click="toggleExpand(api.id)") {{ isCardExpanded(api.id) ? $t('user_api__less_options') : $t('user_api__more_options') }}
           span(v-if="updateStatuses[api.id]" :class="[$style.statusBadge, $style[`status_${updateStatuses[api.id].status}`]]") {{ formatStatusText(updateStatuses[api.id]) }}
           p(v-if="getChangelog(api)" :class="$style.changelogText") {{ getChangelog(api) }}
@@ -55,15 +55,15 @@ material-modal(:show="modelValue" bg-close teleport="#root" width="min(620px, ca
               base-checkbox(:id="`user_api_${api.id}`" :model-value="api.allowShowUpdateAlert" :class="$style.checkbox" :label="$t('user_api__allow_show_update_alert')" @update:model-value="handleChangeAllowUpdateAlert(api, $event)")
               base-checkbox(:id="`user_api_auto_update_${api.id}`" :model-value="Boolean(api.autoUpdate)" :class="$style.checkbox" :label="$t('user_api__auto_update')" @update:model-value="handleChangeAutoUpdate(api, $event)")
     div(v-else :class="$style.content")
-      div(:class="$style.noitem") {{ $t('user_api__noitem') }}
+      div(role="status" :class="$style.noitem") {{ importing ? updateSummaryText : $t('user_api__noitem') }}
     div(:class="$style.note")
       p(:class="[$style.ruleLink]")
         | {{ $t('user_api__readme') }}
         span.hover.underline(aria-label="https://lxmusic.toside.cn/desktop/custom-source" @click="handleOpenUrl('https://lyswhut.github.io/lx-music-doc/desktop/custom-source')") FAQ
       p {{ $t('user_api__note') }}
     div(:class="$style.footer")
-      base-btn(:class="$style.footerBtn" @click="isShowOnlineImportModal = true") {{ $t('user_api__btn_import_online') }}
-      base-btn(:class="$style.footerBtn" @click="handleImport") {{ $t('user_api__btn_import') }}
+      base-btn(:class="$style.footerBtn" :disabled="importDisabled" @click="isShowOnlineImportModal = true") {{ $t('user_api__btn_import_online') }}
+      base-btn(:class="$style.footerBtn" :disabled="importDisabled" @click="handleImport") {{ $t('user_api__btn_import') }}
     UserApiOnlineImportModal(v-model:show="isShowOnlineImportModal" @import="importUserApi")
 </template>
 
@@ -144,14 +144,20 @@ export default {
       expandedIds,
       updatingIds,
       isUpdatingAll,
+      importing: ref(false),
       updateStatuses,
       updateSummary,
     }
   },
   computed: {
+    importDisabled() {
+      return this.importing || this.isUpdatingAll || Object.keys(this.updatingIds).length > 0
+    },
     updateSummaryText() {
+      if (this.importing) return this.$t('user_api__importing')
       if (!this.updateSummary) return ''
-      return this.$t('user_api__update_all_summary', this.updateSummary)
+      const key = 'added' in this.updateSummary ? 'user_api__import_summary' : 'user_api__update_all_summary'
+      return this.$t(key, this.updateSummary)
     },
   },
   watch: {
@@ -200,11 +206,39 @@ export default {
       updateSetting({ 'common.apiBackupSources': ids })
     },
     async importUserApi(payload) {
-      return importUserApi(payload).then(({ apiList }) => {
+      if (this.importDisabled) return
+      this.importing = true
+      this.updateSummary = null
+      try {
+        const entries = []
+        let unreadable = 0
+        let readError
+        if (Array.isArray(payload)) {
+          for (const path of payload) {
+            try {
+              entries.push({ script: (await readFile(path)).toString() })
+            } catch (error) {
+              unreadable++
+              readError ||= error.message
+            }
+          }
+        } else entries.push(payload)
+        const { apiList, summary, updatedIds } = await importUserApi(entries)
         userApi.list = apiList
-      }).catch((err) => {
+        if (updatedIds.length) {
+          for (const id of updatedIds) userApiHealth.reset(id)
+          this.updateStatuses = Object.fromEntries(Object.entries(this.updateStatuses).filter(([id]) => !updatedIds.includes(id)))
+        }
+        summary.failed += unreadable
+        this.updateSummary = summary
+        if (summary.failed) {
+          void dialog([this.$t('user_api__import_summary', summary), readError || summary.firstError].join('\n'))
+        }
+      } catch (err) {
         void dialog(this.$t('user_api_import__failed', { message: err.message }))
-      })
+      } finally {
+        this.importing = false
+      }
     },
     startEditUrl(api) {
       this.expandedIds = { ...this.expandedIds, [api.id]: true }
@@ -266,7 +300,7 @@ export default {
       })
     },
     async handleUpdateOne(api) {
-      if (this.updatingIds[api.id] || this.isUpdatingAll) return
+      if (this.importing || this.updatingIds[api.id] || this.isUpdatingAll) return
       if (!api.sourceUrl?.trim()) {
         this.startEditUrl(api)
         this.updateStatuses = {
@@ -288,7 +322,7 @@ export default {
       }
     },
     async handleRollbackOne(api) {
-      if (this.updatingIds[api.id] || this.isUpdatingAll) return
+      if (this.importing || this.updatingIds[api.id] || this.isUpdatingAll) return
       this.updatingIds = { ...this.updatingIds, [api.id]: true }
       try {
         const result = await rollbackUserApiScript(api.id)
@@ -311,7 +345,7 @@ export default {
       }
     },
     async handleUpdateAll() {
-      if (this.isUpdatingAll || !this.apiList.length) return
+      if (this.importDisabled || !this.apiList.length) return
       this.isUpdatingAll = true
       const nextUpdating = { ...this.updatingIds }
       for (const api of this.apiList) nextUpdating[api.id] = true
@@ -329,27 +363,17 @@ export default {
         this.isUpdatingAll = false
       }
     },
-    handleImport() {
-      if (this.userApi.list.length > 20) {
-        this.$dialog({
-          message: this.$t('user_api__max_tip'),
-          confirmButtonText: this.$t('ok'),
-        })
-        return
-      }
-      void showSelectDialog({
+    async handleImport() {
+      if (this.importDisabled) return
+      const result = await showSelectDialog({
         title: this.$t('user_api__import_file'),
-        properties: ['openFile'],
+        properties: ['openFile', 'multiSelections'],
         filters: [
-          { name: 'LX API File', extensions: ['js'] },
+          { name: 'LX API File', extensions: ['js', 'mjs'] },
           { name: 'All Files', extensions: ['*'] },
         ],
-      }).then(async result => {
-        if (result.canceled) return
-        return readFile(result.filePaths[0]).then(async data => {
-          return this.importUserApi(data.toString())
-        })
       })
+      if (!result.canceled && result.filePaths.length) await this.importUserApi(result.filePaths)
     },
     async handleRemove(index) {
       const api = this.apiList[index]

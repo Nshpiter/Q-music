@@ -126,12 +126,15 @@ export default class FontPlayer {
     this.fonts = []
     // let lineText = ''
     let lrcShadowContent
+    let lastEnd = 0
     for (const font of fonts) {
       const timing = font.match(timeRxp)
       if (!timing) return this._handleLineParse()
       const text = font.slice(timing[0].length)
-      const startTime = Number(timing[1])
+      let startTime = Number(timing[1])
       const time = Number(timing[2])
+      if (this.fonts.length && startTime === 0 && time === 0) startTime = lastEnd
+      lastEnd = Math.max(lastEnd, startTime + time)
       const dom = document.createElement('span')
       dom.textContent = text
       const animation = createAnimation(dom, startTime, time, this.isVertical, this.wordMotion)

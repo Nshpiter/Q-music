@@ -12,6 +12,12 @@ export const sendDesktopLyricInfo = (info: LX.DesktopLyric.WinMainActions) => {
 
 const listeners: Array<(event: LX.DesktopLyric.LyricActions) => void> = []
 
+const showPausedPosition = (time: number) => {
+  setIsPlay(false)
+  if (Number.isFinite(time) && time >= 0) play(time)
+  pause()
+}
+
 const handleDesktopLyricMessage = (event: LX.DesktopLyric.LyricActions) => {
   switch (event.action) {
     case 'set_info':
@@ -31,7 +37,7 @@ const handleDesktopLyricMessage = (event: LX.DesktopLyric.LyricActions) => {
         setImmediate(() => {
           getStatus()
         })
-      }
+      } else showPausedPosition(event.data.played_time)
       break
     case 'set_cover':
       setMusicInfo({ pic: event.data })
@@ -44,9 +50,10 @@ const handleDesktopLyricMessage = (event: LX.DesktopLyric.LyricActions) => {
       setLyric()
       break
     case 'set_status':
-      setIsPlay(event.data.isPlay)
-      if (event.data.isPlay) play(event.data.played_time)
-      else pause()
+      if (event.data.isPlay) {
+        setIsPlay(true)
+        play(event.data.played_time)
+      } else showPausedPosition(event.data.played_time)
       break
     case 'set_offset':
       setLyricOffset(event.data)

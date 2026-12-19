@@ -59,8 +59,8 @@ const parseTools = {
   rxps: {
     info: /^{"/,
     lineTime: /^\[(\d+),\d+\]/,
-    wordTime: /\(\d+,\d+,\d+\)/,
-    wordTimeAll: /(\(\d+,\d+,\d+\))/g,
+    wordTime: /\(-?\d+,-?\d+,\d+\)/,
+    wordTimeAll: /(\(-?\d+,-?\d+,\d+\))/g,
   },
   msFormat(timeMs) {
     if (Number.isNaN(timeMs)) return ''
@@ -94,15 +94,30 @@ const parseTools = {
 
       lrcLines.push(`${startTimeStr}${words.replace(this.rxps.wordTimeAll, '')}`)
 
-      let times = words.match(this.rxps.wordTimeAll)
-      if (!times) continue
-      times = times.map(time => {
-        const result = /\((\d+),(\d+),\d+\)/.exec(time)
-        return `<${Math.max(parseInt(result[1]) - startMsTime, 0)},${result[2]}>`
-      })
-      const wordArr = words.split(this.rxps.wordTime)
-      wordArr.shift()
-      const newWords = times.map((time, index) => `${time}${wordArr[index]}`).join('')
+      let newWords = ''
+      let lastEnd = 0
+      let at = 0
+      let hasTag = false
+      for (const tag of words.matchAll(/\((-?\d+),(-?\d+),\d+\)/g)) {
+        if (!hasTag && tag.index > 0) {
+          const leading = words.slice(0, tag.index)
+          if (leading) newWords += `<0,0>${leading}`
+        } else if (hasTag) {
+          newWords += words.slice(at, tag.index)
+        }
+        const rawStart = parseInt(tag[1])
+        const rawDur = parseInt(tag[2])
+        const relStart = rawStart === 0 && rawDur === 0 && hasTag ? lastEnd : Math.max(rawStart - startMsTime, 0)
+        const dur = rawStart > 0 && rawStart < startMsTime && rawStart + rawDur > startMsTime
+          ? rawStart + rawDur - startMsTime
+          : Math.max(rawDur, 0)
+        newWords += `<${relStart},${dur}>`
+        lastEnd = Math.max(lastEnd, relStart + dur)
+        at = tag.index + tag[0].length
+        hasTag = true
+      }
+      if (!hasTag) continue
+      newWords += words.slice(at)
       lxlrcLines.push(`${startTimeStr}${newWords}`)
     }
     return {

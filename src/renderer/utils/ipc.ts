@@ -57,19 +57,22 @@ export const getOtherSourceCount = async() => {
   return rendererInvoke<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_other_source_count)
 }
 
-export type MusicAccountProvider = 'tx' | 'wy' | 'kg'
+export type MusicAccountProvider = 'tx' | 'wy' | 'kg' | 'bi'
 export type MusicAccountConnectionState = 'connected' | 'expired' | 'disconnected' | 'unavailable'
 export interface MusicAccountProfile {
   state: MusicAccountConnectionState
   displayName: string
   avatar: string
   accountHint: string
+  vipLabel?: string
+  isVip?: boolean
   hasSession: boolean
 }
 export interface MusicAccountStatus {
   tx: boolean
   wy: boolean
   kg: boolean
+  bi: boolean
   accounts: Record<MusicAccountProvider, MusicAccountProfile>
 }
 export interface MusicAccountLoginResult {
@@ -191,6 +194,7 @@ export const reportMusicAccountPlayback = async(request: MusicAccountPlaybackRep
 export const getQQDailyKeyStatus = async(verify = false) => rendererInvoke<{ verify?: boolean }, QQDailyKeyStatus>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_status, { verify })
 export const saveQQDailyApiKey = async(apiKey: string) => rendererInvoke<string, QQDailyKeySaveResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_save, apiKey)
 export const openQQDailyKeyPage = async() => rendererInvoke<QQDailyKeySaveResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_daily_key_page)
+export const getBilibiliResource = async(url: string) => rendererInvoke<string, Record<string, any> | null>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_bilibili_resource, url)
 
 export interface CloudConfigInput {
   provider: 's3' | 'webdav'
@@ -304,8 +308,8 @@ export const onUpdateNotAvailable = (listener: LX.IpcRendererEventListenerParams
 }
 
 
-export const importUserApi = async(params: string | LX.UserApi.ImportUserApiParams) => {
-  return rendererInvoke<string | LX.UserApi.ImportUserApiParams, LX.UserApi.ImportUserApi>(WIN_MAIN_RENDERER_EVENT_NAME.import_user_api, params)
+export const importUserApi = async(params: LX.UserApi.ImportUserApiInput) => {
+  return rendererInvoke<LX.UserApi.ImportUserApiInput, LX.UserApi.ImportUserApiResult>(WIN_MAIN_RENDERER_EVENT_NAME.import_user_api, params)
 }
 export const replaceUserApiScript = async(params: LX.UserApi.UserApiReplaceScriptParams) => {
   return rendererInvoke<LX.UserApi.UserApiReplaceScriptParams, LX.UserApi.UserApiReplaceScriptResult>(WIN_MAIN_RENDERER_EVENT_NAME.replace_user_api_script, params)

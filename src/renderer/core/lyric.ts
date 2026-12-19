@@ -11,6 +11,22 @@ const getCurrentTime = () => {
   return getPlayerCurrentTime() * 1000
 }
 
+const getWordLyric = () => {
+  const { lrc, lxlrc } = musicInfo
+  if (!appSetting['playDetail.isWordLyric'] || !lxlrc || !/<\d+,\d+>/.test(lxlrc)) return ''
+  if (!lrc) return lxlrc
+
+  // 部分 QRC/YRC 及旧缓存只保留了有逐字时间的行。时间戳和正文都相同时补回缺失的整句。
+  const timed = new Map<string, string>()
+  for (const line of lxlrc.split(/\r?\n/)) {
+    if (/<\d+,\d+>/.test(line)) timed.set(line.replace(/<\d+,\d+>/g, '').trim(), line)
+  }
+  const lines = lrc.split(/\r?\n/)
+  const plain = new Set(lines.map(line => line.trim()))
+  for (const key of timed.keys()) if (!plain.has(key)) return lxlrc
+  return lines.map(line => timed.get(line.trim()) ?? line).join('\n')
+}
+
 let lrc: Lyric
 let desktopLyricPort: Electron.IpcRendererEvent['ports'][0] | null = null
 const analyserTools: {
@@ -46,23 +62,7 @@ export const sendDesktopLyricInfo = (info: LX.DesktopLyric.LyricActions, transfe
 const handleDesktopLyricMessage = (action: LX.DesktopLyric.WinMainActions) => {
   switch (action) {
     case 'get_info':
-      sendDesktopLyricInfo({
-        action: 'set_info',
-        data: {
-          id: musicInfo.id,
-          singer: musicInfo.singer,
-          name: musicInfo.name,
-          album: musicInfo.album,
-          lrc: musicInfo.lrc,
-          tlrc: musicInfo.tlrc,
-          rlrc: musicInfo.rlrc,
-          lxlrc: musicInfo.lxlrc,
-          pic: musicInfo.pic,
-          isPlay: isPlay.value,
-          line: lyric.line,
-          played_time: getCurrentTime(),
-        },
-      })
+      sendInfo()
       break
     case 'get_status':
       sendDesktopLyricInfo({
@@ -165,27 +165,30 @@ export const setLyric = () => {
     if (appSetting['player.isShowLyricTranslation'] && musicInfo.tlrc) extendedLyrics.push(musicInfo.tlrc)
     if (appSetting['player.isSwapLyricTranslationAndRoma']) extendedLyrics.reverse()
 
-    lrc.setLyric(
-      musicInfo.lxlrc || musicInfo.lrc,
-      extendedLyrics,
-    )
+    const lxlrc = getWordLyric()
+    lrc.setLyric(lxlrc || musicInfo.lrc, extendedLyrics)
     sendDesktopLyricInfo({
       action: 'set_lyric',
       data: {
         lrc: musicInfo.lrc,
         tlrc: musicInfo.tlrc,
         rlrc: musicInfo.rlrc,
-        lxlrc: musicInfo.lxlrc,
+        lxlrc,
       },
     })
   }
 
   if (isPlay.value) {
+    const id = musicInfo.id
     setTimeout(() => {
+      if (!isPlay.value || musicInfo.id !== id) return
       const time = getCurrentTime()
       sendDesktopLyricInfo({ action: 'set_play', data: time })
       lrc.play(time)
     })
+  } else if (musicInfo.lrc) {
+    const time = getCurrentTime()
+    if (time > 0) seek(time / 1000)
   }
 }
 
@@ -215,7 +218,10 @@ export const seek = (seconds: number) => {
   if (!musicInfo.lrc) return
   const time = seconds * 1000
   lrc.play(time)
-  if (!isPlay.value) lrc.pause()
+  if (!isPlay.value) {
+    lrc.pause()
+    sendDesktopLyricInfo({ action: 'set_status', data: { isPlay: false, line: lyric.line, played_time: time } })
+  }
 }
 
 export const pause = () => {
@@ -241,7 +247,7 @@ export const sendInfo = () => {
       lrc: musicInfo.lrc,
       tlrc: musicInfo.tlrc,
       rlrc: musicInfo.rlrc,
-      lxlrc: musicInfo.lxlrc,
+      lxlrc: getWordLyric(),
       pic: musicInfo.pic,
       isPlay: isPlay.value,
       line: lyric.line,

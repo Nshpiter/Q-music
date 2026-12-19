@@ -14,8 +14,8 @@ const parseTools = {
     info: /^{"/,
     lineTime: /^\[(\d+),\d+\]/,
     lineTime2: /^\[([\d:.]+)\]/,
-    wordTime: /\(\d+,\d+\)/,
-    wordTimeAll: /(\(\d+,\d+\))/g,
+    wordTime: /\(-?\d+,-?\d+\)/,
+    wordTimeAll: /(\(-?\d+,-?\d+\))/g,
     timeLabelFixRxp: /(?:\.0+|0+)$/,
   },
   msFormat(timeMs) {
@@ -59,15 +59,24 @@ const parseTools = {
 
       lrcLines.push(`${startTimeStr}${words.replace(this.rxps.wordTimeAll, '')}`)
 
-      let times = words.match(this.rxps.wordTimeAll)
-      if (!times) continue
-      times = times.map(time => {
-        const result = /\((\d+),(\d+)\)/.exec(time)
-        return `<${Math.max(parseInt(result[1]) - startMsTime, 0)},${result[2]}>`
-      })
-      const wordArr = words.split(this.rxps.wordTime)
-      const newWords = times.map((time, index) => `${time}${wordArr[index]}`).join('')
-      lxlrcLines.push(`${startTimeStr}${newWords}`)
+      let at = 0
+      let newWords = ''
+      let lastEnd = 0
+      for (const tag of words.matchAll(/\((-?\d+),(-?\d+)\)/g)) {
+        const word = words.slice(at, tag.index)
+        const rawStart = parseInt(tag[1])
+        const rawDur = parseInt(tag[2])
+        const relStart = rawStart === 0 && rawDur === 0 && newWords ? lastEnd : Math.max(rawStart - startMsTime, 0)
+        const dur = rawStart > 0 && rawStart < startMsTime && rawStart + rawDur > startMsTime
+          ? rawStart + rawDur - startMsTime
+          : Math.max(rawDur, 0)
+        newWords += `<${relStart},${dur}>${word}`
+        lastEnd = Math.max(lastEnd, relStart + dur)
+        at = tag.index + tag[0].length
+      }
+      if (!newWords) continue
+      const tail = words.slice(at)
+      lxlrcLines.push(`${startTimeStr}${newWords}${tail ? `<${lastEnd},0>${tail}` : ''}`)
     }
     return {
       lyric: lrcLines.join('\n'),

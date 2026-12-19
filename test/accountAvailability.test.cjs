@@ -69,7 +69,7 @@ function harness(provider, mode) {
     electron: { session: { fromPartition: name => name.endsWith(provider === 'wy' ? 'netease' : 'qq') ? session : emptySession }, safeStorage: {}, shell: {} },
     '@main/utils': { getProxy: () => null }, '@main/utils/store': () => ({}), '@main/utils/navigationPolicy': {},
     'node:crypto': crypto, '@common/utils/qqCredentials': load('common/utils/qqCredentials.ts', {}),
-    '@common/utils/qqPlaylist': load('common/utils/qqPlaylist.ts', {}), '@common/utils/qqSign': {}, './officialAccountLogin': {}, './accountLoginNavigation': {}, './accountLoginLayout': {}, './kugouAccount': { readKugouSession: () => null },
+    '@common/utils/qqPlaylist': load('common/utils/qqPlaylist.ts', {}), '@common/utils/qqSign': {}, './officialAccountLogin': {}, './accountLoginNavigation': {}, './accountLoginLayout': {}, './kugouAccount': { readKugouSession: () => null }, './bilibiliAccount': { readBilibiliSession: () => null, inspectBilibiliAccount: async() => ({ state: 'disconnected', displayName: '', avatar: '', accountHint: '', vipLabel: '', isVip: false, hasSession: false }) },
   }, { AbortSignal: { timeout: ms => { timeouts.push(ms); const c = new AbortController(); setImmediate(() => c.abort()); return c.signal } } })
   return { api, calls, cookie, timeouts }
 }

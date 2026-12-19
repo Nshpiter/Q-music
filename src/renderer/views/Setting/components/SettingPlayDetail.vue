@@ -31,12 +31,21 @@ dd
     base-checkbox(id="setting_play_detail_lyric_delayScroll" :model-value="appSetting['playDetail.isDelayScroll']" :label="$t('setting__play_detail_lyric_delay_scroll')" @update:model-value="updateSetting({ 'playDetail.isDelayScroll': $event })")
   .gap-top
     base-checkbox(id="setting_play_detail_lyric_progress_enable" :model-value="appSetting['playDetail.isShowLyricProgressSetting']" :label="$t('setting__play_detail_lyric_progress')" @update:model-value="updateSetting({'playDetail.isShowLyricProgressSetting': $event})")
+  .gap-top
+    h3#play_detail_word_lyric {{ $t('play_detail_word_lyric_mode') }}
+    div
+      base-checkbox.gap-left(id="setting_play_detail_word_lyric_word" :model-value="appSetting['playDetail.isWordLyric']" need :value="true" :label="$t('play_detail_word_lyric_word')" @update:model-value="updateSetting({ 'playDetail.isWordLyric': $event })")
+      base-checkbox.gap-left(id="setting_play_detail_word_lyric_line" :model-value="appSetting['playDetail.isWordLyric']" need :value="false" :label="$t('play_detail_word_lyric_line')" @update:model-value="updateSetting({ 'playDetail.isWordLyric': $event })")
 
 dd
   h3#play_detail_layout {{ $t('setting__play_detail_layout') }}
   div
     base-checkbox.gap-left(id="setting_play_detail_layout_classic" :model-value="appSetting['playDetail.style.layout']" need value="classic" :label="$t('setting__play_detail_layout_classic')" @update:model-value="updateSetting({ 'playDetail.style.layout': $event })")
     base-checkbox.gap-left(id="setting_play_detail_layout_immersive" :model-value="appSetting['playDetail.style.layout']" need value="immersive" :label="$t('setting__play_detail_layout_immersive')" @update:model-value="updateSetting({ 'playDetail.style.layout': $event })")
+  div.gap-top(v-if="appSetting['playDetail.style.layout'] == 'immersive'" :class="$style.rangeRow")
+    label(for="immersive_bg_blur") {{ $t('play_detail_immersive_bg_blur') }}
+    input#immersive_bg_blur(type="range" min="0" max="100" step="5" :value="appSetting['playDetail.immersiveBgBlur']" @input="updateSetting({ 'playDetail.immersiveBgBlur': Number($event.target.value) })")
+    span(:class="$style.rangeVal") {{ appSetting['playDetail.immersiveBgBlur'] }}%
 
 dd
   h3#play_detail_video {{ $t('detail_video') }}

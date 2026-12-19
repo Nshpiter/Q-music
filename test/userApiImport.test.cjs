@@ -13,6 +13,82 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, source), '
 }).outputText, sandbox)
 const { createUserApiImporter, normalizeUserApiUrl, runUserApiUpdates } = sandbox.exports
 const script = '/** @name fixture */'
+const makeSource = (name, version, author = '甲') => ({
+  script: ['/**', ' * @name ' + name, ' * @author ' + author, ' * @version ' + version, ' */', 'throw Error("must not execute")'].join('\n'),
+})
+
+function importFixture(list = []) {
+  const writes = []
+  const options = {
+    getInstalled: () => list,
+    readScript: async id => list.find(item => item.id === id).script,
+    async add(script, sourceUrl) {
+      writes.push(['add', script, sourceUrl])
+      list.push({ id: String(list.length), ...sandbox.exports.parseUserApiScriptMeta(script), script })
+    },
+    async replace(id, script, sourceUrl) {
+      writes.push([id, script, sourceUrl])
+      Object.assign(list.find(item => item.id === id), sandbox.exports.parseUserApiScriptMeta(script), { script })
+    },
+  }
+  return { writes, run: async entries => sandbox.exports.runUserApiImports({ ...options, entries }) }
+}
+
+test('导入同名音源按版本排序，只写入最高有效版本，作者不同则保留', async() => {
+  const newest = makeSource('示例', 'v1.10.0')
+  const other = makeSource('示例', '1', '乙')
+  const invalid = makeSource('示例', '2.0')
+  invalid.script += '\nconst ='
+  for (const order of [[makeSource('示例', '1.9'), newest], [newest, makeSource('示例', '1.9')]]) {
+    const h = importFixture()
+    const result = await h.run([...order, invalid, newest, other])
+    assert.deepEqual(h.writes.map(item => item[1]), [newest.script, other.script])
+    assert.deepEqual([result.added, result.updated, result.skipped, result.failed], [2, 0, 2, 1])
+    assert.match(result.firstError, /语法/)
+    assert.equal((await h.run([newest, other])).skipped, 2)
+  }
+})
+
+test('非标准版本不阻挡同批明确版本，但不会被静默覆盖', async() => {
+  const unknown = makeSource('示例', '秋季版')
+  const explicit = makeSource('示例', 'v2')
+  for (const entries of [[unknown, explicit], [explicit, unknown]]) {
+    const h = importFixture()
+    assert.equal((await h.run(entries)).skipped, 1)
+    assert.equal(h.writes[0][1], explicit.script)
+  }
+  const installed = importFixture()
+  await installed.run([unknown])
+  assert.equal((await installed.run([explicit])).skipped, 1)
+  assert.equal(installed.writes.length, 1)
+})
+
+test('列表已满时仍可原位升级，稳定版优先，同版和降级跳过，原始排序与设置保留', async() => {
+  const list = Array.from({ length: 20 }, (_, i) => ({ id: 'id' + i, name: '源' + i, author: '甲', version: '1.0.0-rc.2', autoUpdate: true }))
+  const h = importFixture(list)
+  const update = { ...makeSource('源8', '1.0.0'), sourceUrl: ' https://example.test/test.js ' }
+  const result = await h.run([makeSource('新源', '1'), makeSource('源8', '1.0.0-rc.11'), update])
+  assert.deepEqual([result.added, result.updated, result.skipped, result.failed], [0, 1, 1, 1])
+  assert.deepEqual(h.writes, [['id8', update.script, update.sourceUrl.trim()]])
+  assert.equal(list[8].autoUpdate, true)
+  for (const version of ['1', 'v1.0+build', '0.9.9', '1.0.0-rc.12', '未知']) {
+    assert.equal((await h.run([makeSource('源8', version)])).skipped, 1)
+  }
+})
+
+test('还原被截短的旧名称，无名脚本只跳过相同内容，并发导入只新增一次', async() => {
+  const prefix = 'A'.repeat(24)
+  const original = makeSource(prefix + '1', '1')
+  const h = importFixture([{ id: 'old', name: prefix + '...', version: '1', author: '甲', ...original }])
+  const entry = makeSource(prefix + '2', '2')
+  const results = await Promise.all([h.run([entry]), h.run([entry])])
+  assert.deepEqual(results.map(r => [r.added, r.skipped]), [[1, 0], [0, 1]])
+  assert.equal((await h.run([makeSource(prefix + '1', '2')])).updated, 1)
+  const unnamed = { script: '/** no name */\nvoid 0' }
+  const generated = importFixture([{ id: 'auto', name: 'user_api_2026', ...unnamed }])
+  assert.equal((await generated.run([unnamed, { script: unnamed.script + ';' }])).added, 1)
+})
+
 const deferred = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej }); return { promise, resolve, reject } }
 
 test('更新提示按发起源 ID 替换，下载失败保留之前的地址', async() => {
