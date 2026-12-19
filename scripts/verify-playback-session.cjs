@@ -74,11 +74,15 @@ test('安卓插队替换待预载曲目，旧请求迟到不会阻塞新队首�
   let next = { musicInfo: { id: 'original', source: 'kw', meta: {} } }
   let finishOriginal
   const urls = []
+  const { getPlaybackTarget } = loadAndroid('src/core/player/player.ts', {
+    '@/store/setting/state': { default: { setting: { 'player.autoSourceFallback': true } } },
+    '@/utils/tools': { debounceBackgroundTimer: () => () => {} },
+  }, { AbortController })
   const init = loadAndroid('src/core/init/player/preloadNextMusic.ts', {
-    '@/core/player/player': { getNextPlayMusicInfo: async() => next },
+    '@/core/player/player': { getNextPlayMusicInfo: async() => next, getPlaybackTarget },
     '@/store/player/state': { default: state },
-    '@/core/music': { getMusicUrl: async({ musicInfo }) => {
-      urls.push(musicInfo.id)
+    '@/core/music': { getMusicUrl: async({ musicInfo, originalMusicInfo, allowToggleSource }) => {
+      urls.push([musicInfo.id, originalMusicInfo?.id, allowToggleSource])
       if (musicInfo.id === 'original') await new Promise(resolve => { finishOriginal = resolve })
       return musicInfo.id
     } },
@@ -91,13 +95,13 @@ test('安卓插队替换待预载曲目，旧请求迟到不会阻塞新队首�
     await new Promise(resolve => setImmediate(resolve))
   }
   await tick()
-  next = { tempId: 1, musicInfo: { id: 'inserted', source: 'kw', meta: {} } }
+  next = { tempId: 1, musicInfo: { id: 'inserted', source: 'kw', meta: { toggleMusicInfo: { id: 'selected', source: 'wy' } } } }
   events.emit('playTempPlayListChanged', [next])
   await tick()
   finishOriginal()
   events.emit('playTempPlayListChanged', [next, { tempId: 2 }])
   await tick()
-  assert.deepEqual(urls, ['original', 'inserted'])
+  assert.deepEqual(urls, [['original', undefined, true], ['selected', 'inserted', true]])
 })
 test('重复插播保留独立历史；回听后的新选择截断旧前进路线；历史有界', () => {
   const session = new PlaybackSession()

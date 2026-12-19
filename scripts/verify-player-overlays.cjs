@@ -53,6 +53,51 @@ function loadTracks(file, deps = {}) {
 const trackSearch = loadTracks('src/utils/filterTracks.ts')
 const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...[].concat(node.props?.children ?? []).flatMap(nodes)]
 
+test('音质面板允许从官方或备用重试当前平台，切歌后旧候选不能被选中', async () => {
+  const first = { source: 'tx', id: 'tx_1', meta: {} }
+  const selected = []
+  const player = { isPlayPending: false, playMusicInfo: { musicInfo: first } }
+  const info = { id: first.id, resolvedSource: 'tx', isOfficialRoute: true }
+  const settings = { 'common.apiSource': 'user_api_main', 'common.apiBackupSources': ['user_api_b'], 'player.playQuality': '128k' }
+  const h = harness('src/screens/PlayDetail/components/SettingPopup/settings/SettingPlayQuality.tsx', {
+    '@/components/common/Icon': { Icon: 'Icon' }, '@/components/SourceLogo': 'SourceLogo',
+    '@/components/common/Text': 'Text', '@/components/common/Button': 'Button',
+    '@/core/player/player': { setPlaybackSource: value => selected.push(value) },
+    '@/core/music/utils': {
+      getPlayQualityCandidates: quality => [quality], TRY_QUALITYS_LIST: [],
+      isCustomApiSource: id => id.startsWith('user_api'),
+      getOtherSource: async() => [{ id: 'wy_1', source: 'wy', meta: {} }],
+    },
+    '@/lang': { useI18n: () => key => key },
+    '@/store/player/hook': { usePlayMusicInfo: () => player.playMusicInfo, usePlayerMusicInfo: () => info },
+    '@/store/player/state': player,
+    '@/store/setting/hook': { useSettingValue: key => settings[key] },
+    '@/store/theme/hook': { useTheme: () => ({}) },
+    '@/store/userApi': { useStatus: () => ({}), useUserApiList: () => [] },
+    '../../PlaybackQualityBadge': { getQualityLabel: () => '128k' },
+  })
+  const chips = () => nodes(h.render()).filter(node => node.type === 'Button' && node.key.includes('_'))
+  chips()[0].props.onPress()
+  assert.deepEqual(selected, [null])
+  player.isPlayPending = true
+  chips()[0].props.onPress()
+  player.isPlayPending = false
+  info.isOfficialRoute = false
+  info.apiSourceId = 'user_api_main'
+  chips()[0].props.onPress()
+  assert.equal(selected.length, 1)
+  info.apiSourceId = 'user_api_b'
+  chips()[0].props.onPress()
+  assert.deepEqual(selected, [null, null])
+  await new Promise(resolve => setImmediate(resolve))
+  const previous = chips()[1]
+  assert.equal(previous.key, 'wy_wy_1')
+  player.playMusicInfo.musicInfo = { ...first, id: 'tx_2' }
+  previous.props.onPress()
+  assert.equal(selected.length, 2)
+  assert.deepEqual(chips().map(item => item.key), ['tx_tx_2'])
+})
+
 test('重复进入评论页、切歌或刷新时，只接受当前请求，分页保留当前曲目', async () => {
   const pending = [], totals = []
   const h = harness('src/screens/Comment/CommentPage.tsx', {

@@ -44,6 +44,56 @@ function harness(t) {
   const event = (id, action, data) => runtime.handleUserApiRuntimeEvent({ runtimeId: nativeIds.get(id), action, data })
   return { runtime, event, created, sent, http, destroyed, nativeIds, state, setting }
 }
+test('Android 主备选择原子更新，过期通知不能覆盖当前源，热更新失败可恢复', async() => {
+  const frames = [], updates = [], changes = []
+  const setting = { 'common.apiSource': primary, 'common.apiBackupSources': [backup, unused] }
+  const state_event = new EventEmitter()
+  state_event.apiSourceUpdated = id => updates.push(id)
+  const lx = { apiInitPromise: [Promise.resolve(false), true] }
+  let emit
+  const apis = { setUserApi: async() => {}, setUserApiStatus() {}, setUserApiList() {} }
+  const deps = {
+    './common': { updateSetting: patch => {
+      Object.assign(setting, patch)
+      changes.push(structuredClone(patch))
+    } },
+    './userApi': apis, '@/core/userApi': apis,
+    '@/store/setting/state': { setting },
+    '@/utils/nativeModules/userApi': { onScriptAction: fn => { emit = fn } },
+    '@/core/userApiRuntime': { handleUserApiRuntimeEvent: () => true },
+    '@/utils/data': { getUserApiList: async() => [] },
+  }
+  const load = file => {
+    const context = {
+      exports: {}, global: { lx, state_event }, require: id => deps[id],
+      requestAnimationFrame: fn => frames.push(fn),
+    }
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/core', file), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    }).outputText, context)
+    return context.exports
+  }
+  const { setApiSource } = load('apiSource.ts')
+  await load('init/userApi/index.ts').default(setting)
+  setApiSource(backup)
+  assert.deepEqual(changes, [{ 'common.apiSource': backup, 'common.apiBackupSources': [unused] }])
+  setApiSource(primary)
+  frames.forEach(fn => fn())
+  assert.deepEqual(updates, [primary])
+  const notify = (id, status) => emit({ action: 'init', data: { info: info(id), status } })
+  notify(backup, false)
+  assert.equal(lx.apiInitPromise[1], false)
+  notify(primary, true)
+  assert.equal(await lx.apiInitPromise[0], true)
+  assert.equal(lx.qualityList.tx[0], '128k')
+  notify(primary, false)
+  assert.equal(await lx.apiInitPromise[0], false)
+  assert.equal(lx.qualityList.tx, undefined)
+  assert.equal(lx.apis.tx, undefined)
+  notify(primary, true)
+  assert.equal(await lx.apiInitPromise[0], true)
+  assert.equal(typeof lx.apis.tx.getMusicUrl, 'function')
+})
 test('android initializes selected runtimes once and does not execute unselected imports', async t => {
   const h = harness(t)
   await h.runtime.loadUserApiRuntime(primary, true)

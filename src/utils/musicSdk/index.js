@@ -62,7 +62,7 @@ export const init = () => {
 }
 
 
-export const searchMusic = async({ name, singer, source: s, limit = 25 }) => {
+const searchTasks = ({ name, singer, source: s, limit = 25 }) => {
   const trimStr = str => typeof str == 'string' ? str.trim() : str
   const musicName = trimStr(name)
   const tasks = []
@@ -73,13 +73,46 @@ export const searchMusic = async({ name, singer, source: s, limit = 25 }) => {
     // 单个平台无响应时保留其他平台已返回的候选，早于整次换源搜索的截止时间。
     tasks.push(withMusicRequestTimeout(search, 8_000, 'find music timeout').catch(() => null))
   }
-  return (await Promise.all(tasks)).filter(result => Array.isArray(result?.list))
+  return tasks
 }
 
-export const findMusic = async(musicInfo) => {
-  const { name, singer, albumName, interval, source: s } = musicInfo
+const hasList = result => Array.isArray(result?.list)
+export const searchMusic = async query => (await Promise.all(searchTasks(query))).filter(hasList)
 
-  const lists = await searchMusic({ name, singer, source: s, limit: 25 })
+/** @param {{ onCandidates?: (items: any[]) => void }} [options] */
+export const findMusic = async(musicInfo, options = {}) => {
+  const { name, singer, source } = musicInfo
+  const query = { name, singer, source, limit: 25 }
+  if (!options.onCandidates) return matchMusic(musicInfo, await searchMusic(query))
+
+  // 自动回退先试一批已匹配歌曲；完整结果仍按平台顺序返回，供缓存和手选使用。
+  const tasks = searchTasks(query)
+  const results = []
+  let waiting = tasks.length
+  let delayed = false
+  let notified = false
+  const notify = () => {
+    if (!waiting || notified) return
+    const matched = matchMusic(musicInfo, results.filter(hasList))
+    if (!matched.length) return
+    notified = true
+    options.onCandidates(matched)
+  }
+  const complete = Promise.all(tasks.map(async(task, index) => {
+    results[index] = await task
+    waiting--
+    if (delayed && hasList(results[index])) notify()
+  }))
+  await withMusicRequestTimeout(complete, 1_000, 'initial candidate timeout').catch(() => {
+    delayed = true
+    notify()
+  })
+  await complete
+  return matchMusic(musicInfo, results.filter(hasList))
+}
+
+const matchMusic = (musicInfo, lists) => {
+  const { name, singer, albumName, interval } = musicInfo
 
   const singersRxp = /、|&|;|；|\/|,|，|\|/
   const sortSingle = singer => singersRxp.test(singer)

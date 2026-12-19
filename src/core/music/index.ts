@@ -43,6 +43,7 @@ export interface MusicPlayUrlResult {
 
 export const getMusicPlayUrlInfo = async({
   musicInfo,
+  originalMusicInfo,
   quality,
   isRefresh = false,
   onToggleSource,
@@ -51,6 +52,7 @@ export const getMusicPlayUrlInfo = async({
   signal,
 }: {
   musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
+  originalMusicInfo?: LX.Music.MusicInfoOnline
   isRefresh?: boolean
   quality?: LX.Quality
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
@@ -74,7 +76,7 @@ export const getMusicPlayUrlInfo = async({
       if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
       if (local) return local
     }
-    return getOnlineMusicPlayUrlInfo({ musicInfo, isRefresh, quality, onToggleSource, onSwitchBackup, allowToggleSource, signal })
+    return getOnlineMusicPlayUrlInfo({ musicInfo, originalMusicInfo, isRefresh, quality, onToggleSource, onSwitchBackup, allowToggleSource, signal })
   }
 }
 

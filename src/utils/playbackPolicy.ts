@@ -50,7 +50,7 @@ export const resolveWithSlowBackup = async<T>(options: {
   try {
     if (options.signal?.aborted) cancel()
     check()
-    // 主源很快失败时先走官方。只有主源还在等待时才提前启动备用，之后复用同一次取址。
+    // 主源慢时提前启动备用；主源明确失败时立即复用或启动备用，二者都失败才查官方。
     const delayedBackup = new Promise<T>((resolve, reject) => {
       rejectOnAbort = () => { reject(new Error(options.cancelledMessage)) }
       signal.addEventListener('abort', rejectOnAbort, { once: true })
@@ -58,7 +58,7 @@ export const resolveWithSlowBackup = async<T>(options: {
         if (signal.aborted) return
         void startBackup().then(resolve, error => {
           if (signal.aborted || (error as Error)?.message === options.cancelledMessage) reject(error)
-          // 备用失败时仍等待主源或官方完成。
+          // 提前启动的备用失败时仍等主源，不让失败抢先结束竞速。
         })
       }, 3500)
     })
@@ -72,11 +72,14 @@ export const resolveWithSlowBackup = async<T>(options: {
         clearTimeout(timer)
       }
       try {
+        return await startBackup()
+      } catch (backupError) {
+        check(backupError)
         const result = await options.official(signal)
         check()
         if (result) return result
-      } catch (error) { check(error) }
-      return startBackup()
+        throw backupError
+      }
     }
     const result = await Promise.race([preferred(), delayedBackup])
     check()
@@ -89,31 +92,109 @@ export const resolveWithSlowBackup = async<T>(options: {
   }
 }
 
-// 每档音质先尝试原平台，再尝试其他平台；候选只搜索一次，取消后不继续搜索或请求。
-export const resolveQualityFirst = async<T, C>(options: {
+// 对慢平台错峰取址，最多同时尝试两个平台。完整搜索结束前仍接收分批返回的候选。
+export const resolvePlaybackRoutes = async<C extends { id: string, source: string }, T>(options: {
+  initial: C[]
   quality: LX.Quality
   downgrade: boolean
   signal?: AbortSignal
   cancelledMessage: string
-  original: (quality: LX.Quality) => Promise<T>
-  alternatives: () => Promise<C[]>
-  fallback: (candidates: C[], quality: LX.Quality) => Promise<T>
+  rateLimitMessage: string
+  firstDelayMs: number
+  nextDelayMs?: number
+  search?: (emit: (items: C[]) => void, signal: AbortSignal) => Promise<C[]>
+  request: (item: C, quality: LX.Quality, signal: AbortSignal) => Promise<T>
 }): Promise<T> => {
   let candidates: C[] | undefined
   let lastError: unknown = new Error('music routes exhausted')
-  const check = (error?: unknown) => {
-    if (options.signal?.aborted === true || (error as Error | undefined)?.message == options.cancelledMessage) throw new Error(options.cancelledMessage)
-  }
-  for (const quality of playbackQualitySteps(options.quality, options.downgrade)) {
-    check()
-    try { return await options.original(quality) } catch (error) { check(error); lastError = error }
-    if (!candidates) {
-      check()
-      try { candidates = await options.alternatives() } catch (error) { check(error); candidates = []; lastError = error }
+  const cancelled = () => new Error(options.cancelledMessage)
+
+  // 只有这一档的所有候选都失败才会降档。后续档位复用完整搜索结果。
+  const resolveTier = async(quality: LX.Quality) => new Promise<T>((resolve, reject) => {
+    const controller = new AbortController()
+    const signal = controller.signal
+    const queue: C[] = []
+    const seen = new Set<string>()
+    let active = 0
+    let searching = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = () => {
+      clearTimeout(timer)
+      options.signal?.removeEventListener('abort', abort)
+      controller.abort()
     }
-    check()
-    if (!candidates.length) continue
-    try { return await options.fallback([...candidates], quality) } catch (error) { check(error); lastError = error }
+    const abort = () => { stop(); reject(cancelled()) }
+    const failed = (error: unknown) => {
+      if (signal.aborted) return
+      const message = (error as Error | null)?.message
+      if (message === options.cancelledMessage || message === options.rateLimitMessage) {
+        stop()
+        reject(error)
+        return
+      }
+      lastError = error
+      clearTimeout(timer)
+      timer = undefined
+      advance()
+    }
+    const enqueue = (items: C[]) => {
+      for (const item of items) {
+        const key = `${item.source}:${item.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        queue.push(item)
+      }
+    }
+    const advance = () => {
+      if (signal.aborted || timer != null || active >= 2) return
+      const item = queue.shift()
+      if (item) {
+        active++
+        const delay = item === options.initial[0] ? options.firstDelayMs : options.nextDelayMs ?? 1200
+        timer = setTimeout(() => { timer = undefined; advance() }, delay)
+        void options.request(item, quality, signal).then(result => {
+          if (signal.aborted) return
+          stop()
+          resolve(result)
+        }, error => { active--; failed(error) })
+        return
+      }
+      if (searching) return
+      if (options.search && !candidates) {
+        searching = true
+        const emit = (items: C[]) => {
+          if (signal.aborted) return
+          enqueue(items)
+          advance()
+        }
+        void options.search(emit, signal).then(items => {
+          searching = false
+          candidates = items
+          emit(items)
+        }, error => {
+          searching = false
+          candidates = []
+          failed(error)
+        })
+      } else if (!active) {
+        stop()
+        reject(lastError)
+      }
+    }
+    if (options.signal?.aborted) { abort(); return }
+    options.signal?.addEventListener('abort', abort, { once: true })
+    enqueue(options.initial)
+    if (candidates) enqueue(candidates)
+    advance()
+  })
+
+  for (const quality of playbackQualitySteps(options.quality, options.downgrade)) {
+    try {
+      return await resolveTier(quality)
+    } catch (error: any) {
+      if (options.signal?.aborted === true || error?.message == options.cancelledMessage || error?.message == options.rateLimitMessage) throw error
+      lastError = error
+    }
   }
   throw lastError
 }

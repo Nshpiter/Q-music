@@ -1,5 +1,5 @@
 import { addPlayedList, clearPlayedList } from '@/core/player/playedList'
-import { pause, playNext } from '@/core/player/player'
+import { pause, playNext, refreshPlaybackSource } from '@/core/player/player'
 import { setStatusText, setIsPlay } from '@/core/player/playStatus'
 // import { resetPlayerMusicInfo } from '@/core/player/playInfo'
 import { setStop } from '@/plugins/player'
@@ -47,6 +47,9 @@ export default async(setting: LX.AppSetting) => {
   }
 
   const handleConfigUpdated: typeof global.state_event.configUpdated = (keys, settings) => {
+    if (keys.includes('common.apiSource') || keys.includes('common.apiBackupSources') || keys.includes('common.apiPreferQuality')) {
+      refreshPlaybackSource(!keys.includes('common.apiSource') && !keys.includes('common.apiPreferQuality'))
+    }
     if (keys.includes('player.togglePlayMethod')) {
       const newValue = settings['player.togglePlayMethod']
       if (playerState.playedList.length) clearPlayedList()

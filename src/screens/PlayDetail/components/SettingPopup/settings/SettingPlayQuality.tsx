@@ -8,6 +8,7 @@ import { setPlaybackSource, setPlayQuality } from '@/core/player/player'
 import { getOtherSource, getPlayQualityCandidates, isCustomApiSource, TRY_QUALITYS_LIST } from '@/core/music/utils'
 import { useI18n } from '@/lang'
 import { usePlayMusicInfo, usePlayerMusicInfo } from '@/store/player/hook'
+import playerState from '@/store/player/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { useStatus, useUserApiList } from '@/store/userApi'
@@ -41,37 +42,38 @@ export default memo(() => {
     ? currentMusic
     : null
 
-  const [otherSources, setOtherSources] = useState<LX.Music.MusicInfoOnline[]>([])
+  const [matches, setMatches] = useState<{ track: LX.Music.MusicInfoOnline, items: LX.Music.MusicInfoOnline[] } | null>(null)
   const [loadingSources, setLoadingSources] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     if (!onlineMusic || onlineMusic.source === 'bi') {
-      setOtherSources([])
+      setMatches(null)
       setLoadingSources(false)
       return
     }
     setLoadingSources(true)
     void getOtherSource(onlineMusic).then(list => {
-      if (!cancelled) setOtherSources(list)
+      if (!cancelled) setMatches({ track: onlineMusic, items: list })
     }).catch(() => {
-      if (!cancelled) setOtherSources([])
+      if (!cancelled) setMatches(null)
     }).finally(() => {
       if (!cancelled) setLoadingSources(false)
     })
     return () => { cancelled = true }
   }, [onlineMusic])
 
+  const manualSelection = onlineMusic?.meta.toggleMusicInfo
   const sourceOptions = useMemo(() => {
     if (!onlineMusic || onlineMusic.source === 'bi') return []
-    const candidates = [onlineMusic, onlineMusic.meta.toggleMusicInfo ?? null, ...otherSources]
+    const candidates = [onlineMusic, manualSelection, ...(matches?.track === onlineMusic ? matches.items : [])]
     const seen = new Set<string>()
     return candidates.filter((item): item is LX.Music.MusicInfoOnline => {
       if (!item?.source || seen.has(item.source)) return false
       seen.add(item.source)
       return true
     })
-  }, [onlineMusic, otherSources])
+  }, [onlineMusic, manualSelection, matches])
 
   const requestedPlatform = onlineMusic ? (onlineMusic.meta.toggleMusicInfo?.source ?? onlineMusic.source) : null
   const resolvedPlatform = onlineMusic
@@ -165,7 +167,10 @@ export default memo(() => {
   }
 
   const handleSelectPlatform = (item: LX.Music.MusicInfoOnline) => {
-    if (!onlineMusic || item.source === resolvedPlatform) return
+    if (!onlineMusic || playerState.playMusicInfo.musicInfo?.id !== onlineMusic.id) return
+    // 官方或备用正在兜底时，重选当前平台可重新尝试主音源。
+    const retry = customApi && !playerState.isPlayPending && (isOfficialActive || backupOrder > 0)
+    if (item.source === resolvedPlatform && !retry) return
     setPlaybackSource(item.source === onlineMusic.source && item.id === onlineMusic.id ? null : item)
   }
 

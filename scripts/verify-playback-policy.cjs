@@ -118,28 +118,106 @@ test('网易云响应音质以实际档位或码率为准，未知信息不冒�
   assert.equal(policy.neteasePlaybackQuality(undefined, undefined), null)
 })
 
+const tracks = ['tx', 'wy', 'kg', 'kw'].map(source => ({ source, id: source + '_1' }))
+const routeOptions = {
+  initial: tracks.slice(0, 1), firstDelayMs: 8, nextDelayMs: 8, rateLimitMessage: '429',
+  quality: '128k', downgrade: false, cancelledMessage: 'cancelled',
+}
+
+test('首选快则不搜索；慢时最多两个平台并行，命中立即取消落后请求', async() => {
+  let searched = 0
+  const search = async() => { searched++; return tracks }
+  assert.equal(await policy.resolvePlaybackRoutes({ ...routeOptions, search, request: async item => item.source }), 'tx')
+  assert.equal(searched, 0)
+  const calls = []
+  let active = 0, peak = 0, cancelled = 0
+  const result = await policy.resolvePlaybackRoutes({
+    ...routeOptions, search,
+    request: async(item, quality, signal) => {
+      calls.push(item.source)
+      peak = Math.max(peak, ++active)
+      if (item.source === 'tx') return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => { cancelled++; reject(Error('cancelled')) })
+      })
+      await new Promise(resolve => setTimeout(resolve, 15))
+      active--
+      if (item.source !== 'kw') throw Error('no music')
+      return item.source
+    },
+  })
+  assert.equal(result, 'kw')
+  assert.deepEqual(calls, ['tx', 'wy', 'kg', 'kw'])
+  assert.equal(peak, 2)
+  assert.equal(cancelled, 1)
+  assert.equal(searched, 1)
+})
+
+test('快候选成功不等慢搜索；快候选失败时能接住迟到的匹配，且不重复取址', async() => {
+  for (const fast of [true, false]) {
+    const calls = []
+    let complete
+    const full = new Promise(resolve => { complete = resolve })
+    const result = await policy.resolvePlaybackRoutes({
+      ...routeOptions,
+      search: async emit => { emit([tracks[1]]); return full },
+      request: async item => {
+        calls.push(item.source)
+        if (item.source === 'wy') {
+          if (fast) return 'wy'
+          complete(tracks)
+        }
+        if (item.source === 'kw') return 'kw'
+        throw Error('failed')
+      },
+    })
+    complete(tracks)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(result, fast ? 'wy' : 'kw')
+    assert.deepEqual(calls, fast ? ['tx', 'wy'] : ['tx', 'wy', 'kg', 'kw'])
+  }
+})
+
+test('切歌、暂停与限流不会触发后续平台或降档请求', async() => {
+  for (const reason of ['cancelled', '429']) {
+    const calls = []
+    const controller = new AbortController()
+    await assert.rejects(policy.resolvePlaybackRoutes({
+      ...routeOptions, signal: controller.signal, quality: '320k', downgrade: true,
+      search: async() => tracks,
+      request: async item => {
+        calls.push(item.source)
+        if (item.source === 'tx') return new Promise(() => {})
+        if (reason === 'cancelled') controller.abort()
+        throw Error(reason)
+      },
+    }), { message: reason })
+    assert.deepEqual(calls, ['tx', 'wy'])
+  }
+})
+
 test('禁用降档只试原档位；取消取址后不再启动平台搜索', async() => {
   let searches = 0, requests = 0
   const controller = new AbortController()
-  await assert.rejects(policy.resolveQualityFirst({
+  await assert.rejects(policy.resolvePlaybackRoutes({
+    initial: [{ id: '1', source: 'tx' }], firstDelayMs: 10, rateLimitMessage: '429',
     quality: 'flac', downgrade: false, signal: controller.signal, cancelledMessage: 'cancelled',
-    original: async() => { requests++; controller.abort(); throw Error('failed') },
-    alternatives: async() => { searches++; return [] },
-    fallback: async() => { throw Error('should not reach') },
+    request: async() => { requests++; controller.abort(); throw Error('failed') },
+    search: async() => { searches++; return [] },
   }), /cancelled/)
   assert.equal(searches, 0)
   assert.equal(requests, 1)
   assert.deepEqual(Array.from(policy.playbackQualitySteps('flac', false)), ['flac'])
 
   let backupNotified = 0
-  await policy.resolveWithSlowBackup({
+  const officialUrl = await policy.resolveWithSlowBackup({
     cancelledMessage: 'cancelled',
     onBackup: () => { backupNotified++ },
     primary: async() => { throw Error('primary down') },
     official: async() => 'https://official.test/ok.mp3',
-    backup: async() => 'https://backup.test/ok.mp3',
+    backup: async() => { throw Error('backup down') },
   })
-  assert.equal(backupNotified, 0)
+  assert.equal(officialUrl, 'https://official.test/ok.mp3')
+  assert.equal(backupNotified, 1)
 
   const backupUrl = await policy.resolveWithSlowBackup({
     cancelledMessage: 'cancelled',
@@ -149,7 +227,7 @@ test('禁用降档只试原档位；取消取址后不再启动平台搜索', as
     backup: async() => 'https://backup.test/ok.mp3',
   })
   assert.equal(backupUrl, 'https://backup.test/ok.mp3')
-  assert.equal(backupNotified, 1)
+  assert.equal(backupNotified, 2)
 })
 
 if (mobile) test('官方返回低音质不会污染严格音质缓存；严格请求不再隐藏降档', async() => {

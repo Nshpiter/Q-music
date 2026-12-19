@@ -33,7 +33,7 @@ export const excludeFailedUserApiUrl = (url: string, providerId?: string) => {
   }
 }
 
-export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, quality: LX.Quality, isRefresh: boolean, signal?: AbortSignal, providerScope: UserApiProviderScope = 'all', allowQualityFallback = true) => {
+export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, quality: LX.Quality, isRefresh: boolean, signal?: AbortSignal, providerScope: UserApiProviderScope = 'all', allowQualityFallback = true, unavailableProviders?: Set<string>) => {
   const controller = new AbortController()
   const cancel = () => { controller.abort() }
   const onConfigChanged = (keys: Array<keyof LX.AppSetting>) => {
@@ -49,6 +49,7 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
     const hasFallbacks = allConfigured.length > 1 || (musicInfo.source === 'tx' || musicInfo.source === 'wy')
     const result = await resolveUserApiFallback({
       providers,
+      unavailableProviders,
       source: musicInfo.source,
       quality,
       metadataQualitys: 'progress' in musicInfo || musicInfo.source === 'local' ? undefined : musicInfo.meta?._qualitys,
@@ -59,7 +60,7 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
       timeoutMs: hasFallbacks ? 8_500 : 18_000,
       signal: controller.signal,
       excludedUrls: new Set(failedUrls.keys()),
-      isProviderBlocked: id => userApiHealth.isCoolingDown(id, allConfigured),
+      isProviderBlocked: id => userApiHealth.isCoolingDown(id, allConfigured, Date.now(), musicInfo.source),
       isCurrent: () => providers.every(id => state.list.some(api => api.id === id)),
       getInfo: async id => loadUserApiRuntime(id),
       readCache: isRefresh ? undefined : async(id, type) => {
@@ -72,10 +73,10 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
         return cached
       },
       onSuccess(id, _actualQuality, latencyMs, isFromCache) {
-        if (!isFromCache) userApiHealth.recordSuccess(id, latencyMs)
+        if (!isFromCache) userApiHealth.recordSuccess(id, latencyMs, musicInfo.source)
       },
       onFailure(id, _failedQuality, error) {
-        userApiHealth.recordFailure(id, error)
+        userApiHealth.recordFailure(id, error, 0, false, musicInfo.source)
       },
       request(id, type) {
         const requestKey = `fallback_${id}_${Math.random().toString(36).slice(2)}`

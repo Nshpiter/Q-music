@@ -246,9 +246,10 @@ export const setPic = (datas: {
 /**
  * 获取播放 URL 并附带实际音质（音源降级/官方线路后可能与请求档位不同）
  */
-export const getMusicPlayUrlInfo = async({ musicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {}, onSwitchBackup, signal }: {
+export const getMusicPlayUrlInfo = async({ musicInfo, originalMusicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {}, onSwitchBackup, signal }: {
   signal?: AbortSignal
   musicInfo: LX.Music.MusicInfoOnline
+  originalMusicInfo?: LX.Music.MusicInfoOnline
   quality?: LX.Quality
   isRefresh: boolean
   allowToggleSource?: boolean
@@ -294,7 +295,7 @@ export const getMusicPlayUrlInfo = async({ musicInfo, quality, isRefresh, allowT
     if (cachedUrl && !isFailedPlaybackUrl(cachedUrl)) return { url: cachedUrl, quality: targetQuality, requestedQuality: desiredQuality, resolvedSource: musicInfo.source, resolvedSongName: musicInfo.name, resolvedSinger: musicInfo.singer, isFromCache: true }
   }
 
-  return handleGetOnlineMusicUrl({ musicInfo, quality, onToggleSource, onSwitchBackup, isRefresh, allowToggleSource, signal }).then(({ url, quality: resolvedQuality, musicInfo: targetMusicInfo, isFromCache, isOfficial, providerId }) => {
+  return handleGetOnlineMusicUrl({ musicInfo, originalMusicInfo, quality, onToggleSource, onSwitchBackup, isRefresh, allowToggleSource, signal }).then(({ url, quality: resolvedQuality, musicInfo: targetMusicInfo, isFromCache, isOfficial, providerId }) => {
     const meta = {
       url,
       quality: resolvedQuality,

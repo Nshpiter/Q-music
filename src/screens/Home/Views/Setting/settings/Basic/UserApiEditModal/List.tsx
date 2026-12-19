@@ -294,11 +294,6 @@ export default ({ children }: { children: React.ReactNode }) => {
 
   const handleSetPrimary = useCallback((id: string) => {
     if (settingState.setting['common.apiSource'] === id) return
-    if (settingState.setting['common.apiBackupSources'].includes(id)) {
-      updateSetting({
-        'common.apiBackupSources': settingState.setting['common.apiBackupSources'].filter(value => value !== id),
-      })
-    }
     setApiSource(id)
   }, [])
 
@@ -317,12 +312,14 @@ export default ({ children }: { children: React.ReactNode }) => {
     })
     if (!confirm) return
     void removeUserApi([id]).then(() => {
+      const isPrimary = settingState.setting['common.apiSource'] === id
+      const backups = settingState.setting['common.apiBackupSources'].filter(value => value !== id)
       updateSetting({
-        'common.apiBackupSources': settingState.setting['common.apiBackupSources'].filter(value => value !== id),
+        ...(!isPrimary && settingState.setting['common.apiBackupSources'].includes(id) ? { 'common.apiBackupSources': backups } : {}),
         'common.apiDisplayOrder': settingState.setting['common.apiDisplayOrder'].filter(value => value !== id),
       })
-      if (settingState.setting['common.apiSource'] == id) {
-        let backApiId = settingState.setting['common.apiBackupSources'].find(value => userApiState.list.some(api => api.id === value)) ?? apiSourceInfo.find(api => !api.disabled)?.id
+      if (isPrimary) {
+        let backApiId = backups.find(value => userApiState.list.some(api => api.id === value)) ?? apiSourceInfo.find(api => !api.disabled)?.id
         if (!backApiId) backApiId = userApiState.list[0]?.id
         setApiSource(backApiId ?? '')
       }

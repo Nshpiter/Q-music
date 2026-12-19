@@ -117,6 +117,9 @@ export default async(setting: LX.AppSetting) => {
         global.state_event.apiSourceUpdated(settingState.setting['common.apiSource'])
       }
     } else {
+      global.lx.qualityList = {}
+      global.lx.apis = {}
+      global.state_event.apiSourceUpdated(info.id)
       if (errorMessage && !settingState.setting['common.apiBackupSources'].length) {
         void tipDialog({
           message: `${global.i18n.t('user_api__init_failed_alert', { name: info.name })}\n${errorMessage}`,
@@ -126,6 +129,7 @@ export default async(setting: LX.AppSetting) => {
       }
     }
     if (!global.lx.apiInitPromise[1]) global.lx.apiInitPromise[2](status)
+    else global.lx.apiInitPromise[0] = Promise.resolve(status)
   }
   const showUpdateAlert = ({ id, name, log, updateUrl }: UpdateInfoParams) => {
     if (updateUrl) {

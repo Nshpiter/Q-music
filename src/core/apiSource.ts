@@ -10,6 +10,8 @@ import apiSourceInfo from '@/utils/musicSdk/api-source-info'
 let selectionRevision = 0
 export const setApiSource = (apiId: string) => {
   const revision = ++selectionRevision
+  const current = settingState.setting['common.apiSource']
+  global.lx.apis = {}
   if (global.lx.apiInitPromise[1]) {
     global.lx.apiInitPromise[0] = new Promise(resolve => {
       global.lx.apiInitPromise[1] = false
@@ -39,10 +41,16 @@ export const setApiSource = (apiId: string) => {
     // void setUserApiAction(apiId)
   }
 
-  if (apiId != settingState.setting['common.apiSource']) {
-    updateSetting({ 'common.apiSource': apiId })
+  if (apiId != current) {
+    // 从备用切换为主源时一次发布配置，防止监听器先用旧主源重启播放。
+    const backups = settingState.setting['common.apiBackupSources']
+    const next = backups.filter(id => id !== current && id !== apiId)
+    updateSetting({
+      'common.apiSource': apiId,
+      ...(next.length !== backups.length ? { 'common.apiBackupSources': next } : {}),
+    })
     requestAnimationFrame(() => {
-      global.state_event.apiSourceUpdated(apiId)
+      if (revision === selectionRevision) global.state_event.apiSourceUpdated(apiId)
     })
   }
 }

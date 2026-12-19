@@ -27,11 +27,11 @@ function harness({ primaryFails = true, officialAvailable = true, backups = ['us
   const setting = { 'common.apiSource': 'user_api_primary', 'common.apiBackupSources': backups, 'player.playQuality': '128k', 'player.autoQualityFallback': true, 'player.autoSourceFallback': true, ...settings }
   const song = { id: 'tx_test', source: 'tx', name: 'test', singer: 'artist', meta: {} }
   const fallback = load(mobile ? 'src/utils/userApiFallback.ts' : 'src/common/utils/userApiFallback.ts')
-  const resolveCustomMusicUrl = async(info, quality, options, mobileSignal, mobileScope, allowQualityFallback) => {
+  const resolveCustomMusicUrl = async(info, quality, options, mobileSignal, mobileScope, allowQualityFallback, unavailableProviders) => {
     const scope = mobile ? mobileScope : options.providerScope
     const providers = scope === 'primary' ? ['user_api_primary'] : scope === 'backup' ? backups : ['user_api_primary', ...backups]
     return fallback.resolveUserApiFallback({
-      ...(mobile ? { allowQualityFallback } : options), preferQuality: setting['common.apiPreferQuality'], providers, source: info.source, quality, signal: mobile ? mobileSignal : options.signal,
+      ...(mobile ? { allowQualityFallback, unavailableProviders } : options), preferQuality: setting['common.apiPreferQuality'], providers, source: info.source, quality, signal: mobile ? mobileSignal : options.signal,
       getInfo: async id => ({ id, name: id, sources: { [info.source]: { type: 'music', actions: ['musicUrl'], qualitys: ['flac', '320k', '128k'] } } }),
       request: (id, type) => {
         calls.push(id)
@@ -67,26 +67,73 @@ function harness({ primaryFails = true, officialAvailable = true, backups = ['us
   const api = load(mobile ? 'src/core/music/utils.ts' : 'src/renderer/core/music/utils.ts', deps, { window: { i18n: { t: key => key } }, global: { i18n: { t: key => key }, lx: { apiInitPromise: [Promise.resolve(true)], qualityList: {} } } })
   return { calls, routes,
     search: signal => api.getOtherSource(song, false, signal),
-    run: () => api.handleGetOnlineMusicUrl({ musicInfo: song, quality, isRefresh: true, allowToggleSource, onToggleSource() {}, signal, requestOptions: { signal } }),
+    run: (overrides = {}) => api.handleGetOnlineMusicUrl({ musicInfo: song, quality, isRefresh: true, allowToggleSource, onToggleSource() {}, signal, ...overrides }),
     alternate: () => api.getOnlineOtherSourceMusicUrl({ musicInfos: alternatives.length ? alternatives : [song], quality, isRefresh: true, onToggleSource() {}, signal, requestOptions: { signal } }),
   }
 }
 
-test('启用备用源不改变原本可用的主源与官方兜底：失效备用 URL 不得抢在官方前面', async() => {
-  for (const backups of [[], ['user_api_backup'], ['user_api_backup', 'user_api_second']]) {
-    const h = harness({ backups })
-    assert.equal((await h.run()).url, 'https://audio.test/official.mp3')
-    assert.deepEqual(h.calls, ['user_api_primary', 'official'])
+test('手选平台网络失败仍可用同一脚本播放原曲，关闭跨平台则不回退', async() => {
+  const originalMusicInfo = { id: 'wy_original', source: 'wy', meta: {} }
+  const options = {
+    backups: [], officialAvailable: false, allowToggleSource: true,
+    requestUrl: async source => {
+      if (source === 'tx') throw Error('network error')
+      return 'https://audio.test/original'
+    },
+  }
+  for (const order of ['platform', 'quality']) {
+    const h = harness({ ...options, settings: { 'player.fallbackOrder': order } })
+    assert.equal((await h.run({ originalMusicInfo })).musicInfo, originalMusicInfo)
+    assert.deepEqual(h.calls, ['user_api_primary', 'official', 'user_api_primary'])
+    assert.deepEqual(h.routes, ['tx:user_api_primary:128k', 'wy:user_api_primary:128k'])
+    const locked = harness({ ...options, settings: { 'player.fallbackOrder': order, 'player.autoSourceFallback': false } })
+    await assert.rejects(locked.run({ originalMusicInfo }))
+    assert.deepEqual(locked.calls, ['user_api_primary', 'official'])
   }
 })
 
-test('主源成功不请求官方或备用；主源和官方均失败才尝试备用', async() => {
+test('音质优先时同一平台同一脚本超时只等一次，其他平台可继续降档', async() => {
+  const h = harness({
+    settings: { 'player.fallbackOrder': 'quality' }, quality: 'flac', backups: [],
+    officialAvailable: false, allowToggleSource: true, alternatives: [{ id: 'kg_test', source: 'kg', meta: {} }],
+    requestUrl: async(source, quality) => {
+      if (source === 'tx') throw Error('music API request timeout')
+      return quality === '128k' ? 'https://audio.test/kg' : ''
+    },
+  })
+  assert.equal((await h.run()).url, 'https://audio.test/kg')
+  assert.deepEqual(h.routes, ['tx:user_api_primary:flac', 'kg:user_api_primary:flac', 'kg:user_api_primary:320k', 'kg:user_api_primary:128k'])
+})
+
+test('按音质降档时不会反复等待已超时的官方线路', async() => {
+  const h = harness({
+    settings: { 'player.fallbackOrder': 'quality' }, quality: '320k', maxWait: 15, backups: [],
+    officialResponse: () => new Promise(() => {}),
+    requestUrl: async(_source, quality) => quality === '128k' ? 'https://audio.test/standard' : '',
+  })
+  assert.equal((await h.run()).quality, '128k')
+  assert.deepEqual(h.calls, ['user_api_primary', 'official', 'user_api_primary'])
+})
+
+test('自定义主备全部不可用才走官方；未选备用或未启用自定义时保持原有兜底', async() => {
+  const none = harness({ backups: [] })
+  assert.equal((await none.run()).url, 'https://audio.test/official.mp3')
+  assert.deepEqual(none.calls, ['user_api_primary', 'official'])
+  const failed = harness({ backups: ['user_api_backup', 'user_api_second'], requestUrl: async() => '' })
+  assert.equal((await failed.run()).url, 'https://audio.test/official.mp3')
+  assert.deepEqual(failed.calls, ['user_api_primary', 'user_api_backup', 'user_api_second', 'official'])
+  const builtin = harness({ settings: { 'common.apiSource': 'builtin' } })
+  assert.equal((await builtin.run()).url, 'https://audio.test/official.mp3')
+  assert.deepEqual(builtin.calls, ['official'])
+})
+
+test('主源成功不请求其他线路，主源失败直接用已选备用，不等官方', async() => {
   const healthy = harness({ primaryFails: false })
   assert.equal((await healthy.run()).url, 'https://audio.test/user_api_primary.mp3')
   assert.deepEqual(healthy.calls, ['user_api_primary'])
-  const fallback = harness({ officialAvailable: false })
+  const fallback = harness()
   assert.equal((await fallback.run()).url, 'https://audio.test/user_api_backup.mp3')
-  assert.deepEqual(fallback.calls, ['user_api_primary', 'official', 'user_api_backup'])
+  assert.deepEqual(fallback.calls, ['user_api_primary', 'user_api_backup'])
 })
 
 test('已取消的播放不能发出官方或备用请求', async() => {
@@ -95,6 +142,17 @@ test('已取消的播放不能发出官方或备用请求', async() => {
   const h = harness({ signal: controller.signal })
   await assert.rejects(h.run(), /Cancel request/)
   assert.deepEqual(h.calls, [])
+})
+
+test('脚本内部取消只结束这条线路，不等同于切歌', async() => {
+  const h = harness({
+    requestUrl: async(_source, _quality, id) => {
+      if (id === 'user_api_primary') throw Error('Cancel request')
+      return 'https://audio.test/ok'
+    },
+  })
+  assert.equal((await h.run()).url, 'https://audio.test/ok')
+  assert.deepEqual(h.calls, ['user_api_primary', 'user_api_backup'])
 })
 
 test('默认播放入口在主源长时间未返回时启用已选备用', async() => {
@@ -114,7 +172,7 @@ test('等待官方地址期间取消，迟到的结果不能恢复旧歌曲或�
     let started, release
     const ready = new Promise(resolve => { started = resolve })
     const pending = new Promise(resolve => { release = resolve })
-    const h = harness({ signal: controller.signal, officialResponse: () => { started(); return pending } })
+    const h = harness({ backups: [], signal: controller.signal, officialResponse: () => { started(); return pending } })
     const result = h[route]()
     await ready
     const rejected = assert.rejects(result, /Cancel request/)
@@ -125,10 +183,10 @@ test('等待官方地址期间取消，迟到的结果不能恢复旧歌曲或�
   }
 })
 
-test('跨平台候选也不会让备用脚本抢占可用的官方线路', async() => {
+test('跨平台候选也先尝试已勾选的脚本', async() => {
   const h = harness()
-  assert.equal((await h.alternate()).url, 'https://audio.test/official.mp3')
-  assert.deepEqual(h.calls, ['user_api_primary', 'official'])
+  assert.equal((await h.alternate()).url, 'https://audio.test/user_api_backup.mp3')
+  assert.deepEqual(h.calls, ['user_api_primary', 'user_api_backup'])
 })
 
 const availableAt = async(source, quality) => {
@@ -159,13 +217,13 @@ test('关闭降档时脚本不请求低音质；关闭跨平台时不发搜索�
   assert.ok(!h.calls.includes('search'))
 })
 
-test('优先音质允许逐档回退，但每档仍先主源、官方、备用', async() => {
+test('优先音质允许逐档回退，每档仍先主源、备用、官方', async() => {
   const h = harness({ quality: '320k', allowToggleSource: true, officialAvailable: false, alternatives: [], requestUrl: availableAt,
     settings: { 'player.fallbackOrder': 'quality' },
   })
   const result = await h.run()
   assert.equal(result.quality, '128k')
-  assert.deepEqual(h.calls.slice(0, 4), ['user_api_primary', 'official', 'user_api_backup', 'search'])
+  assert.deepEqual(h.calls.slice(0, 4), ['user_api_primary', 'user_api_backup', 'official', 'search'])
   assert.equal(h.calls.filter(call => call === 'search').length, 1)
 })
 
@@ -257,10 +315,10 @@ test('getPlayQualityCandidates 对缺少 24-bit 元数据的歌屏蔽 24-bit，�
   assert.deepEqual(Array.from(api.getPlayQualityCandidates('flac24bit', hiRes)), ['flac24bit', 'flac', '320k', '128k'])
 })
 
-test('官方取址无响应时可以继续使用已选备用脚本', async() => {
+test('不需要等待无响应的官方取址就能使用已选备用脚本', async() => {
   const h = harness({ officialResponse: () => new Promise(() => {}), maxWait: 15 })
   assert.equal((await h.run()).url, 'https://audio.test/user_api_backup.mp3')
-  assert.deepEqual(h.calls, ['user_api_primary', 'official', 'user_api_backup'])
+  assert.deepEqual(h.calls, ['user_api_primary', 'user_api_backup'])
 })
 
 test('SDK 内部取消或取址超时仍会尝试已找到的其他平台', async() => {
