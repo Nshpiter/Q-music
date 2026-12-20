@@ -8,405 +8,218 @@ import { request, type Options as RequestOptions } from './request'
 
 export interface Options {
   forceResume: boolean
+  resume?: { downloaded: number, total: number }
   timeout: number
   requestOptions: RequestOptions
 }
 
-const defaultChunkInfo = {
-  path: '',
-  startByte: '0',
-  endByte: '',
-}
+const resumeError = () => Object.assign(new Error('Download range or existing file does not match'), { code: 'ERESUME' })
+const writeError = (error: unknown) => Object.assign(new Error((error as Error).message), { code: 'EWRITE' })
 
-const defaultRequestOptions: Options['requestOptions'] = {
-  method: 'get',
-  headers: {},
-}
-const defaultOptions: Options = {
-  forceResume: true,
-  timeout: 20_000,
-  requestOptions: { ...defaultRequestOptions },
+// 服务器可能忽略 Range，甚至返回另一首歌。不以 Accept-Ranges 或 forceResume 代替实际校验。
+const responseSize = (response: http.IncomingMessage, offset: number, resume?: Options['resume']) => {
+  const length = Number(response.headers['content-length'])
+  if (!Number.isSafeInteger(length) || length <= 0) {
+    if (!resume && response.statusCode == 200) throw new Error('Invalid download content length')
+    throw resumeError()
+  }
+  const range = response.headers['content-range']
+  if (response.statusCode == 200 && !resume?.downloaded && !range) return length
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(range ?? '')
+  if (response.statusCode != 206 || !match) throw resumeError()
+  const total = Number(match[3])
+  if (!Number.isSafeInteger(total) || Number(match[1]) != offset || Number(match[2]) != total - 1 ||
+      length != total - offset || (resume?.total && total != resume.total)) throw resumeError()
+  return total
 }
 
 class Task extends EventEmitter {
-  resumeLastChunk: Buffer | null
   downloadUrl: string
-  chunkInfo: { path: string, startByte: string, endByte: string }
-  status: typeof STATUS[keyof typeof STATUS]
-  options: Options
-  requestOptions: Options['requestOptions']
-  ws: fs.WriteStream | null = null
-  progress = { total: 0, downloaded: 0, speed: 0, progress: 0 }
-  statsEstimate = { time: 0, bytes: 0, prevBytes: 0 }
-  requestInstance: http.ClientRequest | null = null
-  maxRedirectNum = 2
-  private redirectNum = 0
-  private dataWriteQueueLength = 0
-  private closeWaiting = false
-  private timeout: null | NodeJS.Timeout = null
-
+  private filePath: string
+  status: typeof STATUS[keyof typeof STATUS] = STATUS.idle
+  private readonly options: Partial<Options>
+  private running?: Promise<void>
+  private interrupt?: (error: Error) => void
+  private timeout?: NodeJS.Timeout
+  private downloaded = 0
+  private total = 0
+  private lastReport = 0
+  private lastBytes = 0
 
   constructor(url: string, savePath: string, filename: string, options: Partial<Options> = {}) {
     super()
-
-    this.resumeLastChunk = null
     this.downloadUrl = url
-    this.chunkInfo = Object.assign({}, defaultChunkInfo, {
-      path: path.join(savePath, filename),
-      startByte: '0',
-    })
-    // if (!this.chunkInfo.endByte) this.chunkInfo.endByte = ''
-
-    this.options = Object.assign({}, defaultOptions, options)
-    this.requestOptions = Object.assign({}, defaultRequestOptions, this.options.requestOptions || {})
-    this.requestOptions.headers = this.requestOptions.headers ? { ...this.requestOptions.headers } : {}
-
-    this.status = STATUS.idle
+    this.filePath = path.join(savePath, filename)
+    this.options = { ...options }
   }
 
-  async __init() {
-    const { path, startByte, endByte } = this.chunkInfo
-    this.redirectNum = 0
-    this.progress.downloaded = 0
-    this.progress.progress = 0
-    this.progress.speed = 0
-    this.dataWriteQueueLength = 0
-    this.closeWaiting = false
-    this.__clearTimeout()
-    this.__startTimeout()
-    if (startByte) this.requestOptions.headers!.range = `bytes=${startByte}-${endByte}`
+  private get stopped() { return this.status == STATUS.stopped }
 
-    if (!path) return
-    return new Promise<void>((resolve, reject) => {
-      fs.stat(path, (errStat, stats) => {
-        if (errStat) {
-          // console.log(errStat.code)
-          if (errStat.code !== 'ENOENT') {
-            this.__handleError(errStat)
-            reject(errStat)
-            return
-          }
-        } else if (stats.size >= 10) {
-          fs.open(path, 'r', (errOpen, fd) => {
-            if (errOpen) {
-              this.__handleError(errOpen)
-              reject(errOpen)
-              return
-            }
-            fs.read(fd, Buffer.alloc(10), 0, 10, stats.size - 10, (errRead, bytesRead, buffer) => {
-              if (errRead) {
-                this.__handleError(errRead)
-                reject(errRead)
-                return
-              }
-              fs.close(fd, errClose => {
-                if (errClose) {
-                  this.__handleError(errClose)
-                  reject(errClose)
-                  return
-                }
-
-                // resume download
-                // console.log(buffer)
-                this.resumeLastChunk = buffer
-                this.progress.downloaded = stats.size
-                this.requestOptions.headers!.range = `bytes=${stats.size - 10}-${endByte || ''}`
-                resolve()
-              })
-            })
-          })
-          return
-        }
-        resolve()
-      })
-    })
+  get progress() {
+    return { downloaded: this.downloaded, total: this.total }
   }
 
-  __httpFetch(url: string, options: Options['requestOptions']) {
-    // console.log(options)
-    let redirected = false
-    this.requestInstance = request(url, options)
-      .on('response', response => {
-        if (response.statusCode !== 200 && response.statusCode !== 206) {
-          if (response.statusCode == 416) {
-            fs.unlink(this.chunkInfo.path, (err) => {
-              this.__handleError(new Error(response.statusMessage))
-              this.chunkInfo.startByte = '0'
-              this.resumeLastChunk = null
-              this.progress.downloaded = 0
-              if (err) this.__handleError(err)
-            })
-            return
-          }
-          if ((response.statusCode == 301 || response.statusCode == 302) && response.headers.location && this.redirectNum < this.maxRedirectNum) {
-            console.log('current url:', url)
-            console.log('redirect to:', response.headers.location)
-            redirected = true
-            this.redirectNum++
-            const location = response.headers.location
-            this.__httpFetch(location, options)
-            return
-          }
-          this.status = STATUS.failed
-          this.emit('fail', response)
-          this.__clearTimeout()
-          this.__closeRequest()
-          void this.__closeWriteStream()
-          return
-        }
-        this.emit('response', response)
-        try {
-          this.__initDownload(response)
-        } catch (error: any) {
-          this.__handleError(error)
-          return
-        }
-        this.status = STATUS.running
-        this.__startTimeout()
-        response
-          .on('data', this.__handleWriteData.bind(this))
-          .on('error', err => { this.__handleError(err) })
-          .on('end', () => {
-            if (response.complete) {
-              this.__handleComplete()
-            } else {
-              // this.__handleError(new Error('The connection was terminated while the message was still being sent'))
-              void this.stop()
-            }
-          })
-      })
-      .on('error', err => { this.__handleError(err) })
-      .on('close', () => {
-        if (redirected) return
-        void this.__closeWriteStream()
-      })
-      .end()
-  }
-
-  __initDownload(response: http.IncomingMessage) {
-    this.progress.total = response.headers['content-length'] ? parseInt(response.headers['content-length']) : 0
-    if (!this.progress.total) {
-      this.__handleError(new Error('Content length is 0'))
-      return
-    }
-    let options: any = {}
-    let isResumable = this.options.forceResume ||
-      response.headers['accept-ranges'] !== 'none' ||
-      (typeof response.headers['accept-ranges'] == 'string' &&
-        parseInt(response.headers['accept-ranges'].replace(/^bytes=(\d+)/, '$1')) > 0)
-
-    if (isResumable) {
-      options.flags = 'a'
-      if (this.progress.downloaded) this.progress.total -= 10
-    } else {
-      if (this.chunkInfo.startByte != '0') {
-        this.__handleError(new Error('The resource cannot be resumed download.'))
-        return
-      }
-    }
-    this.progress.total += this.progress.downloaded
-    this.statsEstimate.prevBytes = this.progress.downloaded
-    if (!this.chunkInfo.path) {
-      this.__handleError(new Error('Chunk save Path is not set.'))
-      return
-    }
-    this.ws = fs.createWriteStream(this.chunkInfo.path, options)
-
-    this.ws.on('finish', () => {
-      if (this.closeWaiting) return
-      void this.__closeWriteStream()
-    })
-    this.ws.on('error', err => {
-      fs.unlink(this.chunkInfo.path, (unlinkErr: any) => {
-        this.__handleError(err)
-        this.chunkInfo.startByte = '0'
-        this.resumeLastChunk = null
-        this.progress.downloaded = 0
-        if (unlinkErr && unlinkErr.code !== 'ENOENT') this.__handleError(unlinkErr)
-      })
-    })
-  }
-
-  __handleComplete() {
-    if (this.status == STATUS.error) return
-    this.__clearTimeout()
-    if (this.progress.progress <= 0) {
-      this.status = STATUS.error
-      this.emit('error', new Error('Progress is 0, download failed.'))
-      return
-    }
-    void this.__closeWriteStream().then(() => {
-      if (this.progress.downloaded == this.progress.total) {
-        this.status = STATUS.completed
-        this.emit('completed')
-      } else {
-        this.status = STATUS.stopped
-        this.emit('stop')
-      }
-    })
-    // console.log('end')
-  }
-
-  __handleError(error: Error) {
-    if (this.status == STATUS.error) return
-    this.status = STATUS.error
-    this.__clearTimeout()
-    this.__closeRequest()
-    void this.__closeWriteStream()
-    if (error.message == 'aborted') return
-    this.emit('error', error)
-  }
-
-  async __closeWriteStream() {
-    return new Promise<void>((resolve, reject) => {
-      if (!this.ws) {
-        resolve()
-        return
-      }
-      // console.log('close write stream')
-      if (this.closeWaiting || this.dataWriteQueueLength) {
-        this.closeWaiting ||= true
-        this.ws.on('close', resolve)
-      } else {
-        this.ws.close(err => {
-          if (err) {
-            this.status = STATUS.error
-            this.emit('error', err)
-            reject(err)
-            return
-          }
-          this.ws = null
-          resolve()
-        })
-      }
-    })
-  }
-
-  __closeRequest() {
-    if (!this.requestInstance || this.requestInstance.destroyed) return
-    // console.log('close request')
-    this.requestInstance.destroy()
-    this.requestInstance = null
-  }
-
-  __handleWriteData(chunk: Buffer) {
-    if (this.resumeLastChunk) {
-      const result = this.__handleDiffChunk(chunk)
-      if (result) chunk = result
-      else {
-        void this.__handleStop().finally(() => {
-          // this.__handleError(new Error('Resume failed, response chunk does not match.'))
-          // Resume failed, response chunk does not match, remove file and restart download
-          console.log('Resume failed, response chunk does not match.')
-          fs.unlink(this.chunkInfo.path, (unlinkErr: any) => {
-            // this.__handleError(err)
-            this.chunkInfo.startByte = '0'
-            this.resumeLastChunk = null
-            if (unlinkErr && unlinkErr.code !== 'ENOENT') {
-              this.__handleError(unlinkErr)
-              return
-            }
-            void this.start()
-          })
-        })
-        return
-      }
-    }
-    // console.log('data', chunk)
-    if (this.status == STATUS.stopped || this.ws == null) {
-      console.log('cancel write')
-      return
-    }
-    this.dataWriteQueueLength++
-    this.__startTimeout()
-    this.__calculateProgress(chunk.length)
-    this.ws.write(chunk, err => {
-      this.dataWriteQueueLength--
-      if (this.status == STATUS.running) this.__calculateProgress(0)
-      if (err) {
-        console.log(err)
-        this.__handleError(err)
-        return
-      }
-      if (this.closeWaiting && !this.dataWriteQueueLength) this.ws?.close()
-    })
-  }
-
-  __handleDiffChunk(chunk: Buffer): Buffer | null {
-    // console.log('diff', chunk)
-    let resumeLastChunkLen = this.resumeLastChunk!.length
-    let chunkLen = chunk.length
-    let isOk
-    if (chunkLen >= resumeLastChunkLen) {
-      isOk = chunk.subarray(0, resumeLastChunkLen).toString('hex') === this.resumeLastChunk!.toString('hex')
-      if (!isOk) return null
-
-      this.resumeLastChunk = null
-      return chunk.subarray(resumeLastChunkLen)
-    } else {
-      isOk = chunk.subarray(0, chunkLen).toString('hex') === this.resumeLastChunk!.subarray(0, chunkLen).toString('hex')
-      if (!isOk) return null
-      this.resumeLastChunk = this.resumeLastChunk!.subarray(chunkLen)
-      return chunk.subarray(chunkLen)
-    }
-  }
-
-  async __handleStop() {
-    this.__clearTimeout()
-    this.__closeRequest()
-    return this.__closeWriteStream()
-  }
-
-  private __clearTimeout() {
-    if (!this.timeout) return
+  private resetTimeout() {
     clearTimeout(this.timeout)
-    this.timeout = null
+    this.timeout = setTimeout(() => { this.interrupt?.(new Error('download timeout')) }, this.options.timeout ?? 20_000)
   }
 
-  private __startTimeout() {
-    this.__clearTimeout()
-    this.timeout = setTimeout(() => {
-      this.__handleError(new Error('download timeout'))
-    }, this.options.timeout)
-  }
-
-  __calculateProgress(receivedBytes: number) {
-    const currentTime = performance.now()
-    const elaspsedTime = currentTime - this.statsEstimate.time
-
-    const progress = this.progress
-    progress.downloaded += receivedBytes
-    progress.progress = progress.total ? (progress.downloaded / progress.total) * 100 : -1
-
-
-    // emit the progress every second or if finished
-    if ((progress.downloaded === progress.total && this.dataWriteQueueLength == 0) || elaspsedTime > 1000) {
-      this.statsEstimate.time = currentTime
-      this.statsEstimate.bytes = progress.downloaded - this.statsEstimate.prevBytes
-      this.statsEstimate.prevBytes = progress.downloaded
-      this.emit('progress', {
-        total: progress.total,
-        downloaded: progress.downloaded,
-        progress: progress.progress,
-        speed: this.statsEstimate.bytes,
-        writeQueue: this.dataWriteQueueLength,
+  private async fetch(url: string, offset: number) {
+    const options = this.options.requestOptions
+    const headers = { ...options?.headers, range: `bytes=${offset}-` }
+    for (let redirects = 0; ; redirects++) {
+      const req = request(url, { ...options, headers })
+      this.resetTimeout()
+      const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        this.interrupt = error => {
+          reject(error)
+          req.destroy()
+        }
+        req.once('error', reject)
+        req.once('response', resolve)
+        req.once('close', () => { reject(new Error('Download connection closed')) })
+        req.end()
       })
+      // 在等待文件操作时也可能断开；异步迭代器会在下次读取时抛出该错误。
+      response.on('error', () => {})
+      this.interrupt = error => { response.destroy(error) }
+      if (this.stopped) {
+        response.destroy()
+        throw new Error('Download stopped')
+      }
+      if ((response.statusCode != 301 && response.statusCode != 302) || !response.headers.location || redirects >= 2) return response
+      response.destroy()
+      url = new URL(response.headers.location, url).href
+    }
+  }
+
+  private report(force = false) {
+    const now = performance.now()
+    const elapsed = now - this.lastReport
+    if (!force && elapsed < 1000) return
+    const speed = this.lastReport && elapsed > 0 ? (this.downloaded - this.lastBytes) * 1000 / elapsed : 0
+    this.lastReport = now
+    this.lastBytes = this.downloaded
+    this.emit('progress', {
+      total: this.total,
+      downloaded: this.downloaded,
+      progress: this.downloaded / this.total * 100,
+      speed,
+      writeQueue: 0,
+    })
+  }
+
+  // 持有同一文件句柄进行尾部校验和追加，不重新按路径打开或截断文件。
+  private async openPartial() {
+    const resume = this.options.resume
+    if (!resume) return
+    const entry = await fs.promises.lstat(this.filePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code != 'ENOENT') throw error
+      return null
+    })
+    if (!entry) return
+    if (!entry.isFile() || entry.nlink > 1) throw resumeError()
+    const { O_APPEND, O_RDWR, O_NOFOLLOW } = fs.constants
+    const file = await fs.promises.open(this.filePath, O_RDWR | O_APPEND | (O_NOFOLLOW ?? 0))
+    try {
+      const stat = await file.stat()
+      // 进度每秒上报一次；暂停时文件可能比记录稍长，但绝不应更短或超过总长度。
+      if (stat.ino != entry.ino || stat.dev != entry.dev || !stat.isFile() || stat.size < resume.downloaded ||
+          (resume.total > 0 && stat.size > resume.total)) throw resumeError()
+      const overlap = Buffer.alloc(Math.min(4096, stat.size))
+      const offset = stat.size - overlap.length
+      if (overlap.length && (await file.read(overlap, 0, overlap.length, offset)).bytesRead != overlap.length) throw resumeError()
+      return { file, overlap, offset, size: stat.size, total: resume.total }
+    } catch (error) {
+      await file.close()
+      throw error
+    }
+  }
+
+  private async transfer() {
+    const partial = await this.openPartial()
+    let file = partial?.file
+    let response: http.IncomingMessage | undefined
+    try {
+      if (this.stopped) return
+      this.status = STATUS.running
+      const offset = partial?.offset ?? 0
+      const pending = this.fetch(this.downloadUrl, offset)
+      this.emit('start')
+      response = await pending
+      if (this.stopped) return
+      if (response.statusCode == 416) throw resumeError()
+      if (response.statusCode != 200 && response.statusCode != 206) return response
+      this.emit('response', response)
+      let overlap = partial?.overlap ?? Buffer.alloc(0)
+      this.downloaded = partial?.size ?? 0
+      this.total = responseSize(response, offset, partial && { downloaded: this.downloaded, total: partial.total })
+      this.lastReport = 0
+      let firstWrite = true
+      // 串行写入提供背压，只有真正落盘的字节才可用于重试和进度上报。
+      for await (const data of response) {
+        if (this.stopped) return
+        this.resetTimeout()
+        let chunk: Buffer = data
+        if (overlap.length) {
+          const count = Math.min(chunk.length, overlap.length)
+          if (!chunk.subarray(0, count).equals(overlap.subarray(0, count))) throw resumeError()
+          overlap = overlap.subarray(count)
+          chunk = chunk.subarray(count)
+        }
+        if (!chunk.length) continue
+        if (this.downloaded + chunk.length > this.total) throw resumeError()
+        if (!file) file = await fs.promises.open(this.filePath, 'wx+')
+        if (firstWrite && (await file.stat()).size != this.downloaded) throw resumeError()
+        while (chunk.length) {
+          // 暂停与独占创建恰好并发时先写完首块，避免留下没有进度、无法确认归属的空文件。
+          if (this.stopped && (partial != null || !firstWrite)) return
+          const { bytesWritten } = await file.write(chunk).catch((error: Error) => { throw writeError(error) })
+          if (!bytesWritten) throw writeError(new Error('Download write failed'))
+          this.downloaded += bytesWritten
+          this.options.resume = { downloaded: this.downloaded, total: this.total }
+          this.report(firstWrite || this.downloaded == this.total)
+          firstWrite = false
+          chunk = chunk.subarray(bytesWritten)
+        }
+      }
+      if (!response.complete || overlap.length || this.downloaded != this.total) throw resumeError()
+      if (firstWrite) this.report(true)
+    } finally {
+      clearTimeout(this.timeout)
+      this.interrupt = undefined
+      response?.destroy()
+      if (file) await file.close().catch((error: Error) => { throw writeError(error) })
     }
   }
 
   async start() {
+    if (this.running) return this.running
     this.status = STATUS.init
-    await this.__init()
-    if (this.status !== STATUS.init) return
-    this.status = STATUS.running
-    this.__httpFetch(this.downloadUrl, this.requestOptions)
-    this.emit('start')
+    this.running = this.transfer().then(response => {
+      this.running = undefined
+      if (this.stopped) return
+      if (response) {
+        this.status = STATUS.failed
+        this.emit('fail', response)
+      } else {
+        this.status = STATUS.completed
+        this.emit('completed')
+      }
+    }, (error: Error) => {
+      this.running = undefined
+      if (this.stopped) return
+      this.status = STATUS.error
+      this.emit('error', error)
+    })
+    return this.running
   }
 
   async stop() {
-    if (this.status == STATUS.stopped || this.status == STATUS.completed) return
+    if (this.stopped || this.status == STATUS.completed) return this.running
     this.status = STATUS.stopped
-    await this.__handleStop()
+    this.interrupt?.(new Error('Download stopped'))
+    await this.running
     this.emit('stop')
   }
 
@@ -415,7 +228,8 @@ class Task extends EventEmitter {
   }
 
   updateSaveInfo(filePath: string, fileName: string) {
-    this.chunkInfo.path = path.join(filePath, fileName)
+    this.filePath = path.join(filePath, fileName)
+    this.options.resume = undefined
   }
 }
 

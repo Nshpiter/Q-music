@@ -27,15 +27,15 @@ export default () => {
     listInfo.value = listInfos[source] as SearchListInfo
     if (text.length) void addHistoryWord(text)
     void searchSongList(text, page, source).then((list: ListInfoItem[]) => {
-      // console.log(list)
+      if (!list.length || listInfo.value !== listInfos[source]) return
       if (listInfo.value.key == window.lx.songListInfo.searchKey && window.lx.songListInfo.searchPosition) {
         void nextTick(() => {
           listRef.value?.scrollTo(window.lx.songListInfo.searchPosition)
         })
-      } else if (list.length && listRef.value) {
+      } else if (listRef.value) {
         window.lx.songListInfo.searchKey = null
         void nextTick(() => {
-          listRef.value.scrollTo(0)
+          listRef.value?.scrollTo(0)
         })
       }
     })

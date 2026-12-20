@@ -13,7 +13,7 @@ const file = {
   remove: mobile ? 'src/utils/removeLocalMusic.ts' : 'src/main/utils/trashLocalMusic.ts',
 }
 function load(file, dependencies = {}, globals = {}) {
-  const context = { ...globals, exports: {}, require: id => {
+  const context = { AbortController, ...globals, exports: {}, require: id => {
     if (!(id in dependencies)) throw Error(id)
     return dependencies[id]
   } }
@@ -82,8 +82,33 @@ function selectionFixture(mode, hasCurrent = true, setTempList = async() => {}) 
   }
   deps[mobile ? '@/utils/musicSdk/bi' : '@renderer/utils/musicSdk/bi'] = { bilibiliClient: { videoContents: async() => { throw Error('unexpected Bilibili lookup') } } }
   deps[mobile ? '@/utils' : '@renderer/utils'] = { toNewMusicInfo: item => item }
-  return { api: load(file.selection, deps), events }
+  return { api: load(file.selection, deps), events, client: deps[mobile ? '@/utils/musicSdk/bi' : '@renderer/utils/musicSdk/bi'].bilibiliClient }
 }
+test('B 站分 P 元数据失败仍播放所选单曲；切到其他歌曲时取消旧查询', async() => {
+  const { api, events, client } = selectionFixture('replace')
+  const video = track('v', { source: 'bi' })
+  client.videoContents = async() => { throw Error('offline') }
+  await api.playFromPage('play-history', [video], 0)
+  assert.deepEqual(events, [['replace', 'play-history', 1], ['play', 'temp', 0]])
+  events.length = 0
+  let aborted = false
+  client.videoContents = (_, signal) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => { aborted = true; reject(Error('cancelled')) })
+  })
+  const first = api.playFromPage('search', [video], 0)
+  await new Promise(setImmediate)
+  await api.playFromPage('new', [track('new')], 0)
+  await first
+  assert.ok(aborted)
+  assert.deepEqual(events, [['replace', 'new', 1], ['play', 'temp', 0]])
+})
+test('B 站成功展开分 P 时以点选的分 P 为起点，保留完整队列', async() => {
+  const { api, events, client } = selectionFixture('add')
+  const parts = ['p1', 'p2', 'p3'].map(id => track(id, { source: 'bi', meta: { songId: id } }))
+  client.videoContents = async() => ({ parts })
+  await api.playFromPage('play-history', [parts[1]], 0)
+  assert.deepEqual(events, [['replace', 'play-history', 3], ['play', 'temp', 1]])
+})
 test('插入单曲保留当前队列，只播放选中歌曲', async() => {
   const { api, events } = selectionFixture('add')
   await api.playFromPage('search', [track('one'), track('two')], 1)
@@ -173,6 +198,75 @@ test('删除仅处理所选音频和同名歌词，拒绝目录并在预检失�
   assert.deepEqual(invalid.removed, [])
 })
 
+test('播放栏短等待不闪，找备用不重新计时，暂停、切歌和换源失败后能还原', async() => {
+  const vue = require('vue')
+  const compiler = require('@vue/compiler-sfc')
+  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/components/layout/PlayerFooter.vue'), 'utf8')
+  const script = compiler.compileScript(compiler.parse(source).descriptor, { id: 'footer-test' }).content
+  const timers = new Map()
+  const status = vue.ref('')
+  const isPlayPending = vue.ref(false)
+  const musicInfo = vue.reactive(track('one'))
+  const context = {
+    exports: {},
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn },
+    clearTimeout(fn) { timers.delete(fn) },
+    require: id => ({
+      '@common/utils/vueTools': { ...vue, onBeforeUnmount: vue.onScopeDispose },
+      '@renderer/plugins/i18n': { useI18n: () => key => key },
+      '@renderer/store/setting': { appSetting: {} },
+      '@renderer/store/player/state': { status, musicInfo, isPlayPending },
+      '@renderer/utils/compositions/usePlayProgress': () => ({}),
+    })[id] ?? {},
+  }
+  const fire = delay => {
+    assert.deepEqual([...timers.values()], [delay])
+    const fn = timers.keys().next().value
+    timers.delete(fn)
+    fn()
+  }
+  vm.runInNewContext(ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, context)
+  const scope = vue.effectScope()
+  try {
+    const { notice, artist } = scope.run(() => context.exports.default.setup({}, { expose() {} }))
+    isPlayPending.value = true
+    status.value = 'player__getting_url'
+    await vue.nextTick()
+    assert.equal(notice.value, '')
+    assert.equal(artist.value, 'Artist')
+    status.value = ''
+    await vue.nextTick()
+    assert.equal(timers.size, 0)
+    status.value = 'player__loading'
+    await vue.nextTick()
+    const firstTimer = timers.keys().next().value
+    status.value = 'player__trying_backup_source'
+    await vue.nextTick()
+    assert.equal(timers.keys().next().value, firstTimer)
+    fire(450)
+    assert.equal(notice.value, 'player__trying_backup_source')
+    musicInfo.id = 'two'
+    status.value = 'player__getting_url'
+    await vue.nextTick()
+    assert.equal(notice.value, '')
+    isPlayPending.value = false
+    status.value = 'player__keeping_source'
+    await vue.nextTick()
+    assert.equal(notice.value, 'player__keeping_source')
+    fire(3500)
+    assert.equal(notice.value, '')
+    isPlayPending.value = true
+    status.value = 'player__buffering'
+    await vue.nextTick()
+    fire(450)
+    status.value = ''
+    isPlayPending.value = false
+    await vue.nextTick()
+    assert.equal(notice.value, '')
+    assert.equal(timers.size, 0)
+  } finally { scope.stop() }
+})
+
 test('音质面板勾选跟随实际回退来源和音质，仍允许重新请求原平台', async() => {
   const vue = require('vue')
   const compiler = require('@vue/compiler-sfc')
@@ -181,6 +275,7 @@ test('音质面板勾选跟随实际回退来源和音质，仍允许重新请�
   const route = vue.ref({ musicKey: 'tx:one', requestedSource: 'tx', resolvedSource: 'wy', quality: '320k', mode: 'api', isFallback: true })
   const appSetting = vue.reactive({ 'player.playQuality': 'flac', 'common.apiSource': '' })
   const isPlayPending = vue.ref(false)
+  const queries = []
   const deps = {
     '@common/utils/vueTools': { ...vue, onMounted() {}, onBeforeUnmount() {} },
     '@renderer/plugins/i18n': { useI18n: () => key => key },
@@ -189,14 +284,35 @@ test('音质面板勾选跟随实际回退来源和音质，仍允许重新请�
     '@renderer/store/player/state': { playbackSourceInfo: route, isPlayPending },
     '@renderer/components/common/SourceIcon.vue': {},
     '@renderer/utils/compositions/useMenuOutsideClick': () => {},
-    '@renderer/core/music/utils': { getOtherSource: async() => [], isCustomApiSource: (id = appSetting['common.apiSource']) => id.startsWith('user_api_') },
+    '@renderer/core/music/utils': {
+      getOtherSource: (_, refresh, signal, emit) => new Promise(resolve => { queries.push({ signal, emit, resolve }) }),
+      isCustomApiSource: (id = appSetting['common.apiSource']) => id.startsWith('user_api_'),
+    },
   }
-  const context = { exports: {}, require: id => { if (!(id in deps)) throw Error(id); return deps[id] } }
-  vm.runInNewContext(ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText, context)
+  const context = { exports: {}, AbortController, require: id => { if (!(id in deps)) throw Error(id); return deps[id] } }
+  vm.runInNewContext(ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, context)
   const scope = vue.effectScope()
   const events = []
   try {
-    const state = scope.run(() => context.exports.default.setup(vue.reactive({ modelValue: true, musicInfo: track('one') }), { expose() {}, emit: (...args) => events.push(args) }))
+    const props = vue.reactive({ modelValue: true, musicInfo: track('one') })
+    const state = scope.run(() => context.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) }))
+    const platforms = () => Array.from(state.sourceOptions.value, item => item.source)
+    const kw = track('first', { source: 'kw' })
+    const wy = track('later', { source: 'wy' })
+    queries[0].emit([kw])
+    assert.deepEqual(platforms(), ['tx', 'kw'])
+    queries[0].resolve([wy, kw])
+    await new Promise(setImmediate)
+    assert.deepEqual(platforms(), ['tx', 'kw', 'wy'])
+    props.modelValue = false
+    await vue.nextTick()
+    assert.equal(queries[0].signal.aborted, true)
+    props.modelValue = true
+    await vue.nextTick()
+    queries[0].emit([kw])
+    queries[1].resolve([wy])
+    await new Promise(setImmediate)
+    assert.deepEqual(platforms(), ['tx', 'wy'])
     assert.equal(state.effectiveSource.value, 'wy')
     assert.equal(state.activeQuality.value, '320k')
     state.selectSource(track('one'))

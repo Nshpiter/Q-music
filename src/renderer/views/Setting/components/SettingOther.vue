@@ -77,6 +77,7 @@ import {
   getLyricEditedCount, clearLyricEdited,
 } from '@renderer/utils/ipc'
 import { sizeFormate } from '@common/utils/common'
+import { clearSourceMatchCache } from '@renderer/core/music/utils'
 import { dialog } from '@renderer/plugins/Dialog'
 import { useI18n } from '@renderer/plugins/i18n'
 import { appSetting, updateSetting } from '@renderer/store/setting'
@@ -102,101 +103,48 @@ export default {
       ]
     })
 
-    const cacheSize = ref('0 B')
-    const isDisabledResourceCacheClear = ref(false)
-    // const isDisabledListCacheClear = ref(false)
-    const refreshCacheSize = () => {
-      void getCacheSize().then(size => {
-        cacheSize.value = sizeFormate(size)
-      })
-    }
-    const clearResourceCache = async() => {
-      if (!await dialog.confirm({
-        message: t('setting__other_resource_cache_tip_confirm'),
-        cancelButtonText: t('cancel_button_text'),
-        confirmButtonText: t('setting__other_resource_cache_confirm'),
-      })) return
-      isDisabledResourceCacheClear.value = true
-      void clearCache().then(() => {
-        refreshCacheSize()
-        isDisabledResourceCacheClear.value = false
-      })
-    }
-    refreshCacheSize()
-
-
-    const otherSourceCount = ref(0)
-    const isDisabledOtherSourceCacheClear = ref(false)
-    const refreshOtherSourceCount = () => {
-      void getOtherSourceCount().then(count => {
-        otherSourceCount.value = count
-      })
-    }
-    const handleClearOtherSourceCache = async() => {
-      isDisabledOtherSourceCacheClear.value = true
-      void clearOtherSource().then(() => {
-        refreshOtherSourceCount()
-        isDisabledOtherSourceCacheClear.value = false
-      })
-    }
-    refreshOtherSourceCount()
-
-
-    const musicUrlCount = ref(0)
-    const isDisabledMusicUrlCacheClear = ref(false)
-    const refreshMusicUrlCount = () => {
-      void getMusicUrlCount().then(count => {
-        musicUrlCount.value = count
-      })
-    }
-    const handleClearMusicUrlCache = async() => {
-      isDisabledMusicUrlCacheClear.value = true
-      void clearMusicUrl().then(() => {
-        refreshMusicUrlCount()
-        isDisabledMusicUrlCacheClear.value = false
-      })
-    }
-    refreshMusicUrlCount()
-
     const isShowDislikeList = ref(false)
-
-    const lyricRawCount = ref(0)
-    const isDisabledLyricRawCacheClear = ref(false)
-    const refreshLyricRawCount = () => {
-      void getLyricRawCount().then(count => {
-        lyricRawCount.value = count
-      })
+    const cacheControl = (read, clear, confirmKey) => {
+      const value = ref('--')
+      const busy = ref(false)
+      let revision = 0
+      const refresh = async() => {
+        const token = ++revision
+        const next = await read().catch(() => '--')
+        if (token == revision) value.value = next
+      }
+      void refresh()
+      const run = async() => {
+        if (busy.value) return
+        busy.value = true
+        try {
+          if (confirmKey && !await dialog.confirm({
+            message: t(confirmKey),
+            cancelButtonText: t('cancel_button_text'),
+            confirmButtonText: t('setting__other_resource_cache_confirm'),
+          })) return
+          await clear()
+          await refresh()
+        } catch {
+          await dialog({ message: t('setting__other_cache_clear_failed') })
+        } finally {
+          busy.value = false
+        }
+      }
+      return { value, busy, run }
     }
-    const handleClearLyricRawCache = async() => {
-      isDisabledLyricRawCacheClear.value = true
-      void clearLyricRaw().then(() => {
-        refreshLyricRawCount()
-        isDisabledLyricRawCacheClear.value = false
-      })
-    }
-    refreshLyricRawCount()
-
-
-    const lyricEditedCount = ref(0)
-    const isDisabledLyricEditedCacheClear = ref(false)
-    const refreshLyricEditedCount = () => {
-      void getLyricEditedCount().then(count => {
-        lyricEditedCount.value = count
-      })
-    }
-    const handleClearLyricEditedCache = async() => {
-      if (!await dialog.confirm({
-        message: t('setting__other_lyric_edited_clear_tip_confirm'),
-        cancelButtonText: t('cancel_button_text'),
-        confirmButtonText: t('setting__other_resource_cache_confirm'),
-      })) return
-      isDisabledLyricEditedCacheClear.value = true
-      void clearLyricEdited().then(() => {
-        refreshLyricEditedCount()
-        isDisabledLyricEditedCacheClear.value = false
-      })
-    }
-    refreshLyricEditedCount()
+    const { value: cacheSize, busy: isDisabledResourceCacheClear, run: clearResourceCache } = cacheControl(
+      async() => sizeFormate(await getCacheSize()), clearCache, 'setting__other_resource_cache_tip_confirm',
+    )
+    const { value: otherSourceCount, busy: isDisabledOtherSourceCacheClear, run: handleClearOtherSourceCache } = cacheControl(getOtherSourceCount, async() => {
+      await clearOtherSource()
+      clearSourceMatchCache()
+    })
+    const { value: musicUrlCount, busy: isDisabledMusicUrlCacheClear, run: handleClearMusicUrlCache } = cacheControl(getMusicUrlCount, clearMusicUrl)
+    const { value: lyricRawCount, busy: isDisabledLyricRawCacheClear, run: handleClearLyricRawCache } = cacheControl(getLyricRawCount, clearLyricRaw)
+    const { value: lyricEditedCount, busy: isDisabledLyricEditedCacheClear, run: handleClearLyricEditedCache } = cacheControl(
+      getLyricEditedCount, clearLyricEdited, 'setting__other_lyric_edited_clear_tip_confirm',
+    )
 
     const handleClearListData = async() => {
       if (!await dialog.confirm({

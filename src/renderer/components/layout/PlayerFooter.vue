@@ -18,9 +18,10 @@
         </span>
       </button>
       <div :key="musicInfo.id || title" :class="$style.trackText">
-        <div :class="$style.trackTitle">{{ title || status }}</div>
+        <div :class="$style.trackTitle">{{ title || notice }}</div>
         <div :class="$style.trackMetaRow">
-          <div :class="[$style.trackMeta, { [$style.lyricGlass]: footerLines.length && appSetting['player.footerLyricGlass'] }]" :title="footerLines.length ? footerLines.map(line => line.text).join(' · ') : artist">
+          <div v-if="notice && title" :class="$style.trackMeta" role="status" :title="notice">{{ notice }}</div>
+          <div v-else :class="[$style.trackMeta, { [$style.lyricGlass]: footerLines.length && appSetting['player.footerLyricGlass'] }]" :title="footerLines.length ? footerLines.map(line => line.text).join(' · ') : artist">
             <template v-if="footerLines.length"><template v-for="(line, index) in footerLines" :key="line.kind"><span v-if="index"> · </span><span :style="lyricStyle(line.kind)">{{ line.text }}</span></template></template>
             <template v-else>{{ artist }}</template>
           </div>
@@ -64,6 +65,7 @@
         </div>
         <span :class="$style.timeLabel">{{ maxPlayTimeStr }}</span>
       </div>
+      <div v-if="isImmersiveDetail && notice" :class="$style.detailNotice" role="status" :title="notice">{{ notice }}</div>
     </div>
     <div :class="$style.toolArea">
       <control-btns :class="$style.tools" :detail="isImmersiveDetail" />
@@ -88,7 +90,8 @@
 
 <script setup>
 import { playNext, playPrev, togglePlay } from '@renderer/core/player'
-import { computed, ref } from '@common/utils/vueTools'
+import { computed, ref, watch, onBeforeUnmount } from '@common/utils/vueTools'
+import { useI18n } from '@renderer/plugins/i18n'
 import { status, isPlay, isPlayPending, isShowPlayComment, isShowPlayQueue, musicInfo, tempPlayList } from '@renderer/store/player/state'
 import { setMusicInfo, setShowPlayerDetail, setShowPlayQueue } from '@renderer/store/player/action'
 import usePlayProgress from '@renderer/utils/compositions/usePlayProgress'
@@ -118,7 +121,31 @@ const {
 
 // 歌手已在第二行单独展示，标题只显示歌名，避免拼接后被截断
 const title = computed(() => musicInfo.name || '')
-const artist = computed(() => musicInfo.singer || status.value || '')
+const artist = computed(() => musicInfo.singer || '')
+const t = useI18n()
+const notice = ref('')
+let noticeTimer
+// 短暂加载不替换歌手或歌词；同一次等待中从主源转到备用时不重新计时。
+watch([status, () => musicInfo.id], ([text, id], [, previousId]) => {
+  const hide = !text || text === t('player__end')
+  if (id !== previousId || hide) {
+    clearTimeout(noticeTimer)
+    noticeTimer = undefined
+    notice.value = ''
+    if (hide) return
+  }
+  if (!isPlayPending.value || text === t('player__skipping_failed') || notice.value) {
+    clearTimeout(noticeTimer)
+    noticeTimer = undefined
+    notice.value = text
+    if (text === t('player__keeping_source')) {
+      noticeTimer = setTimeout(() => { notice.value = ''; noticeTimer = undefined }, 3500)
+    }
+  } else if (!noticeTimer) {
+    noticeTimer = setTimeout(() => { notice.value = status.value; noticeTimer = undefined }, 450)
+  }
+}, { immediate: true })
+onBeforeUnmount(() => { clearTimeout(noticeTimer) })
 const translations = computed(() => parseTimed(musicInfo.tlrc))
 const readings = computed(() => parseTimed(musicInfo.rlrc))
 const lyricStyle = kind => ({
@@ -321,6 +348,15 @@ const handleImgError = event => {
   .mixin-ellipsis-1();
 }
 .trackMetaRow { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-width: 0; }
+.detailNotice {
+  position: absolute;
+  top: 100%;
+  max-width: 100%;
+  line-height: 18px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, .85);
+  .mixin-ellipsis-1();
+}
 .trackMeta {
   min-width: 0;
   flex: 0 1 auto;

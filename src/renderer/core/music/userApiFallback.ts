@@ -8,6 +8,7 @@ import {
 } from '@common/utils/userApiFallback'
 import { getUserApiList, getUserApiStatus, sendUserApiRequest, userApiRequestCancel } from '@renderer/utils/ipc'
 import { appSetting } from '@renderer/store/setting'
+import { userApi } from '@renderer/store'
 import { watch } from '@common/utils/vueTools'
 import { toOldMusicInfo } from '@renderer/utils'
 import { withMusicRequestTimeout } from '@renderer/utils/musicRequest'
@@ -15,7 +16,7 @@ import { requestMsg } from '@renderer/utils/message'
 
 export const userApiHealth = createUserApiHealthTracker()
 
-export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, quality: LX.Quality, options: Pick<Parameters<typeof resolveUserApiFallback>[0], 'allowQualityFallback' | 'readCache' | 'isExcluded' | 'excludedUrls' | 'isProviderBlocked' | 'onFailure' | 'signal'> & { providerScope?: UserApiProviderScope } = {}) => {
+export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, quality: LX.Quality, options: Pick<Parameters<typeof resolveUserApiFallback>[0], 'allowQualityFallback' | 'readCache' | 'cacheOnly' | 'isExcluded' | 'excludedUrls' | 'isProviderBlocked' | 'onFailure' | 'signal' | 'fastStart'> & { providerScope?: UserApiProviderScope } = {}) => {
   const controller = new AbortController()
   const cancel = () => { controller.abort() }
   if (options.signal?.aborted) cancel()
@@ -23,7 +24,11 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
   const stop = watch(() => [appSetting['common.apiSource'], appSetting['common.apiPreferQuality'], ...appSetting['common.apiBackupSources']], cancel, { flush: 'sync' })
   try {
     if (controller.signal.aborted) throw new Error(USER_API_CANCELLED)
-    const list = await withMusicRequestTimeout(getUserApiList(), 3_500, 'music API list timeout', { signal: controller.signal })
+    // 只复用已导入的清单，脚本的运行状态仍实时检查，便于崩溃后恢复。
+    const selected = [appSetting['common.apiSource'], ...appSetting['common.apiBackupSources']]
+    const list = selected.every(id => userApi.list.some(api => api.id == id))
+      ? userApi.list
+      : await withMusicRequestTimeout(getUserApiList(), 3_500, 'music API list timeout', { signal: controller.signal })
     const allConfigured = getUserApiProviderIds(appSetting['common.apiSource'], appSetting['common.apiBackupSources'], list, 'all')
     const providers = getUserApiProviderIds(appSetting['common.apiSource'], appSetting['common.apiBackupSources'], list, options.providerScope)
     const hasFallbacks = allConfigured.length > 1 || musicInfo.source === 'tx' || musicInfo.source === 'wy'
@@ -31,7 +36,7 @@ export const resolveCustomMusicUrl = async(musicInfo: LX.Music.MusicInfo, qualit
       ...options,
       preferQuality: appSetting['common.apiPreferQuality'],
       verifyActualQuality: true,
-      hedgeDelayMs: providers.length > 1 ? 3_500 : 0,
+      hedgeDelayMs: !options.cacheOnly && providers.length > 1 ? (options.fastStart ? 560 : 1_100) : 0,
       timeoutMs: hasFallbacks ? 8_500 : 18_000,
       providers,
       source: musicInfo.source,

@@ -6,7 +6,11 @@
         :disabled="disabled || saving || item.isExist" @click="$emit('select', item.id)"
       >
         <PlaylistIdentity :list="item" subtitle local-copy />
-        <span :class="$style.hint"><span aria-hidden="true">{{ item.isExist ? '✓' : '+' }}</span><span v-if="item.isExist"> {{ $t('favorite_local_exists') }}</span></span>
+        <span :class="$style.hint">
+          <svg v-if="item.isExist" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7" /></svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" /></svg>
+          <span v-if="item.isExist">{{ $t('favorite_local_exists') }}</span>
+        </span>
       </base-btn>
       <base-btn v-if="!editing" type="button" :class="[$style.target, $style.newList]" :disabled="disabled || saving" @click="startEditing">
         <svg-icon name="addTo" viewBox="0 0 42 42" />
@@ -101,27 +105,54 @@ export default {
   justify-content: space-between;
   align-items: center;
   min-width: 0;
-  min-height: 58px;
-  border-radius: 12px !important;
-  padding: 9px 12px !important;
+  min-height: 60px;
+  border-radius: 14px !important;
+  padding: 10px 13px !important;
   gap: 10px;
   color: var(--color-font);
-  background: rgb(from var(--color-font) r g b / .025);
+  background: rgb(from var(--color-font) r g b / .028);
   box-shadow: none;
   border: 1px solid rgb(from var(--color-font) r g b / .08);
-  &:hover:not(:disabled) { background: rgb(from var(--color-font) r g b / .055); box-shadow: none; transform: none; }
+  transition: background-color .16s ease, border-color .16s ease, transform .14s ease;
+  &:hover:not(:disabled) { background: rgb(from var(--color-font) r g b / .055); border-color: rgb(from var(--color-font) r g b / .14); box-shadow: none; transform: none; }
   &:active:not(:disabled) { transform: scale(.985); }
 }
 .name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hint { flex: none; font-size: 11px; font-weight: normal; white-space: nowrap; color: var(--color-font-label); }
-.exists:disabled { opacity: 1; cursor: default; }
-.exists .hint { color: var(--color-primary); }
+.hint {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 560;
+  white-space: nowrap;
+  color: var(--color-font-label);
+  background: rgb(from var(--color-font) r g b / .045);
+  svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+}
+.exists:disabled { opacity: .9; cursor: default; background: rgb(from var(--color-font) r g b / .018); }
+.exists .hint {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: var(--color-primary);
+  background: var(--color-primary-alpha-900);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-primary) r g b / .14);
+}
 .newList {
   flex-direction: row;
   justify-content: flex-start;
   border: 1px dashed var(--color-primary-alpha-700);
+  background: transparent;
+  color: var(--color-primary);
   box-shadow: none;
   svg { width: 16px; height: 16px; flex: none; }
+  &:hover:not(:disabled) { background: var(--color-primary-alpha-900); border-color: var(--color-primary-alpha-500); }
 }
 .editor {
   grid-column: 1 / -1;
@@ -129,10 +160,15 @@ export default {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgb(from var(--color-font) r g b / .08);
+  background: rgb(from var(--color-font) r g b / .03);
   input { flex: 1; min-width: min(230px, 100%); box-sizing: border-box; }
 }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-left: auto; }
-.status, .error { flex: none; margin: 0; padding: 0 16px 14px; font-size: 12px; line-height: 1.5; }
-.status { color: var(--color-font); }
+.status, .error { flex: none; margin: 0; padding: 0 20px 14px; font-size: 12px; line-height: 1.5; }
+.status { color: var(--color-font-label); }
 .error { color: var(--color-primary); }
+@media (prefers-reduced-motion: reduce) { .target { transition: none; } }
 </style>

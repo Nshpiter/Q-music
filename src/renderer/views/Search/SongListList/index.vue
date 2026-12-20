@@ -1,6 +1,10 @@
 <template>
   <div :class="$style.container">
-    <SongList ref="listRef" :list-info="listInfo" :visible-source="sourceId == 'all'" @toggle-page="togglePage" />
+    <SongList
+      ref="listRef" :list-info="listInfo" :visible-source="sourceId == 'all'"
+      :retryable="listInfo.noItemLabel == $t('list__load_failed')"
+      @toggle-page="togglePage" @retry="search(searchText, sourceId, page)"
+    />
   </div>
 </template>
 
@@ -26,17 +30,11 @@ const {
   search,
 } = useList()
 
-watch(() => [props.sourceId, props.page], ([sourceId, page]) => {
-  setTimeout(() => {
-    search(searchText.value, sourceId as SearchSource, page as number || 1)
-  })
-})
-watch(searchText, (searchText) => {
-  setTimeout(() => {
-    search(searchText, props.sourceId, props.page)
-  })
+watch([searchText, () => props.sourceId, () => props.page], ([text, source, page]) => {
+  search(text, source, page)
 }, {
   immediate: true,
+  flush: 'post',
 })
 
 const togglePage = (page: number) => {

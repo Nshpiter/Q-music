@@ -1,6 +1,6 @@
 {
   "name": "q-music",
-  "version": "0.4.52",
+  "version": "0.4.53",
   "description": "一个免费的音乐查找助手",
   "main": "./dist/main.js",
   "private": true,
@@ -78,7 +78,7 @@
     "test:qq-sync": "node --test test/qqPlaylistSync.test.cjs test/qqAccountCatalog.test.cjs",
     "test:browse": "node --test test/browseNavigation.test.cjs",
     "test:local-music": "node --test test/localMusicImport.test.cjs",
-    "test:downloads": "node --test test/downloadActions.test.cjs test/downloadRemoval.test.cjs",
+    "test:downloads": "node --test test/downloadActions.test.cjs test/downloadRemoval.test.cjs test/downloadRecovery.test.cjs test/downloadStream.test.cjs",
     "test:playback-preferences": "node --test test/playbackPreferences.test.cjs",
     "test:playback-recovery": "node --test test/playbackRecovery.test.cjs",
     "test:playlist-merge": "node --test test/playlistMerge.test.cjs",

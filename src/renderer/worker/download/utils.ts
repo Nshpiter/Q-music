@@ -1,4 +1,5 @@
 import { DOWNLOAD_STATUS, QUALITYS } from '@common/constants'
+import { getDownloadExt } from '@common/utils/download/format'
 import { filterFileName } from '@common/utils/common'
 import { buildLyrics } from './lrcTool'
 import fs from 'fs'
@@ -31,23 +32,6 @@ export const saveLrc = async(lrcData: LX.Music.LyricInfo, info: {
   }
 }
 
-export const getExt = (type: string): LX.Download.FileExt => {
-  switch (type) {
-    case 'ape':
-      return 'ape'
-    case 'flac':
-    case 'flac24bit':
-      return 'flac'
-    case 'wav':
-      return 'wav'
-    case '128k':
-    case '192k':
-    case '320k':
-    default:
-      return 'mp3'
-  }
-}
-
 /**
  * 获取音乐音质
  * @param musicInfo
@@ -72,7 +56,7 @@ export const getMusicType = (musicInfo: LX.Music.MusicInfoOnline, type: LX.Quali
 
 export const createDownloadInfo = (musicInfo: LX.Music.MusicInfoOnline, type: LX.Quality, fileName: string, qualityList: LX.QualityList, listId?: string) => {
   type = getMusicType(musicInfo, type, qualityList)
-  const ext = musicInfo.source == 'bi' ? 'm4a' : getExt(type)
+  const ext = getDownloadExt(musicInfo.source, type)
   const key = `${musicInfo.id}_${type}_${ext}`
   // if (checkExistList(list, musicInfo, type, ext)) return null
   const downloadInfo: LX.Download.ListItem = {

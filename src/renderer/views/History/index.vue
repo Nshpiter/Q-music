@@ -10,8 +10,7 @@
             :style="{ width: `${orderIndicator.width}px`, transform: `translateX(${orderIndicator.left}px)` }"
             aria-hidden="true"
           />
-          <button type="button" :aria-pressed="!ranked" @click="ranked = false">{{ $t('play_history_recent') }}</button>
-          <button type="button" :aria-pressed="ranked" @click="ranked = true">{{ $t('play_history_rank') }}</button>
+          <button v-for="tab in historyViews" :key="tab" type="button" :aria-pressed="view == tab" @click="view = tab">{{ $t(tab) }}</button>
         </div>
         <div :class="$style.headerActions">
           <button v-if="entries.length || searching" ref="searchButton" type="button" :class="$style.searchButton" :aria-label="$t('play_history_search')" :title="$t('play_history_search')" :aria-expanded="searching" @click="toggleSearch"><svg-icon name="search-2" /></button>
@@ -34,13 +33,13 @@
         </div>
       </transition>
       <div v-if="error" :class="$style.error" role="alert"><span>{{ error }}</span><base-btn v-if="!entries.length" min :disabled="loading" @click="load">{{ $t('search__retry') }}</base-btn></div>
-      <base-virtualized-list v-if="rows.length" :key="Number(ranked)" ref="listRef" :list="rows" :item-height="listItemHeight" key-name="key" container-class="scroll" :content-class="$style.historyRows" :class="$style.list">
-        <template #default="{ item }: { item: { track: LX.Music.MusicInfo, key: string, rank: number, playCount: number, playedAt: number } }">
+      <base-virtualized-list v-if="rows.length" :key="view" ref="listRef" :list="rows" :item-height="listItemHeight" key-name="key" container-class="scroll" :content-class="$style.historyRows" :class="$style.list">
+        <template #default="{ item }: { item: HistoryRow }">
           <div
-            :class="[$style.row, { [$style.playing]: isCurrentTrack(item.track), [$style.selected]: menuTrackKey == item.key }]"
+            :class="[$style.row, { [$style.playing]: isCurrentTrack(item), [$style.selected]: menuTrackKey == item.key }]"
             @contextmenu.prevent="openMenu($event, item.track)"
           >
-            <span v-if="isCurrentTrack(item.track)" class="list-eq" :class="{ [$style.paused]: !isPlay }" aria-hidden="true"><i /><i /><i /></span>
+            <span v-if="isCurrentTrack(item)" class="list-eq" :class="{ [$style.paused]: !isPlay }" aria-hidden="true"><i /><i /><i /></span>
             <span v-else-if="ranked" :class="[$style.rank, { [$style.rankTop]: item.rank <= 3 }]">{{ item.rank }}</span>
             <button type="button" :class="$style.track" :disabled="busy" @click="playAt(item.key)">
               <TrackArtwork :music="item.track" :class="$style.cover">
@@ -53,7 +52,12 @@
               <span>{{ $t('play_history_count', { count: item.playCount }) }}</span>
               <div :class="$style.meter" aria-hidden="true"><i :style="{ width: (item.playCount / sortedRows[0].playCount) * 100 + '%' }" /></div>
             </div>
-            <time v-else :datetime="new Date(item.playedAt).toISOString()" :title="new Date(item.playedAt).toLocaleString()"><span>{{ new Date(item.playedAt).toLocaleDateString() }}</span><span>{{ new Date(item.playedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}</span></time>
+            <template v-else>
+              <button v-if="item.failedAt != null" type="button" :class="$style.unplayed" :title="$t('search__retry')" :aria-label="`${$t('search__retry')} ${item.track.name}`" :disabled="busy" @click="playAt(item.key)">
+                <svg-icon name="refresh" />{{ $t('play_history_unplayed') }}
+              </button>
+              <time :datetime="new Date(historyTime(item)).toISOString()" :title="new Date(historyTime(item)).toLocaleString()"><span>{{ new Date(historyTime(item)).toLocaleDateString() }}</span><span>{{ new Date(historyTime(item)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}</span></time>
+            </template>
             <div :class="$style.rowActions">
               <button type="button" :class="$style.rowBtn" :aria-label="$t('more')" :disabled="busy" @click.stop="openMenu($event, item.track)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none" /></svg>
@@ -67,7 +71,7 @@
         <div :class="$style.emptyIcon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></svg>
         </div>
-        <p>{{ $t(loading ? 'list__loading' : hasFilter ? 'play_history_no_matches' : 'play_history_empty') }}</p>
+        <p>{{ $t(emptyLabel) }}</p>
       </div>
     </div>
     <common-list-add-modal v-model:show="isShowListAdd" :music-info="selectedAddMusicInfo" teleport="#view" />
@@ -80,7 +84,7 @@ import { useRouter } from '@common/utils/vueRouter'
 import { LIST_IDS } from '@common/constants'
 import { clipboardWriteText, openUrl } from '@common/utils/electron'
 import { playHistory } from '@renderer/core/playHistory'
-import { type HistoryEntry } from '@common/utils/playHistory'
+import { historyRows, historyTime, historyViews, type HistoryView, type HistoryEntry } from '@common/utils/playHistory'
 import { matchesTrackSearch, trackSearchTerms } from '@common/utils/trackSearch'
 import { playFromPage, playAllFromPage } from '@renderer/core/player/selection'
 import { addTempPlayList } from '@renderer/store/player/action'
@@ -100,7 +104,8 @@ const t = useI18n()
 const router = useRouter()
 const listItemHeight = computed(() => Math.max(50, Math.ceil((isFullscreen.value ? getFontSizeWithScreen() : appSetting['common.fontSize']) * 3.15)))
 const entries = ref(playHistory.snapshot().entries)
-const ranked = ref(false)
+const view = ref<HistoryView>('play_history_recent')
+const ranked = computed(() => view.value == 'play_history_rank')
 type HistoryRow = HistoryEntry<LX.Music.MusicInfo> & { key: string, rank: number }
 const searching = ref(false)
 const query = ref('')
@@ -125,7 +130,8 @@ const toggleSearch = async() => {
 const orderRef = ref<HTMLElement | null>(null)
 const orderIndicator = reactive({ left: 0, width: 0 })
 const orderReady = ref(false)
-const isCurrentTrack = (track: LX.Music.MusicInfo) => {
+const isCurrentTrack = ({ track, failedAt }: HistoryRow) => {
+  if (failedAt != null) return false
   const current = playMusicInfo.musicInfo
   const song = current && ('progress' in current ? current.metadata.musicInfo : current)
   return song?.id == track.id && song?.source == track.source
@@ -134,24 +140,33 @@ const updateOrderIndicator = () => {
   const root = orderRef.value
   const active = root?.querySelector<HTMLElement>('button[aria-pressed="true"]')
   if (!root || !active) { orderIndicator.width = 0; return }
-  const rootRect = root.getBoundingClientRect()
-  const activeRect = active.getBoundingClientRect()
-  orderIndicator.left = activeRect.left - rootRect.left
-  orderIndicator.width = activeRect.width
+  // 在按钮按压缩放期间也按布局尺寸定位。
+  orderIndicator.left = active.offsetLeft
+  orderIndicator.width = active.offsetWidth
 }
-watch([ranked, () => entries.value.length], () => { void nextTick(updateOrderIndicator) }, { flush: 'post' })
+watch([view, () => entries.value.length], () => {
+  if (!entries.value.length) view.value = 'play_history_recent'
+  void nextTick(updateOrderIndicator)
+}, { flush: 'post' })
 const sortedRows = computed<HistoryRow[]>(() => {
-  const list = ranked.value ? [...entries.value].sort((a, b) => b.playCount - a.playCount || b.playedAt - a.playedAt) : entries.value
+  const list = historyRows(entries.value, view.value)
   return list.map((entry, index) => ({ ...entry, key: `${entry.track.source}:${entry.track.id}`, rank: index + 1 }))
 })
 const terms = computed(() => trackSearchTerms(query.value))
 const hasFilter = computed(() => terms.value.length > 0)
 const rows = computed(() => hasFilter.value ? sortedRows.value.filter(row => matchesTrackSearch(row.track, terms.value)) : sortedRows.value)
 watch(query, () => { if (searching.value) listRef.value?.scrollTo(0) }, { flush: 'post' })
-watch(ranked, () => { previousScroll = 0 })
+watch(view, () => { previousScroll = 0 })
 const error = ref('')
 const busy = ref(false)
 const loading = ref(!entries.value.length)
+const emptyLabel = computed(() => {
+  if (loading.value) return 'list__loading'
+  if (hasFilter.value) return 'play_history_no_matches'
+  if (!entries.value.length) return 'play_history_empty'
+  if (view.value == 'play_history_rediscover') return 'play_history_rediscover_empty'
+  return ranked.value ? 'play_history_rank_empty' : 'play_history_unplayed_empty'
+})
 const unsubscribe = playHistory.subscribe(() => { entries.value = playHistory.snapshot().entries })
 let resizeObserver: ResizeObserver | undefined
 let readyFrame = 0
@@ -305,9 +320,9 @@ const handleMenuClick = async(action: { action?: string } | null) => {
   backdrop-filter: blur(16px) saturate(1.1);
 }
 .panel > :not(.list) { margin-inline: var(--history-inset); }
-.header { display: flex; align-items: center; gap: 12px; padding: 16px 20px 14px; flex-wrap: wrap; border-bottom: 1px solid rgb(from var(--color-font) r g b / .07); }
-.header h2 { flex: 1; min-width: 140px; font-size: 20px; font-weight: 680; display: flex; align-items: center; gap: 10px; }
-.header small { min-width: 22px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; color: var(--color-primary-dark-200); background: var(--color-primary-alpha-900); }
+.header { display: flex; align-items: center; gap: 14px; padding: 16px 22px 14px; flex-wrap: wrap; border-bottom: 1px solid rgb(from var(--color-font) r g b / .07); }
+.header h2 { flex: 1; min-width: 140px; font-size: 19px; font-weight: 660; display: flex; align-items: center; gap: 10px; }
+.header small { min-width: 24px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; color: var(--color-primary-dark-200); background: var(--color-primary-alpha-900); box-shadow: inset 0 0 0 1px rgb(from var(--color-primary) r g b / .12); }
 .headerActions { display: flex; align-items: center; gap: 8px; }
 .searchButton {
   display: grid;
@@ -398,24 +413,26 @@ const handleMenuClick = async(action: { action?: string } | null) => {
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: 11px;
-  background: var(--q-surface-soft);
-  box-shadow: inset 0 0 0 1px var(--q-border);
+  border-radius: 12px;
+  background: rgb(from var(--color-font) r g b / .045);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-font) r g b / .07);
   button {
     position: relative;
     z-index: 1;
     border: 0;
-    border-radius: 8px;
-    padding: 5px 13px;
+    border-radius: 9px;
+    padding: 5px 12px;
+    white-space: nowrap;
     color: var(--color-font-label);
     background: transparent;
     font: inherit;
     font-size: 12px;
+    font-weight: 500;
     cursor: pointer;
     transition: color .18s ease, transform .14s ease;
     &:hover { color: var(--color-font); }
     &:active { transform: scale(.96); }
-    &[aria-pressed=true] { color: var(--color-primary-dark-200); font-weight: 620; }
+    &[aria-pressed=true] { color: var(--color-primary-dark-200); font-weight: 640; }
     &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
   }
 }
@@ -424,48 +441,67 @@ const handleMenuClick = async(action: { action?: string } | null) => {
   left: 0;
   top: 3px;
   bottom: 3px;
-  border-radius: 8px;
-  background: var(--color-content-background);
-  box-shadow: 0 2px 8px rgba(24, 36, 31, .08), inset 0 0 0 1px var(--q-border);
+  border-radius: 9px;
+  background: rgb(from var(--color-content-background) r g b / .94);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .06), inset 0 0 0 1px rgb(from var(--color-font) r g b / .07);
   pointer-events: none;
 }
-.orderReady { transition: transform .3s cubic-bezier(.22, 1, .36, 1), width .3s cubic-bezier(.22, 1, .36, 1); }
+.orderReady { transition: transform .28s cubic-bezier(.22, 1, .36, 1), width .28s cubic-bezier(.22, 1, .36, 1); }
 .rank { min-width: 2.2ch; color: var(--color-font-label); text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
-.rankTop { color: var(--color-primary); font-weight: 750; }
-.count { width: clamp(68px, 10vw, 132px); display: grid; gap: 5px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
-.meter { height: 4px; overflow: hidden; border-radius: 4px; background: var(--q-outline); }
+.rankTop { color: var(--color-primary); font-weight: 700; }
+.count { width: clamp(68px, 10vw, 132px); display: grid; gap: 5px; text-align: right; font-size: 11.5px; color: var(--color-font-label); font-variant-numeric: tabular-nums; }
+.meter { height: 4px; overflow: hidden; border-radius: 999px; background: rgb(from var(--color-font) r g b / .08); }
 .meter i { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--color-primary); transition: width .36s cubic-bezier(.22, 1, .36, 1); }
 .row {
   display: flex;
   align-items: center;
   box-sizing: border-box;
   height: calc(100% - 4px);
-  margin: 2px 7px;
+  margin: 2px 8px;
   gap: 10px;
-  padding: 0 8px;
-  border-radius: 10px;
-  box-shadow: inset 0 -1px 0 rgb(from var(--color-font) r g b / .05);
-  transition: background-color .16s ease, box-shadow .16s ease, transform .18s cubic-bezier(.22, 1, .36, 1);
-  &:hover, &:focus-within { background: rgb(from var(--color-content-background) r g b / .5); transform: translateX(2px); }
+  padding: 0 10px;
+  border-radius: 12px;
+  box-shadow: inset 0 -1px 0 rgb(from var(--color-font) r g b / .045);
+  transition: background-color .16s ease, box-shadow .16s ease;
+  &:hover, &:focus-within { background: rgb(from var(--color-font) r g b / .038); box-shadow: none; }
   &.selected {
     background-color: var(--color-primary-background-hover);
+    box-shadow: none;
   }
   &.playing {
     background: var(--color-primary-alpha-900);
-    box-shadow: none;
-    .trackCopy strong { color: var(--color-primary-font-active); font-weight: 700; }
+    box-shadow: inset 0 0 0 1px rgb(from var(--color-primary) r g b / .12);
+    .trackCopy strong { color: var(--color-primary-font-active); font-weight: 660; }
   }
   &.playing.selected {
     background-color: var(--color-primary-alpha-700);
   }
 }
 .paused i { animation-play-state: paused !important; }
-@media (prefers-reduced-motion: reduce) { .row, .orderReady, .order button, .meter i { transition: none; &:hover, &:focus-within { transform: none; } } }
+@media (prefers-reduced-motion: reduce) { .row, .orderReady, .order button, .meter i, .row .unplayed, .rowBtn, .searchEnterActive, .searchLeaveActive { transition: none; } }
 .row button { overflow: hidden; color: inherit; border: 0; background: transparent; cursor: pointer; border-radius: 8px; &:disabled { opacity: .4; cursor: default; } &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; } }
-.track { flex: 1; min-width: 0; align-self: stretch; padding: 4px 6px; text-align: left; display: flex; align-items: center; gap: 10px; }
-.cover { --track-artwork-size: 34px; --track-artwork-radius: 8px; svg { width: 18px; height: 18px; } }
+.track { flex: 1; min-width: 0; align-self: stretch; padding: 4px 6px; text-align: left; display: flex; align-items: center; gap: 11px; }
+.cover { --track-artwork-size: 36px; --track-artwork-radius: 9px; svg { width: 18px; height: 18px; } }
 .trackCopy { min-width: 0; display: flex; flex-direction: column; gap: 3px; strong, > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } strong { font-weight: 600; font-size: 13.5px; } > span { font-size: 11.5px; color: var(--color-font-label); } }
-.row time { flex: none; display: flex; flex-direction: column; gap: 3px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--color-font-label); }
+.row .unplayed {
+  flex: none;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--color-primary-alpha-900);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-primary) r g b / .18);
+  color: var(--color-primary-dark-200);
+  font-size: 11.5px;
+  font-weight: 560;
+  transition: background-color .16s ease, box-shadow .16s ease, transform .14s ease;
+  svg { width: 12px; height: 12px; }
+  &:hover:not(:disabled), &:focus-visible:not(:disabled) { background: var(--color-primary-alpha-800); box-shadow: inset 0 0 0 1px rgb(from var(--color-primary) r g b / .3); }
+  &:active:not(:disabled) { transform: scale(.96); }
+}
+.row time { flex: none; min-width: 68px; display: flex; flex-direction: column; gap: 2.5px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--color-font-label); }
 .rowActions { flex: none; display: inline-flex; align-items: center; gap: 3px; }
 .rowBtn {
   flex: none;

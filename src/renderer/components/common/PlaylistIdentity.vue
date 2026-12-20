@@ -32,10 +32,10 @@ export default {
 </script>
 
 <style lang="less" module>
-.identity { display: inline-flex; width: 100%; min-width: 0; align-items: center; gap: 10px; text-align: left; }
-.local { width: 22px; height: 22px; flex: none; display: grid; place-items: center; color: var(--color-font-label); }
-.local svg { width: 18px; height: 18px; }
-.copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; line-height: 1.25; }
-.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.source { font-size: 10px; font-weight: 400; color: var(--color-font-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.identity { display: inline-flex; width: 100%; min-width: 0; align-items: center; gap: 11px; text-align: left; }
+.local { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 8px; background: rgb(from var(--color-font) r g b / .05); border: 1px solid rgb(from var(--color-font) r g b / .07); color: var(--color-font-label); }
+.local svg { width: 15px; height: 15px; }
+.copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2.5px; line-height: 1.25; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 540; }
+.source { font-size: 10.5px; font-weight: 400; color: var(--color-font-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

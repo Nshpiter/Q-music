@@ -34,6 +34,44 @@ const timeout = load('src/renderer/store/browseRequest.ts')
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b }); return { promise, resolve, reject } }
 const result = (name, source = 'wy') => ({ list: [{ id: name, name }], total: 1, limit: 30, page: 1, source, info: { name } })
 
+test('歌单搜索旧请求失败、同词重搜和清空后迟到的结果均不覆盖当前页', async() => {
+  const pending = []
+  const info = { list: [], limit: 20 }
+  const api = load('src/renderer/store/search/songlist/action.ts', {
+    '@common/utils/vueTools': { markRawList: items => items },
+    '@renderer/store/browseRequest': timeout,
+    '@common/utils/common': {},
+    '@renderer/utils/musicSdk': { wy: { songList: { search() {
+      const task = deferred()
+      pending.push(task)
+      return task.promise
+    } } } },
+    './state': { listInfos: { wy: info } },
+  })
+  const search = query => api.search(query, 1, 'wy')
+  const a = search('A')
+  const b = search('B')
+  const newest = search('A')
+  pending[2].resolve(result('新的 A'))
+  await newest
+  pending[1].reject(Error('offline'))
+  pending[0].resolve(result('旧的 A'))
+  await Promise.all([a, b])
+  assert.equal(info.list[0].name, '新的 A')
+  assert.equal(info.noItemLabel, '')
+  const clear = search('C')
+  assert.equal(info.list.length, 0)
+  await search('')
+  pending[3].reject(Error('offline'))
+  await clear
+  assert.equal(info.key, null)
+  assert.equal(info.noItemLabel, '')
+  const failed = search('D')
+  pending[4].reject(Error('offline'))
+  await failed
+  assert.equal(info.noItemLabel, 'list__load_failed')
+})
+
 test('桌面歌单详情翻页后切换设置再返回时保留歌单和页码', async () => {
   const vue = require('vue')
   const { createRouter, createMemoryHistory } = require('vue-router')

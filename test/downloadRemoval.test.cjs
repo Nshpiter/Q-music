@@ -17,7 +17,7 @@ function load(name, deps, base = 'renderer') {
 
 function actions({ confirm = true, deleteFiles = false, failFile = '', pause } = {}) {
   const calls = []
-  const tasks = [0, 1].map(id => ({ id: String(id), metadata: { filePath: 'C:/old/song' + id + '.mp3', fileName: 'song' + id + '.mp3' } }))
+  const tasks = [0, 1].map(id => ({ id: String(id), status: 'completed', isComplate: true, metadata: { filePath: 'C:/old/song' + id + '.mp3', fileName: 'song' + id + '.mp3' } }))
   const dialog = async info => { calls.push(['message', info.message]) }
   dialog.confirm = async info => { info.onCheckboxChange(deleteFiles); return confirm }
   const api = load('views/Download/useTaskActions.js', {
@@ -32,6 +32,7 @@ function actions({ confirm = true, deleteFiles = false, failFile = '', pause } =
     '@renderer/utils/index': {},
     '@renderer/utils/ipc': {},
     '@renderer/store/download/action': {
+      startDownloadTasks: async items => calls.push(['start', ...items.map(item => item.id)]),
       removeDownloadTasks: async ids => calls.push(['remove', ...ids]),
       pauseDownloadTasks: async() => { calls.push(['pause']); await pause?.(); calls.push(['stopped']) },
     },
@@ -40,8 +41,34 @@ function actions({ confirm = true, deleteFiles = false, failFile = '', pause } =
       removeLocalMusicReferences: async files => calls.push(['cleanup', ...files]),
     },
   }).default({ list: vue.ref(tasks), selectedList: vue.ref(tasks), removeAllSelect: () => calls.push(['clear']) })
-  return { api, calls }
+  return { api, calls, tasks, dialog }
 }
+
+test('从未创建及同名跳过的任务不允许删文件；只对确认前已经完成的任务使用真实路径', async() => {
+  const all = actions({ deleteFiles: true })
+  Object.assign(all.tasks[0], { status: 'waiting', isComplate: false })
+  all.tasks[0].metadata.filePath = ''
+  Object.assign(all.tasks[1], { status: 'error', isComplate: false })
+  let label
+  all.dialog.confirm = async info => { label = info.checkboxLabel; info.onCheckboxChange(true); return true }
+  await all.api.handleRemoveTask(-1)
+  assert.equal(label, undefined)
+  assert.deepEqual(all.calls, [['remove', '0', '1'], ['clear']])
+  for (const status of ['waiting', 'run', 'pause', 'error', 'completed']) {
+    const mix = actions({ deleteFiles: true })
+    Object.assign(mix.tasks[1], { status, isComplate: status == 'completed' })
+    if (status == 'completed') mix.tasks[1].metadata.filePath = ''
+    await mix.api.handleRemoveTask(-1)
+    assert.deepEqual(mix.calls, [['pause'], ['stopped'], ['trash', 'C:/old/song0.mp3'], ['cleanup', 'C:/old/song0.mp3'], ['remove', '0', '1'], ['clear']])
+  }
+})
+
+test('批量重试只提交当前视图的失败记录', async() => {
+  const f = actions()
+  f.tasks[1].status = 'error'
+  await f.api.handleRetryFailed()
+  assert.deepEqual(f.calls, [['start', '1'], ['clear']])
+})
 
 test('取消移除保留任务和选择；只移除记录不删除文件', async() => {
   const cancel = actions({ confirm: false })

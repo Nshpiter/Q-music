@@ -38,6 +38,7 @@ div(:class="[$style.footerLeftControlBtns, { [$style.detail]: detail }]")
     :dark="detail"
     :anchor="qualityMenuAnchor"
     :music-info="currentMusicInfo"
+    :timing-text="qualityTimingText"
     @select="selectQuality"
     @select-source="selectPlaybackSource"
   )
@@ -187,6 +188,14 @@ export default {
       if (!info) return false
       return Boolean(info.isFallback || (info.initialRequestedQuality && info.quality && info.initialRequestedQuality != info.quality))
     })
+    const qualityTimingText = computed(() => {
+      const timing = activePlaybackInfo.value?.startupTiming
+      if (timing?.bufferMs == null) return ''
+      return t('player__quality_timing', {
+        resolve: (timing.resolveMs / 1000).toFixed(2),
+        buffer: (timing.bufferMs / 1000).toFixed(2),
+      })
+    })
     const qualityBtnTitle = computed(() => {
       const base = t('player__quality_title')
       if (currentMusicInfo.value?.source == 'local') return `${base} · ${t('player__quality_local_file')}`
@@ -204,6 +213,7 @@ export default {
         parts.push(currentQualityBadge.value)
       }
       if (info.streamSpec) parts.push(info.streamSpec)
+      if (qualityTimingText.value) parts.push(qualityTimingText.value)
       return parts.join(' · ')
     })
     const showQualityMenu = event => {
@@ -223,7 +233,7 @@ export default {
       const requested = current.meta.toggleMusicInfo ?? current
       if (isPlayPending.value && requested.source == selected.source && requested.id == selected.id) return
       current.meta.toggleMusicInfo = selected.source == current.source && selected.id == current.id ? null : selected
-      reloadCurrentMusic(appSetting['player.playQuality'])
+      reloadCurrentMusic(appSetting['player.playQuality'], 'source')
     }
     const selectDetailLayout = layout => {
       updateSetting({ 'playDetail.style.layout': layout })
@@ -270,6 +280,7 @@ export default {
       currentQualityBadge,
       isQualityAdjusted,
       qualityBtnTitle,
+      qualityTimingText,
       showQualityMenu,
       selectQuality,
       selectPlaybackSource,

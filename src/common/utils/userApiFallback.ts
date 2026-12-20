@@ -251,11 +251,13 @@ interface FallbackOptions {
   allowQualityFallback?: boolean
   verifyActualQuality?: boolean
   hedgeDelayMs?: number
+  fastStart?: boolean
   signal?: AbortSignal
   isCurrent?: () => boolean
   getInfo: (id: string) => Promise<LX.UserApi.UserApiInfo>
   request: (id: string, quality: LX.Quality) => Cancelable<string>
   readCache?: (id: string, quality: LX.Quality) => Promise<string | null | undefined>
+  cacheOnly?: boolean
   isExcluded?: (id: string, quality: LX.Quality, cached: boolean) => boolean
   isProviderBlocked?: (id: string) => boolean
   excludedUrls?: ReadonlySet<string>
@@ -357,7 +359,7 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
     if (Date.now() >= deadline) return null
     if (unavailable.has(id) || options.isProviderBlocked?.(id)) return null
     let info: LX.UserApi.UserApiInfo | undefined = infos.get(id)
-    if (!info && byQuality) {
+    if (!info && byQuality && !options.cacheOnly) {
       // 音质优先开启时先确认脚本当前声明的能力，避免主源只剩 HQ 却误用旧 SQ 缓存。
       const loaded = await getSourceInfo(id, branch)
       assertCurrent(branch)
@@ -405,6 +407,7 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
         }
       }
     }
+    if (options.cacheOnly) return null
     if (!info) {
       const loaded = await getSourceInfo(id, branch)
       assertCurrent(branch)
@@ -472,69 +475,39 @@ export const resolveUserApiFallback = async(options: FallbackOptions): Promise<U
 
   let startIndex = 0
   const hedgeDelayMs = options.hedgeDelayMs ?? 0
-  if (
-    hedgeDelayMs > 0 &&
-    attempts.length >= 2 &&
-    attempts[0].id !== attempts[1].id &&
-    !options.isProviderBlocked?.(attempts[0].id) &&
-    !options.isProviderBlocked?.(attempts[1].id)
-  ) {
-    startIndex = 2
+  if (hedgeDelayMs > 0 && providers.length > 1) {
+    // 默认错峰两路。仅原曲播放允许连续两路无响应后再补一路，不向每个候选平台放大请求。
+    // 音质优先时只对首档做提前尝试，避免低档抢先返回。
+    startIndex = providers.length
     const race = new AbortController()
     const hedgedResult = await new Promise<UserApiUrlResult | null>((resolve, reject) => {
-      let settled = false
-      let firstDone = false
-      let secondStarted = false
-      let secondDone = false
-      let hedgeTimer: ReturnType<typeof setTimeout> | undefined
-
-      const finish = (winner: UserApiUrlResult | null, err?: unknown) => {
-        if (settled) return
-        settled = true
-        if (hedgeTimer) clearTimeout(hedgeTimer)
+      let cursor = 0
+      let active = 0
+      const finish = (winner: UserApiUrlResult | null, error?: unknown) => {
+        if (race.signal.aborted) return
+        clearTimeout(timer)
+        clearTimeout(recoveryTimer)
         race.abort()
-        if (err) reject(err)
+        if (error) reject(error)
         else resolve(winner)
       }
-
-      const startSecond = () => {
-        if (settled || secondStarted) return
-        secondStarted = true
-        void runSingleAttempt(attempts[1].id, attempts[1].tiers, race.signal).then(res => {
-          secondDone = true
-          if (res) finish(res)
-          else if (firstDone) finish(null)
-        }).catch(err => {
-          secondDone = true
-          if ((err as Error)?.message === USER_API_CANCELLED || firstDone) finish(null, err)
-        })
+      const next = () => {
+        if (race.signal.aborted) return
+        if (cursor >= startIndex) {
+          if (!active) finish(null)
+          return
+        }
+        const { id, tiers } = attempts[cursor++]
+        active++
+        void runSingleAttempt(id, tiers, race.signal).then(result => {
+          active--
+          if (result) finish(result)
+          else next()
+        }, error => { finish(null, error) })
       }
-
-      hedgeTimer = setTimeout(() => {
-        if (!firstDone && !settled) startSecond()
-      }, hedgeDelayMs)
-
-      void runSingleAttempt(attempts[0].id, attempts[0].tiers, race.signal).then(res => {
-        firstDone = true
-        if (hedgeTimer) clearTimeout(hedgeTimer)
-        if (res) {
-          finish(res)
-        } else if (!secondStarted) {
-          startSecond()
-        } else if (secondDone) {
-          finish(null)
-        }
-      }).catch(err => {
-        firstDone = true
-        if (hedgeTimer) clearTimeout(hedgeTimer)
-        if ((err as Error)?.message === USER_API_CANCELLED) {
-          finish(null, err)
-        } else if (!secondStarted) {
-          startSecond()
-        } else if (secondDone) {
-          finish(null)
-        }
-      })
+      const timer = setTimeout(next, hedgeDelayMs)
+      const recoveryTimer = options.fastStart && providers.length > 2 ? setTimeout(next, hedgeDelayMs * 2) : undefined
+      next()
     })
     if (hedgedResult) return hedgedResult
   }

@@ -52,6 +52,24 @@ test('script rejection without an Error is reported without interrupting fallbac
   }
 })
 
+test('排队时只读缓存：跳过失效、已失败、被封锁的地址，未命中不初始化脚本', async() => {
+  const url = 'https://audio.test/kw.mp3'
+  for (const mode of ['success', 'excluded', 'blocked', 'expired', 'empty']) {
+    const h = harness({
+      cacheOnly: true, allowQualityFallback: false,
+      excludedUrls: new Set(mode === 'excluded' ? [url] : []),
+      isProviderBlocked: id => mode === 'blocked' && id === backup,
+      readCache: async id => id === primary || mode === 'empty' ? null : mode === 'expired' ? url + '?expires=1600000000' : url,
+    })
+    if (mode === 'success') {
+      const result = await h.run()
+      assert.equal(result.isFromCache, true)
+      assert.equal(result.providerId, backup)
+    } else await assert.rejects(h.run())
+    assert.deepEqual(h.calls, [], mode)
+  }
+})
+
 test('strict quality ignores lower-quality cache and never requests a lower tier', async() => {
   const cacheReads = []
   const h = harness({ quality: 'flac', allowQualityFallback: false,
@@ -406,6 +424,42 @@ test('isMusicUrlExpired skips expired CDN URLs in cache and refreshes automatica
   const res = await h.run()
   assert.equal(res.url, 'https://cdn.example/live.mp3')
   assert.equal(res.isFromCache, false)
+})
+
+test('三条备用中前一条挂起、第二条不可用，第三条不必等待第一条超时', async() => {
+  const calls = [], errors = []
+  let stopped = false
+  const h = harness({
+    providers: [primary, backup, unused], hedgeDelayMs: 10, timeoutMs: 250,
+    request: id => {
+      calls.push(id)
+      if (id === primary) return { promise: new Promise(() => {}), cancel: () => { stopped = true } }
+      if (id === backup) return { promise: Promise.reject(Error('not supported')) }
+      return { promise: Promise.resolve('https://audio.test/last') }
+    },
+    onFailure: id => { errors.push(id) },
+  })
+  assert.equal((await h.run()).providerId, unused)
+  assert.deepEqual(calls, [primary, backup, unused])
+  assert.deepEqual(errors, [backup], '已取消的慢请求不能被记成超时')
+  assert.equal(stopped, true)
+})
+
+test('原曲前两条线路均挂起时错峰放行第三条，成功即取消等待，不再触发第四条', async() => {
+  const calls = [], cancelled = []
+  const h = harness({
+    providers: [primary, backup, unused, 'user_api_fourth'], fastStart: true, hedgeDelayMs: 10, timeoutMs: 500,
+    request: id => {
+      calls.push(id)
+      return id === unused
+        ? { promise: Promise.resolve('https://audio.test/third') }
+        : { promise: new Promise(() => {}), cancel: () => { cancelled.push(id) } }
+    },
+  })
+  const result = await h.run()
+  assert.equal(result.providerId, unused)
+  assert.deepEqual(calls, [primary, backup, unused])
+  assert.deepEqual(cancelled, [primary, backup])
 })
 
 test('hedged primary-to-backup racing wakes backup when primary stalls and cancels the loser', async() => {

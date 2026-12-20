@@ -199,7 +199,23 @@ const providerConfig = {
 } as const
 
 const accountValidationCache = new Map<MusicAccountProvider, { connected: boolean, state: MusicAccountConnectionState, expiresAt: number }>()
-const officialMusicUrlCache = new Map<string, { url: string, quality: LX.Quality, reportSongId?: string, expiresAt: number }>()
+const officialMusicUrlCache = new Map<string, {
+  sessionKey: string
+  result: Promise<{ url: string, quality: LX.Quality } | null>
+  reportSongId?: string
+  expiresAt?: number
+}>()
+let officialCacheRevision = 0
+export const clearOfficialMusicUrlCache = () => {
+  ++officialCacheRevision
+  for (const [key, entry] of officialMusicUrlCache) {
+    // 未完成请求仍需经过原有账号校验并交付给正在等待的播放器，清理后新请求不复用它。
+    if (entry.expiresAt == null) {
+      const forget = () => officialMusicUrlCache.delete(key)
+      void entry.result.then(forget, forget)
+    } else officialMusicUrlCache.delete(key)
+  }
+}
 let qqPlaybackGuid = ''
 let neteasePlaybackDeviceId = ''
 let qqDailyKeyWindow: BrowserWindow | null = null
@@ -1116,6 +1132,19 @@ const getNeteaseOfficialMusicUrl = async(songId: string, quality: LX.Quality, al
   return null
 }
 
+// 每次命中前仍核对本机登录态；只在主进程内保存会话摘要，不保留原始凭据。
+const getPlaybackSessionKey = async(provider: 'tx' | 'wy') => {
+  if (provider == 'tx') {
+    const { uin, authst, tmeLoginType } = await getQQAccountCredentials()
+    if (!uin || !authst) return ''
+    return createHash('sha256').update(`${tmeLoginType}:${uin}:${authst}`).digest('hex')
+  }
+  const cookies = await session.fromPartition(providerConfig.wy.partition).cookies.get({ url: 'https://music.163.com/' })
+  const tokens = cookies.filter(cookie => /^music_[ua]$/i.test(cookie.name) && cookie.value)
+    .map(cookie => [cookie.name, cookie.value])
+  return tokens.length ? createHash('sha256').update(JSON.stringify(tokens)).digest('hex') : ''
+}
+
 export const getMusicAccountMusicUrl = async(request: MusicAccountMusicUrlRequest): Promise<MusicAccountMusicUrlResult> => {
   const unavailable = (status: MusicAccountMusicUrlResult['status']): MusicAccountMusicUrlResult => ({
     provider: request.provider,
@@ -1123,32 +1152,35 @@ export const getMusicAccountMusicUrl = async(request: MusicAccountMusicUrlReques
     url: '',
     quality: request.quality,
   })
-  if (request.provider == 'kg') return unavailable('unavailable')
+  const { provider, songId, mediaId, quality, allowQualityFallback } = request
+  if (provider != 'tx' && provider != 'wy') return unavailable('unavailable')
   try {
-    if (!await hasLoginCookie(request.provider)) return unavailable('login_required')
-    await configureAccountSessionProxy(request.provider)
-  } catch (error) {
-    console.warn(`[musicAccount] ${request.provider} credential check unavailable`, error)
-    return unavailable('error')
-  }
-
-  const cacheKey = `${request.provider}:${request.songId}:${request.mediaId ?? ''}:${request.quality}`
-  const cached = officialMusicUrlCache.get(cacheKey)
-  if (!request.refresh && cached && (request.allowQualityFallback !== false || cached.quality == request.quality) && cached.expiresAt > Date.now()) {
-    const reportSongId = /^\d+$/.test(request.reportSongId ?? '') ? request.reportSongId : cached.reportSongId
-    return { provider: request.provider, status: 'available', url: cached.url, quality: cached.quality, reportSongId }
-  }
-
-  try {
-    const result = request.provider == 'tx'
-      ? await getQQOfficialMusicUrl(request.songId, request.mediaId ?? request.songId, request.quality, request.allowQualityFallback)
-      : await getNeteaseOfficialMusicUrl(request.songId, request.quality, request.allowQualityFallback)
-    if (!result) return unavailable('unavailable')
-    const reportSongId = request.provider == 'tx'
-      ? (/^\d+$/.test(request.reportSongId ?? '') ? request.reportSongId : request.songId)
-      : request.songId
-    officialMusicUrlCache.set(cacheKey, { ...result, reportSongId, expiresAt: Date.now() + 5 * 60_000 })
-    return { provider: request.provider, status: 'available', ...result, reportSongId }
+    const sessionKey = await getPlaybackSessionKey(provider)
+    if (!sessionKey) return unavailable('login_required')
+    const cacheKey = `${provider}:${officialCacheRevision}:${JSON.stringify([songId, mediaId, quality, allowQualityFallback !== false])}`
+    let entry = officialMusicUrlCache.get(cacheKey)
+    if (request.refresh === true || !entry || entry.sessionKey != sessionKey || (entry.expiresAt != null && entry.expiresAt <= Date.now())) {
+      const load = async() => {
+        await configureAccountSessionProxy(provider)
+        const result = provider == 'tx'
+          ? await getQQOfficialMusicUrl(songId, mediaId ?? songId, quality, allowQualityFallback)
+          : await getNeteaseOfficialMusicUrl(songId, quality, allowQualityFallback)
+        if (!result || await getPlaybackSessionKey(provider) != sessionKey) return null
+        return result
+      }
+      // 预取和正式播放共用同一请求。强制刷新替换旧项，失败不缓存。
+      entry = { sessionKey, result: load() }
+      officialMusicUrlCache.set(cacheKey, entry)
+    }
+    try {
+      const result = await entry.result
+      if (!result || officialMusicUrlCache.get(cacheKey) !== entry) return unavailable('unavailable')
+      entry.expiresAt ??= Date.now() + 5 * 60_000
+      if (provider == 'tx' && /^\d+$/.test(request.reportSongId ?? '')) entry.reportSongId = request.reportSongId
+      return { provider, status: 'available', ...result, reportSongId: entry.reportSongId ?? songId }
+    } finally {
+      if (entry.expiresAt == null && officialMusicUrlCache.get(cacheKey) === entry) officialMusicUrlCache.delete(cacheKey)
+    }
   } catch (error) {
     console.warn(`[musicAccount] ${request.provider} official music URL unavailable`, error)
     return unavailable(isQQMusicLoginRequiredError(error) ? 'login_required' : 'error')

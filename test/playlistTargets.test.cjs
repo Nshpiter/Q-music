@@ -12,6 +12,67 @@ const load = name => {
   return context.exports
 }
 
+function favoriteMenu(getMusicAccountPlaylists, syncQQFavorites = async() => ({ total: 0 })) {
+  const source = fs.readFileSync(path.join(root, 'src/renderer/components/common/QQFavoriteTarget.vue'), 'utf8')
+  const script = require('@vue/compiler-sfc').parse(source).descriptor.script.content
+  const writes = []
+  const modules = {
+    '@common/utils/vueTools': { ...require('vue'), onBeforeUnmount() {} },
+    '@renderer/store/list/syncSourceList': { syncQQFavorites },
+    '@renderer/utils/ipc': {
+      getMusicAccountPlaylists,
+      addQQFavoriteSong: async(mid, action, id) => {
+        writes.push(id)
+        return { status: 'added', accountId: 'user' }
+      },
+    },
+  }
+  const context = { exports: {}, require: id => modules[id] ?? {} }
+  vm.runInNewContext(ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, context)
+  const menu = context.exports.default.setup({ musicInfo: { source: 'tx', meta: { songId: '123' } } }, { emit() {} })
+  return { ...menu, writes }
+}
+
+const target = { id: 'dir:9', name: '歌单 A', accountId: 'user', kind: 'created' }
+test('刷新后保留仍可用的手选歌单；已删除或换号时不提交旧 id，也不默认为我喜欢', async() => {
+  for (const replacement of [[], [{ ...target, accountId: 'other' }]]) {
+    let playlists = [target]
+    const menu = favoriteMenu(async() => ({ status: 'available', playlists }))
+    await menu.loadTargets()
+    menu.selectTarget(target.id)
+    await menu.loadTargets()
+    assert.equal(menu.targetName.value, target.name)
+    playlists = replacement
+    await menu.loadTargets()
+    assert.equal(menu.playlistId.value, null)
+    assert.equal(menu.submitDisabled.value, true)
+    await menu.submit()
+    assert.deepEqual(menu.writes, [])
+    menu.selectTarget('')
+    await menu.submit()
+    assert.deepEqual(menu.writes, [undefined])
+  }
+})
+
+test('后台同步完成时只回写我喜欢，保留当前选中的另一歌单及收藏状态', async() => {
+  let finish
+  const menu = favoriteMenu(async() => ({ status: 'available', playlists: [target] }),
+    () => new Promise(resolve => { finish = resolve }))
+  await menu.loadTargets()
+  await menu.submit()
+  assert.equal(menu.localSync.value, 'list_sync_favorite_pending')
+  menu.selectTarget(target.id)
+  finish({ total: 1, failed: 0 })
+  await new Promise(setImmediate)
+  assert.equal(menu.localSync.value, '')
+  assert.equal(menu.status.value, '')
+  await menu.submit()
+  assert.deepEqual(menu.writes, [undefined, target.id])
+  menu.selectTarget('')
+  assert.equal(menu.localSync.value, 'list_sync_favorite_done')
+  assert.equal(menu.status.value, 'added')
+})
+
 test('QQ 指定公开歌单必须映射到当前账号的目录 ID；不接受他人歌单', async() => {
   const { resolveQQPlaylistTarget, isQQPlaylistId, checkQQPlaylistSong } = load('qqPlaylistTarget')
   const call = async() => ({ v_playlist: [{ tid: '987654321', dirId: 5 }, { tid: '123456789', dirId: 201 }] })

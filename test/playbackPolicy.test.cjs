@@ -177,6 +177,56 @@ test('首选快则不搜索；慢时最多两个平台并行，命中立即取�
   assert.equal(searched, 1)
 })
 
+test('两路都卡住后才使用第三个位置，快速失败时可继续补位，成功后停止所有请求', async() => {
+  const calls = []
+  const started = Date.now()
+  let peak = 0, active = 0, cancelled = 0
+  const result = await policy.resolvePlaybackRoutes({
+    ...routeOptions, recoveryDelayMs: 35,
+    search: async() => [...tracks, { source: 'mg', id: 'mg_1' }],
+    request: async(item, quality, signal) => {
+      calls.push([item.source, Date.now() - started])
+      peak = Math.max(peak, ++active)
+      if (item.source === 'tx' || item.source === 'wy') return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => { cancelled++; reject(Error('cancelled')) })
+      })
+      await new Promise(resolve => setTimeout(resolve, 12))
+      active--
+      if (item.source === 'kg') throw Error('missing')
+      return item.source
+    },
+  })
+  assert.equal(result, 'kw')
+  assert.equal(peak, 3)
+  assert.equal(cancelled, 2)
+  assert.ok(calls[2][1] - calls[1][1] >= 34)
+  await new Promise(resolve => setTimeout(resolve, 15))
+  assert.deepEqual(calls.map(([source]) => source), ['tx', 'wy', 'kg', 'kw'])
+})
+
+test('即使允许第三路，前两路及时成功、切歌或限流均不触发额外平台', async() => {
+  for (const event of ['ready', 'cancelled', '429']) {
+    const calls = []
+    const controller = new AbortController()
+    const pending = policy.resolvePlaybackRoutes({
+      ...routeOptions, recoveryDelayMs: 40, signal: controller.signal,
+      search: async() => tracks,
+      request: async item => {
+        calls.push(item.source)
+        if (item.source === 'tx') return new Promise(() => {})
+        await new Promise(resolve => setTimeout(resolve, 12))
+        if (event === 'ready') return item.source
+        if (event === 'cancelled') controller.abort()
+        throw Error(event)
+      },
+    })
+    if (event === 'ready') assert.equal(await pending, 'wy')
+    else await assert.rejects(pending, { message: event })
+    await new Promise(resolve => setTimeout(resolve, 45))
+    assert.deepEqual(calls, ['tx', 'wy'])
+  }
+})
+
 test('快候选成功不等慢搜索；快候选失败时能接住迟到的匹配，且不重复取址', async() => {
   for (const fast of [true, false]) {
     const calls = []

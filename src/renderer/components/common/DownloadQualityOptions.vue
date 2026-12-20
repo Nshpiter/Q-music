@@ -27,40 +27,40 @@ defineEmits<{ select: [quality: string] }>()
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px 8px;
+  padding: 12px 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: 11px;
   text-align: left;
   background: transparent;
   color: var(--color-font);
   cursor: pointer;
-  transition: background-color .16s ease;
+  transition: background-color .16s ease, transform .14s ease;
   & + &::before {
     content: '';
     position: absolute;
     top: 0;
-    left: 8px;
-    right: 8px;
+    left: 10px;
+    right: 10px;
     height: 1px;
-    background: rgb(from var(--color-font) r g b / .08);
+    background: rgb(from var(--color-font) r g b / .07);
     pointer-events: none;
   }
   &:hover:not(:disabled) { background: rgb(from var(--color-font) r g b / .045); }
-  &:active:not(:disabled) { background: rgb(from var(--color-font) r g b / .075); }
-  &:focus-visible { outline: 2px solid var(--color-font-label); outline-offset: -2px; }
+  &:active:not(:disabled) { background: rgb(from var(--color-font) r g b / .075); transform: scale(.99); }
+  &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
   &:disabled { opacity: .5; cursor: wait; }
   > svg {
     width: 16px; height: 16px; flex: none; fill: none;
-    stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+    stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
     color: var(--color-font-label);
-    transition: color .16s ease;
+    transition: color .16s ease, transform .16s ease;
   }
-  &:hover:not(:disabled) > svg { color: var(--color-font); }
+  &:hover:not(:disabled) > svg { color: var(--color-primary); transform: translateY(1px); }
 }
 .info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
-.name { font-size: 13px; font-weight: 500; line-height: 1.5; }
-.description, .size, .status { color: var(--color-font-label); font-size: 11px; line-height: 1.5; }
-.size { flex: none; font-variant-numeric: tabular-nums; }
+.name { font-size: 13px; font-weight: 560; line-height: 1.45; }
+.description, .size, .status { color: var(--color-font-label); font-size: 11px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.size { flex: none; padding: 2px 7px; border-radius: 999px; background: rgb(from var(--color-font) r g b / .05); font-variant-numeric: tabular-nums; }
 .status { margin: 8px 0 0; }
 
 @media (prefers-reduced-motion: reduce) {

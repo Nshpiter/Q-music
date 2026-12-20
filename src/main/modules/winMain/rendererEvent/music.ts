@@ -1,6 +1,7 @@
 import { WIN_MAIN_RENDERER_EVENT_NAME } from '@common/ipcNames'
 import { mainHandle } from '@common/mainIpc'
 import { trashLocalMusicFile } from '@main/utils/trashLocalMusic'
+import { clearOfficialMusicUrlCache } from '../musicAccount'
 
 
 export default () => {
@@ -58,6 +59,7 @@ export default () => {
   })
   mainHandle(WIN_MAIN_RENDERER_EVENT_NAME.clear_music_url, async() => {
     await global.lx.worker.dbService.musicUrlClear()
+    clearOfficialMusicUrlCache()
   })
   mainHandle(WIN_MAIN_RENDERER_EVENT_NAME.get_music_url_count, async() => {
     return global.lx.worker.dbService.musicUrlCount()

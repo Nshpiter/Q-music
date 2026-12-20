@@ -1,8 +1,14 @@
-import { orderFallbackCandidates, resolvePlaybackRoutes, resolveWithSlowBackup } from '@common/utils/playbackPolicy'
+import { FALLBACK_PLATFORMS, orderFallbackCandidates, resolvePlaybackRoutes, resolveWithSlowBackup } from '@common/utils/playbackPolicy'
 import { apiSource, qualityList } from '@renderer/store'
 import { assertApiSupport } from '@renderer/store/utils'
 import musicSdk from '@renderer/utils/musicSdk'
-import * as ipcModule from '@renderer/utils/ipc'
+import {
+  getConnectedPlaybackSources,
+  getMusicAccountMusicUrl,
+  getMusicUrl as getStoreMusicUrl,
+  removeMusicUrl as removeStoreMusicUrl,
+  getPlayerLyric as getStoreLyric,
+} from '@renderer/utils/ipc'
 import { appSetting } from '@renderer/store/setting'
 import { langS2T, toNewMusicInfo, toOldMusicInfo } from '@renderer/utils'
 import { withMusicRequestTimeout as withTimeout } from '@renderer/utils/musicRequest'
@@ -11,22 +17,19 @@ import { apis } from '@renderer/utils/musicSdk/api-source'
 import type { MusicUrlRequestOptions } from './index'
 import { resolveCustomMusicUrl } from './userApiFallback'
 
-const {
-  getMusicAccountMusicUrl,
-  getMusicUrl: getStoreMusicUrl,
-  removeMusicUrl: removeStoreMusicUrl,
-  getPlayerLyric: getStoreLyric,
-} = ipcModule
+type CandidateListener = (items: LX.Music.MusicInfoOnline[]) => void
+type SubscribeToSearch = (signal?: AbortSignal, onCandidates?: CandidateListener) => Promise<LX.Music.MusicInfoOnline[]>
 
-
-interface OtherSourceRequestEntry {
-  promise: Promise<LX.Music.MusicInfoOnline[]>
-  first: Promise<LX.Music.MusicInfoOnline[]>
-  readers: number
-}
-
-const getOtherSourcePromises = new Map<string, OtherSourceRequestEntry>()
-const otherSourceCache = new Map<LX.Music.MusicInfo | LX.Download.ListItem, LX.Music.MusicInfoOnline[]>()
+const OTHER_SOURCE_CACHE_LIMIT = 50
+const createMatchCache = () => ({
+  pendingSearches: new Map<string, SubscribeToSearch>(),
+  otherSourceCache: new Map<string, LX.Music.MusicInfoOnline[]>(),
+  // 只记本次会话中命中的歌曲，不复用旧音频地址，不改写用户的歌单。
+  recentFallbacks: new Map<string, LX.Music.MusicInfoOnline>(),
+})
+let matchCache = createMatchCache()
+// 整体替换，保证旧请求仍能返回给原调用方，但不会重新填入刚清理的缓存。
+export const clearSourceMatchCache = () => { matchCache = createMatchCache() }
 export const existTimeExp = /\[\d{1,2}:.*\d{1,4}\]/
 
 const waitWithSignal = async<T>(promise: Promise<T>, signal?: AbortSignal, onAbort?: () => void): Promise<T> => {
@@ -60,51 +63,30 @@ const waitWithSignal = async<T>(promise: Promise<T>, signal?: AbortSignal, onAbo
   })
 }
 
-export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false, signal?: AbortSignal, onCandidates?: (items: LX.Music.MusicInfoOnline[]) => void): Promise<LX.Music.MusicInfoOnline[]> => {
+export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh = false, signal?: AbortSignal, onCandidates?: CandidateListener): Promise<LX.Music.MusicInfoOnline[]> => {
+  const { pendingSearches, otherSourceCache } = matchCache
   if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
-  if (!isRefresh && otherSourceCache.has(musicInfo)) return otherSourceCache.get(musicInfo)!
-  let key: string
-  let searchMusicInfo: {
-    name: string
-    singer: string
-    source: string
-    albumName: string
-    interval: string
+  const track = 'progress' in musicInfo ? musicInfo.metadata.musicInfo : musicInfo
+  const searchMusicInfo = {
+    name: track.name,
+    singer: track.singer,
+    source: track.source,
+    albumName: track.meta.albumName,
+    interval: track.interval ?? '',
   }
-  if ('progress' in musicInfo) {
-    key = `local_${musicInfo.id}`
-    searchMusicInfo = {
-      name: musicInfo.metadata.musicInfo.name,
-      singer: musicInfo.metadata.musicInfo.singer,
-      source: musicInfo.metadata.musicInfo.source,
-      albumName: musicInfo.metadata.musicInfo.meta.albumName,
-      interval: musicInfo.metadata.musicInfo.interval ?? '',
-    }
-  } else {
-    key = `${musicInfo.source}_${musicInfo.id}`
-    searchMusicInfo = {
-      name: musicInfo.name,
-      singer: musicInfo.singer,
-      source: musicInfo.source,
-      albumName: musicInfo.meta.albumName,
-      interval: musicInfo.interval ?? '',
-    }
+  // 列表、下载和预取可能持有同一首歌的不同副本。刷新只跳过缓存，不另开相同的在途搜索。
+  const requestKey = JSON.stringify([track.id, searchMusicInfo])
+  const cached = !isRefresh && otherSourceCache.get(requestKey)
+  if (cached) {
+    otherSourceCache.delete(requestKey)
+    otherSourceCache.set(requestKey, cached)
+    return [...cached]
   }
-  const requestKey = isRefresh ? `${key}_refresh` : key
-  const subscribe = async(entry: OtherSourceRequestEntry) => {
-    entry.readers++
-    if (onCandidates) {
-      void entry.first.then(items => {
-        if (!signal?.aborted) onCandidates([...items])
-      }).catch(error => { console.warn('[music] first candidates failed', error) })
-    }
-    return waitWithSignal(entry.promise, signal, () => { entry.readers-- })
-  }
-  const pendingRequest = getOtherSourcePromises.get(requestKey)
-  if (pendingRequest) return subscribe(pendingRequest)
+  const pending = pendingSearches.get(requestKey)
+  if (pending) return pending(signal, onCandidates)
 
-  let sendFirst!: (items: LX.Music.MusicInfoOnline[]) => void
-  const first = new Promise<LX.Music.MusicInfoOnline[]>(resolve => { sendFirst = resolve })
+  const readers = new Set<CandidateListener>()
+  let latest: LX.Music.MusicInfoOnline[] = []
   const normalizeMatches = (items: unknown[]) => items.flatMap(item => {
     // 各平台的旧版歌曲字段不齐全时，只跳过损坏的条目。
     try { return [toNewMusicInfo(item) as LX.Music.MusicInfoOnline] } catch { return [] }
@@ -116,25 +98,39 @@ export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.
     }, 15_000)
     musicSdk.findMusic(searchMusicInfo, {
       onCandidates(items: unknown[]) {
+        if (!timeout) return
         const candidates = normalizeMatches(items)
-        if (timeout && candidates.length) sendFirst(candidates)
+        if (candidates.length <= latest.length) return
+        latest = candidates
+        for (const notify of [...readers]) notify(latest)
       },
     }).then((otherSource) => {
       const source = normalizeMatches(otherSource)
-      if (source.length && timeout && requestEntry.readers > 0) {
-        if (otherSourceCache.size > 10) otherSourceCache.clear()
-        otherSourceCache.set(musicInfo, source)
+      if (timeout && readers.size) {
+        otherSourceCache.delete(requestKey)
+        if (source.length) otherSourceCache.set(requestKey, [...source])
+        if (otherSourceCache.size > OTHER_SOURCE_CACHE_LIMIT) otherSourceCache.delete(otherSourceCache.keys().next().value!)
       }
       resolve(source)
     }).catch(reject).finally(() => {
       if (timeout) clearTimeout(timeout)
     })
   }).finally(() => {
-    if (getOtherSourcePromises.get(requestKey)?.promise == promise) getOtherSourcePromises.delete(requestKey)
+    pendingSearches.delete(requestKey)
+    readers.clear()
   })
-  const requestEntry: OtherSourceRequestEntry = { promise, first, readers: 0 }
-  getOtherSourcePromises.set(requestKey, requestEntry)
-  return subscribe(requestEntry)
+  const subscribe: SubscribeToSearch = async(signal, onCandidates) => {
+    const notify: CandidateListener = items => {
+      if (!onCandidates || signal?.aborted) return
+      try { onCandidates([...items]) } catch (error) { console.warn('[music] candidates failed', error) }
+    }
+    readers.add(notify)
+    const result = waitWithSignal(promise, signal, () => { readers.delete(notify) })
+    if (latest.length) notify(latest)
+    return result
+  }
+  pendingSearches.set(requestKey, subscribe)
+  return subscribe(signal, onCandidates)
 }
 
 
@@ -474,9 +470,16 @@ const getOfficialQuality = (quality: LX.Quality) => {
   return getQualityFallbacks(quality).find(item => OFFICIAL_QUALITYS.includes(item)) ?? '128k'
 }
 
-const resolveCustomMusicRoute = async<T extends LX.Music.MusicInfo>(musicInfo: T, quality: LX.Quality, isRefresh: boolean, requestOptions: MusicUrlRequestOptions) => {
+interface OnlineRouteOptions extends MusicUrlRequestOptions {
+  cacheReads?: Map<string, ReturnType<typeof getStoreMusicUrl>>
+  fastStart?: boolean
+}
+
+const resolveCustomMusicRoute = async<T extends LX.Music.MusicInfo>(musicInfo: T, quality: LX.Quality, isRefresh: boolean, requestOptions: OnlineRouteOptions, cacheOnly = false) => {
   const platformRoute = (id: string) => `${musicInfo.source}:${id}`
   const result = await resolveCustomMusicUrl(musicInfo, quality, {
+    cacheOnly,
+    fastStart: requestOptions.fastStart,
     allowQualityFallback: requestOptions.allowQualityFallback ?? appSetting['player.autoQualityFallback'],
     providerScope: requestOptions.userApiScope,
     signal: requestOptions.signal,
@@ -487,13 +490,24 @@ const resolveCustomMusicRoute = async<T extends LX.Music.MusicInfo>(musicInfo: T
       return (requestOptions.excludedRouteKeys?.has(routeKey) ?? false) || (cached && (isRefresh || (requestOptions.refreshRouteKeys?.has(routeKey) ?? false)))
     },
     readCache: async(id, targetQuality) => {
-      const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality, id)
-      if (!cachedUrl) return null
+      // 预查和正式取址共用本次读取；失败的 IPC 允许重新尝试。
+      const key = createMusicRouteKey('cache', musicInfo, targetQuality, id)
+      const reads = requestOptions.cacheReads
+      let pending = reads?.get(key)
+      if (!pending) {
+        pending = getStoreMusicUrl(musicInfo, targetQuality, id).catch(error => {
+          reads?.delete(key)
+          throw error
+        })
+        reads?.set(key, pending)
+      }
+      const cachedUrl = await pending
+      if (!cachedUrl || requestOptions.signal?.aborted) return null
       try {
         const url = normalizeOnlineMusicUrl(cachedUrl)
         if (!requestOptions.excludedUrls?.has(url)) return url
       } catch {}
-      requestOptions.onRouteFailed?.(createMusicRouteKey('cache', musicInfo, targetQuality, id), cachedUrl)
+      requestOptions.onRouteFailed?.(key, cachedUrl)
       void removeStoreMusicUrl(musicInfo, targetQuality, id)
       return null
     },
@@ -526,7 +540,7 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
   musicInfo: LX.Music.MusicInfoOnline
   quality: LX.Quality
   isRefresh: boolean
-  requestOptions?: MusicUrlRequestOptions
+  requestOptions?: OnlineRouteOptions
 }): Promise<OnlineMusicUrlResult> => {
   const allowQualityFallback = requestOptions.allowQualityFallback ?? (appSetting['player.autoQualityFallback'] !== false)
   const routeStrategy = requestOptions.routeStrategy ?? 'all'
@@ -582,7 +596,7 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
           'official music URL timeout',
           { signal },
         )
-        if (officialResult?.status == 'available' && officialResult.url) {
+        if (officialResult?.status == 'available' && officialResult.url && (allowQualityFallback || officialResult.quality == quality)) {
           const url = normalizeOnlineMusicUrl(officialResult.url)
           failedUrl = url
           if (!isUrlExcluded(url)) {
@@ -609,22 +623,30 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
     return null
   }
 
-  // 选择自定义 API 时，官方账号线路只作为兜底；未选择自定义 API 时
-  // 保持原有的官方优先行为，避免改变普通用户的播放习惯。
+  // 未选择自定义 API 时仍优先官方。
   if (!preferCustomApi) {
     const officialResult = await tryOfficialRoute()
     if (officialResult) return officialResult
   }
 
   if (routeStrategy == 'official') throw new Error('official music URL unavailable')
-  if (preferCustomApi && !appSetting['common.apiPreferQuality'] && appSetting['common.apiBackupSources']?.length) {
+  const splitBackup = !appSetting['common.apiPreferQuality'] && appSetting['common.apiBackupSources']?.length
+  const assistOfficial = requestOptions.fastStart && isOfficialSource(musicInfo.source)
+  if (preferCustomApi && (splitBackup || assistOfficial)) {
     return resolveWithSlowBackup<OnlineMusicUrlResult>({
       signal: requestOptions.signal,
       cancelledMessage: requestMsg.cancelRequest,
       onBackup: () => { requestOptions.onSwitchBackup?.() },
-      primary: async signal => resolveCustomMusicRoute(musicInfo, quality, isRefresh, { ...requestOptions, signal, userApiScope: 'primary' }),
+      backupDelayMs: requestOptions.fastStart ? 560 : undefined,
+      primary: async signal => resolveCustomMusicRoute(musicInfo, quality, isRefresh, {
+        ...requestOptions, signal, userApiScope: appSetting['common.apiPreferQuality'] ? 'all' : 'primary',
+      }),
+      cachedBackup: isRefresh || !splitBackup ? undefined : async signal => resolveCustomMusicRoute(musicInfo, quality, false, {
+        ...requestOptions, signal, userApiScope: 'backup', allowQualityFallback: false,
+      }, true),
       official: tryOfficialRoute,
-      backup: async signal => resolveCustomMusicRoute(musicInfo, quality, isRefresh, { ...requestOptions, signal, userApiScope: 'backup' }),
+      acceptEarlyOfficial: assistOfficial ? result => result.quality == quality : undefined,
+      backup: splitBackup ? async signal => resolveCustomMusicRoute(musicInfo, quality, isRefresh, { ...requestOptions, signal, userApiScope: 'backup' }) : undefined,
     })
   }
   try {
@@ -747,23 +769,8 @@ const resolveOnlineMusicUrl = async({ musicInfo, quality, isRefresh, requestOpti
 const isOfficialSource = (source: LX.Source) => source == 'tx' || source == 'wy'
 const createMusicCandidateKey = (musicInfo: LX.Music.MusicInfoOnline) => `${musicInfo.source}:${musicInfo.id}`
 
-const connectedAccountCache = { sources: [] as string[], expiresAt: 0 }
-const getConnectedAccountSources = async(signal?: AbortSignal): Promise<string[]> => {
-  if (typeof ipcModule.getMusicAccountStatus !== 'function') return []
-  if (connectedAccountCache.expiresAt > Date.now()) return connectedAccountCache.sources
-  try {
-    const status = await withTimeout(ipcModule.getMusicAccountStatus(), METADATA_WAIT_MS, 'music account status timeout', { signal })
-    const sources: string[] = []
-    if (status?.tx) sources.push('tx')
-    if (status?.wy) sources.push('wy')
-    connectedAccountCache.sources = sources
-    connectedAccountCache.expiresAt = Date.now() + 15_000
-    return sources
-  } catch (error) {
-    if (signal?.aborted) throw error
-    return []
-  }
-}
+const orderPlaybackCandidates = (items: LX.Music.MusicInfoOnline[]) =>
+  orderFallbackCandidates(items, appSetting['player.fallbackPlatforms'] ?? '', isCustomApiSource() ? undefined : getConnectedPlaybackSources())
 
 export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggleSource, isRefresh, retryedMusic = [], requestOptions }: {
   musicInfos: LX.Music.MusicInfoOnline[]
@@ -775,8 +782,7 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
 }): Promise<OnlineMusicUrlResult> => {
   const desiredQuality = quality ?? appSetting['player.playQuality']
   let rateLimitMessage = ''
-  const connectedSources = isCustomApiSource() ? [] : await getConnectedAccountSources(requestOptions?.signal)
-  const candidates = orderFallbackCandidates(musicInfos, appSetting['player.fallbackPlatforms'] ?? '', connectedSources).filter((musicInfo, index, list) => {
+  const candidates = orderPlaybackCandidates(musicInfos).filter((musicInfo, index, list) => {
     const key = createMusicCandidateKey(musicInfo)
     return !retryedMusic.includes(key) && list.findIndex(item => createMusicCandidateKey(item) == key) == index
   })
@@ -810,35 +816,66 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
 }): Promise<OnlineMusicUrlResult> => {
   const targetQuality = quality ?? appSetting['player.playQuality']
   allowToggleSource = allowToggleSource && appSetting['player.autoSourceFallback'] !== false
+  const { recentFallbacks } = matchCache
   const candidate = requestOptions?.originalMusicInfo
   const original = allowToggleSource && candidate && createMusicCandidateKey(candidate) != createMusicCandidateKey(musicInfo) ? candidate : undefined
   const byQuality = !requestOptions?.exact && appSetting['player.fallbackOrder'] == 'quality' && (!requestOptions?.routeStrategy || requestOptions.routeStrategy == 'all')
   const options = {
     ...requestOptions,
     allowQualityFallback: byQuality ? false : requestOptions?.allowQualityFallback,
+    cacheReads: new Map<string, ReturnType<typeof getStoreMusicUrl>>(),
     timedOutOfficialSources: new Set<LX.Source>(),
     blockedApiProviders: requestOptions?.blockedApiProviders ?? new Map<string, Error>(),
   }
-  const hasBackup = isCustomApiSource() && appSetting['common.apiBackupSources']?.length
-  return resolvePlaybackRoutes({
-    initial: original ? [musicInfo, original] : [musicInfo],
+  const custom = isCustomApiSource() && (requestOptions?.routeStrategy ?? 'all') == 'all'
+  const hasBackup = custom && appSetting['common.apiBackupSources']?.length
+  // 仅正常播放与预取加速。下载、强制刷新以及显式指定脚本仍使用原有节奏。
+  const fastPlayback = custom && requestOptions?.routeStrategy == 'all' && !requestOptions.userApiScope && !isRefresh
+  const memoryKey = allowToggleSource && !byQuality && !original && !isRefresh && custom && !requestOptions?.userApiScope
+    ? JSON.stringify([
+      musicInfo.source, musicInfo.id, musicInfo.name, musicInfo.singer, musicInfo.meta.albumName, musicInfo.interval, targetQuality,
+      appSetting['common.apiSource'], appSetting['common.apiBackupSources'], appSetting['common.apiPreferQuality'], appSetting['player.fallbackPlatforms'],
+    ])
+    : undefined
+  const remembered = memoryKey ? recentFallbacks.get(memoryKey) : undefined
+  const initial = original ? [musicInfo, original] : [musicInfo]
+  if (remembered) initial.push(remembered)
+  const result = await resolvePlaybackRoutes<LX.Music.MusicInfoOnline, OnlineMusicUrlResult>({
+    initial,
     quality: targetQuality,
     downgrade: byQuality && (requestOptions?.allowQualityFallback ?? (appSetting['player.autoQualityFallback'] !== false)),
     signal: requestOptions?.signal,
     cancelledMessage: requestMsg.cancelRequest,
     rateLimitMessage: requestMsg.tooManyRequests,
-    firstDelayMs: hasBackup ? 4200 : 1800,
+    // 先给原曲取址时间。仅持续无响应时逐个放行，避免前三个平台占满名额后堵住酷我和咪咕。
+    firstDelayMs: remembered ? 120 : fastPlayback ? 650 : custom ? (hasBackup ? 1100 : 800) : 1200,
+    nextDelayMs: fastPlayback ? 400 : 850,
+    recoveryDelayMs: fastPlayback ? 500 : custom ? 1250 : undefined,
+    maxActive: fastPlayback ? FALLBACK_PLATFORMS.length : undefined,
+    cached: memoryKey && !appSetting['common.apiPreferQuality']
+      ? async(item, target, signal) => resolveCustomMusicRoute(item, target, false, { ...options, signal, allowQualityFallback: false }, true)
+      : undefined,
     search: allowToggleSource ? async(emit, signal) => {
       onToggleSource()
-      const connected = isCustomApiSource() ? [] : await getConnectedAccountSources(signal)
-      const order = (items: LX.Music.MusicInfoOnline[]) => orderFallbackCandidates(items, appSetting['player.fallbackPlatforms'] ?? '', connected)
-      return order(await getOtherSource(original ?? musicInfo, isRefresh, signal, items => { emit(order(items)) }))
+      // 刷新音频地址时仍可沿用同一首歌的匹配结果。
+      return orderPlaybackCandidates(await getOtherSource(original ?? musicInfo, false, signal, items => { emit(orderPlaybackCandidates(items)) }))
     } : undefined,
     request: async(item, target, signal) => {
       if (item !== musicInfo) onToggleSource(item)
-      return resolveOnlineMusicUrl({ musicInfo: item, quality: target, isRefresh, requestOptions: { ...options, signal } })
+      try {
+        return await resolveOnlineMusicUrl({ musicInfo: item, quality: target, isRefresh, requestOptions: { ...options, signal, fastStart: fastPlayback && item === musicInfo } })
+      } catch (error) {
+        if (memoryKey && remembered === item && !signal.aborted && recentFallbacks.get(memoryKey) === item) recentFallbacks.delete(memoryKey)
+        throw error
+      }
     },
   })
+  if (memoryKey && result.musicInfo.source !== musicInfo.source && !requestOptions?.signal?.aborted) {
+    recentFallbacks.delete(memoryKey)
+    recentFallbacks.set(memoryKey, result.musicInfo)
+    if (recentFallbacks.size > OTHER_SOURCE_CACHE_LIMIT) recentFallbacks.delete(recentFallbacks.keys().next().value!)
+  }
+  return result
 }
 
 

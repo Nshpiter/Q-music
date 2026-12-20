@@ -34,10 +34,10 @@ export default ({ list, selectedList, removeAllSelect }) => {
     openUrl(url)
   }
 
-  const runTaskAction = async(index, single, action) => {
+  const runTaskAction = async(index, single, action, batch = selectedList.value) => {
     if (isBusy.value) return
-    const multiple = selectedList.value.length && !single
-    const tasks = multiple ? [...selectedList.value] : [list.value[index]].filter(Boolean)
+    const multiple = batch.length && !single
+    const tasks = multiple ? [...batch] : [list.value[index]].filter(Boolean)
     if (!tasks.length) return
     isBusy.value = true
     try {
@@ -50,16 +50,20 @@ export default ({ list, selectedList, removeAllSelect }) => {
     }
   }
   const handleStartTask = (index, single) => runTaskAction(index, single, startDownloadTasks)
+  const handleRetryFailed = () => runTaskAction(-1, false, startDownloadTasks, list.value.filter(task => task.status == 'error'))
   const handlePauseTask = (index, single) => runTaskAction(index, single, pauseDownloadTasks)
   const handleRemoveTask = (index, single) => runTaskAction(index, single, async(tasks) => {
+    // 等待、失败（包括跳过同名文件）的任务不拥有目标文件。仅允许删除确认前已经完成的文件。
+    const files = new Map(tasks.filter(task => task.isComplate && task.status == 'completed' && task.metadata.filePath)
+      .map(task => [task.id, task.metadata.filePath]))
     let deleteFiles = false
     if (!await dialog.confirm({
-      message: t('download__remove_tip', { count: tasks.length }),
-      checkboxLabel: t('local_remove_files'),
+      message: t(files.size ? 'download__remove_tip' : 'download__remove_records_only_tip', { count: tasks.length }),
+      checkboxLabel: files.size ? t('local_remove_files') : undefined,
       onCheckboxChange: checked => { deleteFiles = checked },
       confirmButtonText: t('lists__remove_tip_button'),
     })) return false
-    if (!deleteFiles) {
+    if (!deleteFiles || !files.size) {
       await removeDownloadTasks(tasks.map(task => task.id))
       return true
     }
@@ -68,7 +72,11 @@ export default ({ list, selectedList, removeAllSelect }) => {
     const removed = []
     let failed = 0
     for (const task of tasks) {
-      const file = task.metadata.filePath || joinPath(appSetting['download.savePath'], task.metadata.fileName)
+      const file = files.get(task.id)
+      if (!file || file != task.metadata.filePath) {
+        removed.push(task.id)
+        continue
+      }
       try {
         await trashLocalMusicFile(file)
         await removeLocalMusicReferences([file])
@@ -102,6 +110,7 @@ export default ({ list, selectedList, removeAllSelect }) => {
     handleSearch,
     handleOpenMusicDetail,
     handleStartTask,
+    handleRetryFailed,
     handlePauseTask,
     handleRemoveTask,
     handleOpenFile,

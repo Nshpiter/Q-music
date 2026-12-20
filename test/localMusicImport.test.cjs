@@ -115,13 +115,14 @@ test('解析过程中目标列表被删除时不重建或写入该列表', async
 test('当前歌曲下载固定点击时的歌曲；未开启下载先确认，本地文件和下载列表不重复下载', async() => {
   const vue = require('vue')
   const playback = vue.reactive({ musicInfo: { id: 'first', source: 'tx', meta: { qualitys: [{ type: '128k' }] } } })
+  const playbackSourceInfo = vue.ref({ musicKey: 'tx:first', startupTiming: { resolveMs: 310 } })
   const setting = vue.reactive({ 'download.enable': false })
   let approve
   const scope = vue.effectScope()
   const component = load('src/renderer/components/layout/PlayDetail/components/ControlBtns.vue', {
     '@common/utils/vueTools': { ...vue, onMounted() {}, onBeforeUnmount() {} },
-    '@renderer/plugins/i18n': { useI18n: () => key => key },
-    '@renderer/store/player/state': { playMusicInfo: playback },
+    '@renderer/plugins/i18n': { useI18n: () => (key, args) => key == 'player__quality_timing' ? args.resolve + '/' + args.buffer : key },
+    '@renderer/store/player/state': { playMusicInfo: playback, playbackSourceInfo },
     '@renderer/store/player/action': {},
     '@renderer/utils/compositions/useNextTogglePlay': { default: () => ({}) },
     '@renderer/utils/compositions/useToggleDesktopLyric': { default: () => ({}) },
@@ -134,8 +135,13 @@ test('当前歌曲下载固定点击时的歌曲；未开启下载先确认，�
   }).default
   try {
     const state = scope.run(() => component.setup())
+    assert.equal(state.qualityTimingText.value, '')
+    playbackSourceInfo.value.startupTiming.bufferMs = 0
+    assert.equal(state.qualityTimingText.value, '0.31/0.00')
+    assert.ok(state.qualityBtnTitle.value.includes(state.qualityTimingText.value))
     const pending = state.showCurrentDownload()
     playback.musicInfo = { id: 'second', source: 'wy' }
+    assert.equal(state.qualityTimingText.value, '')
     approve(true)
     await pending
     assert.equal(setting['download.enable'], true)
@@ -166,15 +172,11 @@ test('音频解析器没有抛错但未识别到音频时，不把损坏文件�
   assert.equal(valid.meta.albumName, 'Album')
 })
 
-test('下载入口的响应式歌曲及嵌套元数据可跨线程传递，任务保存后才更新列表', async() => {
+function downloadFixture({ list = [], get, save, receive }) {
   const vue = require('vue')
-  const song = vue.reactive({ id: 'tx_123', name: '歌曲', singer: '歌手', source: 'tx', meta: vue.reactive({ qualitys: [{ type: '128k' }], _qualitys: { '128k': {} } }) })
-  const list = vue.reactive([])
-  let saved
-  let received
-  let rejectSave = false
-  const actions = load('src/renderer/store/download/action.ts', {
-    '@renderer/utils/ipc': { downloadTasksCreate: async tasks => { if (rejectSave) throw Error('disk unavailable'); saved = structuredClone(tasks) } },
+  return load('src/renderer/store/download/action.ts', {
+    '@renderer/utils/ipc': { downloadTasksGet: get, downloadTasksCreate: save },
+    '@common/utils/download/format': {},
     './state': { downloadList: list },
     '@common/utils/vueTools': vue,
     '@renderer/core/music/online': {},
@@ -182,14 +184,64 @@ test('下载入口的响应式歌曲及嵌套元数据可跨线程传递，任�
     '..': { qualityList: vue.ref({ tx: ['128k'] }) },
     '@renderer/worker/utils': {},
     '@renderer/utils': { arrPush: (target, items) => target.push(...items) },
-    '@common/constants': { DOWNLOAD_STATUS: {} },
+    '@common/constants': { DOWNLOAD_STATUS: { RUN: 'run', WAITING: 'waiting', PAUSE: 'pause' } },
     '../index': {}, './utils': {},
-  }, { window: { app_event: { downloadListUpdate() {} }, lx: { worker: { download: {
+  }, { window: { i18n: { t: key => key }, app_event: { downloadListUpdate() {} }, lx: { worker: { download: {
     createDownloadTasks: async(...args) => {
-      received = structuredClone(args)
-      return received[0].map(musicInfo => ({ id: musicInfo.id, metadata: { musicInfo, quality: received[1], listId: received[4] } }))
+      const snapshot = structuredClone(args)
+      receive?.(snapshot)
+      return snapshot[0].map(musicInfo => ({ id: musicInfo.id, metadata: { musicInfo, quality: snapshot[1], listId: snapshot[4] } }))
     },
   } } } } })
+}
+
+test('播放与下载页并发只初始化一次；空列表不反复读取，已有任务不覆盖', async() => {
+  let reads = 0
+  const get = async() => { reads++; return [] }
+  const actions = downloadFixture({ get })
+  const [a, b] = await Promise.all([actions.getDownloadList(), actions.getDownloadList()])
+  assert.strictEqual(a, b)
+  assert.strictEqual(await actions.getDownloadList(), a)
+  const existing = [{ id: 'tx_1', status: 'run' }]
+  assert.strictEqual(await downloadFixture({ list: existing, get }).getDownloadList(), existing)
+  assert.equal(existing[0].status, 'run')
+  assert.equal(reads, 1)
+})
+
+test('首次下载等待历史任务查重；共用的读取失败后可重试，不重复恢复旧任务', async() => {
+  let reads = 0
+  const saved = []
+  const actions = downloadFixture({
+    get: async() => {
+      if (++reads === 1) throw Error('read failed')
+      return [{ id: 'tx_1', status: 'waiting', metadata: {} }]
+    },
+    save: async tasks => { saved.push(...tasks) },
+  })
+  const create = () => actions.createDownloadTasks([{ id: 'tx_1' }, { id: 'tx_2' }], '128k')
+  await Promise.all([assert.rejects(create(), /read failed/), assert.rejects(actions.getDownloadList(), /read failed/)])
+  assert.equal(saved.length, 0)
+  await create()
+  const list = await actions.getDownloadList()
+  assert.equal(reads, 2)
+  assert.equal(list[0].status, 'pause')
+  assert.deepEqual(list.map(task => task.id), ['tx_1', 'tx_2'])
+  assert.deepEqual(saved.map(task => task.id), ['tx_2'])
+})
+
+test('下载入口的响应式歌曲及嵌套元数据可跨线程传递，任务保存后才更新列表', async() => {
+  const vue = require('vue')
+  const song = vue.reactive({ id: 'tx_123', name: '歌曲', singer: '歌手', source: 'tx', meta: vue.reactive({ qualitys: [{ type: '128k' }], _qualitys: { '128k': {} } }) })
+  const list = vue.reactive([])
+  let saved
+  let received
+  let rejectSave = false
+  const actions = downloadFixture({
+    list,
+    get: async() => [],
+    save: async tasks => { if (rejectSave) throw Error('disk unavailable'); saved = structuredClone(tasks) },
+    receive: args => { received = args },
+  })
   assert.throws(() => structuredClone([song]), { name: 'DataCloneError' })
   await actions.createDownloadTasks([song], '128k', 'source-list')
   assert.equal(list.length, 1)

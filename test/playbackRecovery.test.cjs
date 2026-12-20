@@ -44,12 +44,14 @@ function harness() {
   const info = {
     getList: id => id ? playbackSession.list(id, tracks) : [], getSourceList: () => tracks, setPlayListId: id => { state.playInfo.playerListId = id },
     setPlayMusicInfo: (listId, musicInfo, isTempPlay = false) => { state.playMusicInfo = { listId, musicInfo, isTempPlay }; state.musicInfo.id = musicInfo?.id; state.playInfo.playerPlayIndex = listId ? playbackSession.list(listId, tracks).indexOf(musicInfo) : -1; if (!musicInfo) state.playInfo.playerListId = null },
-    updatePlayIndex: () => { state.playInfo.playerPlayIndex = playbackSession.list('test', tracks).indexOf(state.playMusicInfo.musicInfo) },
+    updatePlayIndex: () => {
+      if (!state.playMusicInfo.isTempPlay) state.playInfo.playerPlayIndex = playbackSession.list('test', tracks).indexOf(state.playMusicInfo.musicInfo)
+    },
     setMusicInfo: data => Object.assign(state.musicInfo, data),
   }
   // PC 用 shallowReactive 对象，保持对象身份。
   const pcPlayback = state.playMusicInfo
-  const pcInfo = { ...info, setPlayMusicInfo: (listId, musicInfo, isTempPlay = false) => { Object.assign(pcPlayback, { listId, musicInfo, isTempPlay }); state.musicInfo.id = musicInfo?.id; state.playInfo.playerPlayIndex = listId ? playbackSession.list(listId, tracks).indexOf(musicInfo) : -1; if (!musicInfo) state.playInfo.playerListId = null } }
+  const pcInfo = { ...info, setPlayMusicInfo: (listId, musicInfo, isTempPlay = false) => { Object.assign(pcPlayback, { listId, musicInfo, isTempPlay }); state.musicInfo.id = musicInfo?.id; if (!isTempPlay) state.playInfo.playerPlayIndex = listId ? playbackSession.list(listId, tracks).indexOf(musicInfo) : -1; if (!musicInfo) state.playInfo.playerListId = null } }
   const plugins = { getCurrentTime: () => state.progress.nowPlayTime, isEmpty: () => empty, setPause: () => { state.isPlay = false }, setPlay: () => { state.isPlay = true }, setStop: () => { empty = true; state.isPlay = false; state.progress.nowPlayTime = 0 },
     setResource: (...args) => { resources.push(mobile ? args[1] : args[0]); positions.push(args[1]); empty = false }, isInitialized: () => true, initial: async() => {}, initTrackInfo: noop,
   }
@@ -75,6 +77,7 @@ function harness() {
     '@renderer/store/player/state': { ...state, isPlay, isPlayPending, playMusicInfo: pcPlayback, playbackSourceInfo: { value: null } },
     '@renderer/store/player/action': { ...pcInfo, clearPlayedList: noop, clearTempPlayeList: () => { state.tempPlayList.splice(0) }, addPlayedList: noop, setAllStatus: val => { status = val }, removeTempPlayList: index => state.tempPlayList.splice(index, 1), removePlayedList: noop },
     '@renderer/store/setting': { appSetting: setting }, '../music/index': music, '../music/translation': { findMatchedTranslation: async() => '' },
+    '@common/utils/userApiFallback': load('src/common/utils/userApiFallback.ts'),
     '@renderer/utils/musicRequest': load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg: { cancelRequest: 'cancelled' } } }, globals),
     '@renderer/utils/message': { requestMsg: { tooManyRequests: 'rate limited', cancelRequest: 'cancelled' } }, '@renderer/utils/index': { getRandom: () => 2 },
     '@renderer/store/list/action': { addListMusics: noop, removeListMusics: noop }, '@renderer/store/list/state': { loveList: { id: 'love' } },
@@ -155,17 +158,141 @@ function watchApiSettings(h, t, preload) {
   }
   const globals = { window: { app_event: { on: noop }, key_event: { on: noop } } }
   if (preload) {
+    preload.events = {}
+    preload.playing = { value: true }
     dependencies['./usePreloadNextMusic'] = load('src/renderer/core/useApp/usePlayer/usePreloadNextMusic.ts', {
       ...dependencies,
+      '@renderer/store/player/state': { ...h.state, isPlay: preload.playing },
       '@renderer/store/player/playProgress': { playProgress: { maxPlayTime: 100 } },
       '@renderer/plugins/player': { onTimeupdate: fn => { preload.tick = fn }, getCurrentTime: () => 95, getPlaybackRate: () => 1 },
       '@renderer/core/player': { ...h.api, getNextPlayMusicInfo: async() => ({ musicInfo: h.tracks[1] }) },
       '@renderer/core/music': { getMusicUrl: preload.request },
-    }, { ...globals, Audio: class { constructor() { preload.probes++ } } }).default
+    }, {
+      window: { lx: { isPlayedStop: false }, app_event: { on(name, fn) { preload.events[name] = fn } } },
+      setTimeout(fn) { preload.timeout = fn; return fn },
+      clearTimeout(fn) { if (preload.timeout === fn) preload.timeout = null },
+      Audio: class {
+        constructor() { preload.probes++; this.events = {} }
+        addEventListener(name, fn) { this.events[name] = fn }
+        removeEventListener(name) { delete this.events[name] }
+        hasAttribute() { return false }
+        set src(url) {
+          if (preload.probe) preload.probe(this, url)
+          else this.events[preload.probeResult ?? 'canplay']()
+        }
+      },
+    }).default
   }
   scope.run(() => load('src/renderer/core/useApp/usePlayer/usePlayer.ts', dependencies, globals).default())
   return setting
 }
+
+function onlinePreload(h, t) {
+  const requests = [], writes = [], probes = []
+  const provider = 'user_api_primary'
+  h.setting['common.apiSource'] = provider
+  h.setting['player.crossfadeSeconds'] = 0
+  const preload = { probes: 0, url: 'https://example.test/first', probe(audio, url) { probes.push(url); preload.audio = audio } }
+  const online = load('src/renderer/core/music/online.ts', {
+    '@renderer/utils/musicSdk/alignLyricExtras': {}, '@renderer/utils/musicSdk/bi': {}, '@renderer/store/list/action': {},
+    '@renderer/store/setting': { appSetting: h.setting },
+    '@renderer/utils/ipc': { saveMusicUrl: (track, quality, url, id) => writes.push([track.id, quality, url, id]) },
+    './utils': { handleGetOnlineMusicUrl: async({ musicInfo, quality, isRefresh, requestOptions }) => {
+      requests.push([isRefresh, [...(requestOptions.excludedUrls ?? [])]])
+      return { musicInfo, quality, url: preload.url, cacheProviderId: provider, transportMode: 'api' }
+    } },
+  })
+  preload.request = online.getMusicUrl
+  h.request(preload.request)
+  watchApiSettings(h, t, preload)
+  return { preload, requests, writes, probes }
+}
+
+if (!mobile) test('预取失败只在本轮排除这个地址，强刷同线路的新地址通过试播才缓存并交接', async t => {
+  for (const same of [false, true]) {
+    const h = harness(), { preload, requests, writes, probes } = onlinePreload(h, t)
+    const first = preload.url
+    preload.tick()
+    await flush()
+    assert.deepEqual(writes, [])
+    preload.audio.error = { code: 4 }
+    preload.audio.events.error()
+    if (!same) preload.url = 'https://example.test/refreshed'
+    await flush()
+    assert.deepEqual(requests, [[false, []], [true, [first]]])
+    assert.deepEqual(probes, same ? [first] : [first, preload.url])
+    assert.deepEqual(writes, [])
+    if (!same) {
+      preload.audio.events.canplay()
+      await flush()
+      assert.deepEqual(writes, [['two', '128k', preload.url, 'user_api_primary']])
+    }
+    await h.start(1)
+    assert.equal(requests.length, same ? 3 : 2)
+    if (same) assert.deepEqual(requests[2], [false, []])
+    assert.deepEqual(h.resources, [preload.url])
+    assert.deepEqual(writes, [['two', '128k', preload.url, 'user_api_primary']])
+  }
+})
+
+if (!mobile) test('预听超时或临时断网允许原地址强刷恢复；媒体中止不重试', async t => {
+  for (const code of ['timeout', 2, 1]) {
+    const h = harness(), { preload, requests, writes } = onlinePreload(h, t)
+    preload.tick()
+    await flush()
+    if (code === 'timeout') preload.timeout()
+    else {
+      preload.audio.error = { code }
+      preload.audio.events.error()
+    }
+    await flush()
+    assert.deepEqual(writes, [])
+    assert.deepEqual(requests, code === 1 ? [[false, []]] : [[false, []], [true, []]])
+    if (code === 1) continue
+    preload.audio.events.canplay()
+    await flush()
+    assert.deepEqual(writes, [['two', '128k', preload.url, 'user_api_primary']])
+  }
+})
+
+if (!mobile) test('暂停时清理进行中的预听，恢复后允许从原地址重新试播', async t => {
+  const h = harness(), { preload, requests, writes } = onlinePreload(h, t)
+  preload.tick()
+  await flush()
+  preload.playing.value = false
+  preload.events.pause()
+  preload.tick()
+  await flush()
+  assert.equal(preload.timeout, null)
+  assert.deepEqual(preload.audio.events, {})
+  assert.deepEqual(requests, [[false, []]])
+  assert.deepEqual(writes, [])
+  preload.playing.value = true
+  preload.tick()
+  await flush()
+  preload.audio.events.canplay()
+  await flush()
+  assert.deepEqual(requests, [[false, []], [false, []]])
+  assert.deepEqual(writes, [['two', '128k', preload.url, 'user_api_primary']])
+})
+
+if (!mobile) test('暂停或切歌取消预听，迟到的可播回调不覆盖正式播放的新缓存', async t => {
+  for (const event of ['pause', 'musicToggled']) {
+    const h = harness(), { preload, requests, writes } = onlinePreload(h, t)
+    preload.tick()
+    await flush()
+    preload.audio.events.canplay()
+    preload.playing.value = false
+    preload.events[event]()
+    preload.tick()
+    preload.url = 'https://example.test/normal'
+    await h.start(1)
+    assert.equal(preload.timeout, null)
+    assert.deepEqual(requests, [[false, []], [false, []]])
+    assert.deepEqual(h.resources, [preload.url])
+    assert.deepEqual(writes, [['two', '128k', preload.url, 'user_api_primary']])
+  }
+})
 
 if (!mobile) test('预加载沿用手选平台与跨平台策略；换源中止旧预加载，迟到结果不试播', async t => {
   const h = harness(), pending = deferred(), calls = []
@@ -190,6 +317,31 @@ if (!mobile) test('预加载沿用手选平台与跨平台策略；换源中止�
   assert.equal(calls[1].requestOptions.signal.aborted, false)
 })
 
+if (!mobile) test('下一首复用刚试播通过的备用线路一次；换歌、改音质、改主源、失效及试播失败都不能误用', async t => {
+  for (const scenario of ['ready', 'other', 'quality', 'source', 'expired', 'error']) {
+    const h = harness()
+    h.setting['player.crossfadeSeconds'] = 0
+    h.setting['common.apiSource'] = 'user_api_main'
+    h.setting['common.apiBackupSources'] = ['user_api_backup']
+    const stream = 'https://example.test/ready' + (scenario == 'expired' ? '?expire=1600000000' : '')
+    const preload = { probes: 0, probeResult: scenario == 'error' ? 'error' : 'canplay', request: async({ onResolved }) => {
+      onResolved?.({ mode: 'api', quality: '128k', resolvedSource: 'kw', cacheProviderId: 'user_api_backup', routeKey: 'api:kw' })
+      return stream
+    } }
+    const setting = watchApiSettings(h, t, preload)
+    preload.tick()
+    await flush()
+    assert.equal(preload.probes, 1)
+    if (scenario == 'quality') setting['player.playQuality'] = '320k'
+    if (scenario == 'source') setting['common.apiSource'] = 'user_api_other'
+    h.request(async() => 'https://example.test/fresh')
+    await h.start(scenario == 'other' ? 2 : 1)
+    assert.deepEqual(h.resources, [scenario == 'ready' ? stream : 'https://example.test/fresh'], scenario)
+    await h.start(1)
+    assert.equal(h.resources.at(-1), 'https://example.test/fresh')
+  }
+})
+
 if (!mobile) test('等待官方地址时修改线路立即取消并重取，迟到的旧地址不能抢回', async t => {
   const h = harness(), old = deferred()
   h.setting['common.apiSource'] = 'user_api_a'
@@ -208,6 +360,178 @@ if (!mobile) test('等待官方地址时修改线路立即取消并重取，迟�
   await flush()
   assert.equal(signals.length, 2)
   assert.deepEqual(h.resources, ['https://example.test/new'])
+})
+
+if (!mobile) test('播放中换源保留旧音频，拿到新地址才按最新进度切换', async() => {
+  const h = harness(), next = deferred()
+  h.request(async() => 'https://example.test/old')
+  await h.start()
+  h.state.isPlay = true
+  h.state.isPlayPending = false
+  h.state.progress.nowPlayTime = 37
+  h.request(() => next.promise)
+  h.api.reloadForApiChange(true)
+  await flush()
+  assert.equal(h.state.isPlay, true)
+  assert.equal(h.state.progress.nowPlayTime, 37)
+  h.state.progress.nowPlayTime = 40
+  next.resolve('https://example.test/new')
+  await flush()
+  assert.deepEqual(h.positions, [0, 40])
+})
+
+if (!mobile) test('换源取址失败时保留原流，不跳歌；用户暂停可取消，恢复后才重试', async() => {
+  const h = harness()
+  h.request(async() => 'https://example.test/old')
+  await h.start()
+  h.state.isPlay = true
+  h.state.isPlayPending = false
+  h.state.progress.nowPlayTime = 22
+  h.request(async() => { throw Error('no source') })
+  h.api.reloadForApiChange(true)
+  await flush()
+  assert.equal(h.state.isPlay, true)
+  assert.equal(h.state.isPlayPending, false)
+  assert.equal([...h.timers.values()].some(timer => timer.delay === 5000), false)
+  const pending = deferred()
+  h.request(() => pending.promise)
+  h.api.reloadForApiChange(true)
+  h.api.pause()
+  pending.resolve('https://example.test/stale')
+  await flush()
+  assert.deepEqual(h.resources, ['https://example.test/old'])
+  h.request(async() => 'https://example.test/resume')
+  h.api.play()
+  await flush()
+  assert.deepEqual(h.resources, ['https://example.test/old', 'https://example.test/resume'])
+  assert.deepEqual(h.positions, [0, 22])
+})
+
+if (!mobile) test('旧流临时缓冲时换源失败或返回相同地址，保留缓冲期限，恢复后不误跳歌', async() => {
+  for (const sameUrl of [false, true]) {
+    const h = harness(), pending = deferred(), url = 'https://example.test/old'
+    h.request(async() => url)
+    await h.start()
+    h.state.isPlay = true
+    h.state.isPlayPending = false
+    h.request(() => pending.promise)
+    h.api.reloadForApiChange(true)
+    // waiting 会依次触发 pause、playerWaiting，和用户主动暂停不同。
+    h.state.isPlay = false
+    h.state.isPlayPending = true
+    if (sameUrl) pending.resolve(url)
+    else pending.reject(Error('unavailable'))
+    await flush()
+    assert.deepEqual(h.resources, [url])
+    assert.equal(h.state.isPlayPending, true)
+    assert.equal(h.status(), 'player__buffering')
+    assert.equal([...h.timers.values()].some(timer => timer.delay === 5000), false)
+    h.state.isPlay = true
+    h.state.isPlayPending = false
+    h.recovery.resetFailures()
+    await h.fire(5000)
+    assert.equal(h.state.playMusicInfo.musicInfo, h.tracks[0])
+  }
+})
+
+if (!mobile) test('热切时旧地址缓冲超时，正在解析的线路排除坏地址，迟到的相同链接不接管', async() => {
+  for (const fallback of [false, true]) {
+    const h = harness(), pending = deferred(), old = 'https://example.test/old'
+    const backup = 'https://example.test/backup'
+    h.request(async() => old)
+    await h.start()
+    h.state.isPlay = true
+    h.state.isPlayPending = false
+    h.state.progress.nowPlayTime = 42
+    let excluded
+    h.request(({ requestOptions }) => {
+      excluded = requestOptions.excludedUrls
+      return pending.promise
+    })
+    h.api.reloadForApiChange(true)
+    h.state.isPlay = false
+    h.api.retryMusicUrl(h.tracks[0])
+    assert.ok(excluded.has(old))
+    pending.resolve(fallback ? backup : old)
+    await flush()
+    assert.deepEqual(h.resources, fallback ? [old, backup] : [old])
+    assert.deepEqual(h.positions, fallback ? [0, 42] : [0])
+    assert.equal([...h.timers.values()].some(timer => timer.delay === 5000), !fallback)
+  }
+})
+
+if (!mobile) test('热切途中连续暂停和恢复，两次过期解析均不能抢回旧流', async() => {
+  const h = harness(), first = deferred(), second = deferred(), calls = []
+  h.request(async() => 'https://example.test/old')
+  await h.start()
+  h.state.isPlay = true
+  h.state.isPlayPending = false
+  h.state.progress.nowPlayTime = 39
+  h.request(async({ isRefresh, requestOptions }) => {
+    calls.push({ isRefresh, signal: requestOptions.signal })
+    return calls.length === 1 ? first.promise : calls.length === 2 ? second.promise : 'https://example.test/new'
+  })
+  h.api.reloadForApiChange(true)
+  h.api.pause()
+  h.api.play()
+  h.api.pause()
+  h.api.play()
+  second.resolve('https://example.test/late2')
+  first.resolve('https://example.test/late1')
+  await flush()
+  assert.deepEqual(calls.map(call => [call.isRefresh, call.signal.aborted]), [[true, true], [true, true], [true, false]])
+  assert.deepEqual(h.resources, ['https://example.test/old', 'https://example.test/new'])
+  assert.deepEqual(h.positions, [0, 39])
+  h.state.isPlay = true
+  h.state.isPlayPending = false
+  h.api.pause()
+  h.api.play()
+  await flush()
+  assert.equal(calls.length, 3)
+  assert.equal(h.state.isPlay, true)
+})
+
+if (!mobile) test('连续手选平台后取址失败只保留上次能播的版本，过期结果不抢回', async() => {
+  const h = harness(), late = deferred()
+  const track = h.tracks[0]
+  track.meta.toggleMusicInfo = { source: 'kw', id: 'playing', meta: {} }
+  h.request(async() => 'https://example.test/playing')
+  await h.start()
+  h.state.isPlay = true
+  h.state.isPlayPending = false
+  track.meta.toggleMusicInfo = { source: 'kg', id: 'slow', meta: {} }
+  h.request(() => late.promise)
+  h.api.reloadCurrentMusic('128k', 'source')
+  track.meta.toggleMusicInfo = null
+  h.request(async() => { throw Error('unavailable') })
+  h.api.reloadCurrentMusic('128k', 'source')
+  await flush()
+  late.resolve('https://example.test/late')
+  await flush()
+  assert.equal(h.status(), 'player__keeping_source')
+  assert.equal(track.meta.toggleMusicInfo?.source, 'kw')
+  assert.deepEqual(h.resources, ['https://example.test/playing'])
+  assert.equal(h.state.isPlayPending, false)
+})
+
+if (!mobile) test('切音质直接找自动命中的平台，换主源仍先找原曲，不能污染歌单', async() => {
+  const h = harness()
+  const match = { id: 'kw_one', source: 'kw', meta: {} }
+  const requests = []
+  h.request(async({ musicInfo, onResolved }) => {
+    requests.push(musicInfo.source)
+    onResolved({ mode: 'api', resolvedSource: 'kw', resolvedMusicInfo: match, quality: '128k' })
+    return 'https://example.test/' + requests.length
+  })
+  await h.start()
+  h.state.isPlay = true
+  h.state.isPlayPending = false
+  h.api.reloadCurrentMusic('320k')
+  await flush()
+  h.api.reloadForApiChange(true)
+  await flush()
+  assert.deepEqual(requests, ['tx', 'kw', 'tx'])
+  assert.equal(h.tracks[0].meta.toggleMusicInfo, undefined)
 })
 
 if (!mobile) test('备用变化不打断稳定主源，换主源续播，暂停时换源等待下一次播放', async t => {
@@ -241,13 +565,38 @@ if (!mobile) test('备用变化不打断稳定主源，换主源续播，暂停�
   assert.equal(h.positions.at(-1), 64)
 })
 
+if (!mobile) test('换源中旧音频也断流，保留最后进度且不再把旧流当成可用', async() => {
+  for (const success of [true, false]) {
+    const h = harness(), pending = deferred()
+    h.request(async() => 'https://example.test/old')
+    await h.start()
+    h.state.isPlay = true
+    h.state.isPlayPending = false
+    h.request(() => pending.promise)
+    h.api.reloadForApiChange(true)
+    h.state.progress.nowPlayTime = 57
+    h.api.retryMusicUrl(h.tracks[0])
+    if (success) pending.resolve('https://example.test/new')
+    else pending.reject(Error('unavailable'))
+    await flush()
+    if (success) assert.deepEqual(h.positions, [0, 57])
+    else {
+      assert.equal(h.state.isPlay, false)
+      assert.equal(h.status(), 'unavailable')
+      assert.ok([...h.timers.values()].some(timer => timer.delay === 5000))
+    }
+  }
+})
+
 if (!mobile) test('添加可用备用源时重新尝试官方兜底歌曲，不打断本地、下载或 B 站', async t => {
   for (const mode of ['official', 'local', 'download', 'bi']) {
     const h = harness()
     h.setting['common.apiSource'] = 'user_api_a'
     if (mode == 'bi') h.tracks[0].source = 'bi'
     const setting = watchApiSettings(h, t)
+    let requests = 0
     h.request(async({ onResolved }) => {
+      requests++
       onResolved({ mode, resolvedSource: h.tracks[0].source, cacheProviderId: 'user_api_a', quality: '128k' })
       return 'https://example.test/' + mode
     })
@@ -256,7 +605,8 @@ if (!mobile) test('添加可用备用源时重新尝试官方兜底歌曲，不�
     h.state.isPlayPending = false
     setting['common.apiBackupSources'] = ['user_api_b']
     await flush()
-    assert.equal(h.resources.length, mode == 'official' ? 2 : 1)
+    assert.equal(requests, mode == 'official' ? 2 : 1)
+    assert.equal(h.resources.length, 1, '新旧地址一致时不重新加载媒体')
   }
 })
 
@@ -563,6 +913,22 @@ test('队列移除普通曲目不动源歌单，正在播放的前一项删除�
   await h.api.playNext()
   await h.fire(200)
   assert.equal(h.state.musicInfo.id, 'three')
+})
+
+test('插播时删除前驱，预取和实际下一首一致，移除首项也不跳过新队首', async() => {
+  for (const [anchor, removed, expected] of [[0, 0, 'two'], [2, 2, 'four'], [2, 0, 'four'], [3, 3, 'one']]) {
+    const h = harness()
+    h.request(async() => 'https://example.test/audio.mp3')
+    await h.start(anchor)
+    h.state.tempPlayList.push({ listId: 'later', musicInfo: { ...h.tracks[0], id: 'inserted' }, isTempPlay: true })
+    await h.api.playNext()
+    assert.equal(h.state.playInfo.playerPlayIndex, anchor)
+    await h.api.removeQueueIndex(removed)
+    assert.equal(h.state.musicInfo.id, 'inserted')
+    assert.equal((await h.api.getNextPlayMusicInfo()).musicInfo.id, expected)
+    await h.api.playNext()
+    assert.equal(h.state.musicInfo.id, expected)
+  }
 })
 
 test('移除当前曲续播下一项；暂停时移除不会自动开始；最后一首移除停止', async() => {

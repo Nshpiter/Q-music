@@ -15,7 +15,7 @@ function load(file, dependencies = {}, globals = {}) {
   }).outputText, context)
   return context.exports
 }
-function harness({ primaryFails = true, officialAvailable = true, backups = ['user_api_backup'], signal, officialResponse, settings = {}, quality = '128k', allowToggleSource = false, requestUrl, alternatives = [], maxWait = Infinity } = {}) {
+function harness({ primaryFails = true, officialAvailable = true, backups = ['user_api_backup'], signal, officialResponse, settings = {}, quality = '128k', allowToggleSource = false, requestUrl, alternatives = [], maxWait = Infinity, readCache = async() => null } = {}) {
   const calls = []
   const routes = []
   const setting = { 'common.apiSource': 'user_api_primary', 'common.apiBackupSources': backups, 'player.playQuality': '128k', 'player.autoQualityFallback': true, 'player.autoSourceFallback': true, ...settings }
@@ -53,12 +53,12 @@ function harness({ primaryFails = true, officialAvailable = true, backups = ['us
     '@renderer/utils/musicRequest': load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg } }, { setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, maxWait)) }),
     '@common/utils/playbackPolicy': policy,
     './userApiFallback': { resolveCustomMusicUrl }, '@renderer/store': { apiSource: { value: 'user_api_primary' } },
-    '@renderer/store/utils': {}, '@renderer/utils/musicSdk': sdk, '@renderer/utils/ipc': { getMusicAccountMusicUrl: official, getMusicUrl: async() => null },
+    '@renderer/store/utils': {}, '@renderer/utils/musicSdk': sdk, '@renderer/utils/ipc': { getMusicAccountMusicUrl: official, getMusicUrl: readCache, getConnectedPlaybackSources: () => [] },
     '@renderer/store/setting': { appSetting: setting }, '@renderer/utils': { toNewMusicInfo: info => info }, '@renderer/utils/message': { requestMsg }, '@renderer/utils/musicSdk/api-source': {},
   }
   const api = load(mobile ? 'src/core/music/utils.ts' : 'src/renderer/core/music/utils.ts', deps, { window: { i18n: { t: key => key } }, global: { i18n: { t: key => key } } })
-  return { calls, routes,
-    run: (overrides = {}) => api.handleGetOnlineMusicUrl({ musicInfo: song, quality, isRefresh: true, allowToggleSource, onToggleSource() {}, signal, requestOptions: { signal, blockedApiProviders: new Map(), ...overrides } }),
+  return { calls, routes, clearMatches: api.clearSourceMatchCache,
+    run: (overrides = {}, isRefresh = true) => api.handleGetOnlineMusicUrl({ musicInfo: song, quality, isRefresh, allowToggleSource, onToggleSource() {}, signal, requestOptions: { signal, blockedApiProviders: new Map(), ...overrides } }),
     alternate: () => api.getOnlineOtherSourceMusicUrl({ musicInfos: alternatives.length ? alternatives : [song], quality, isRefresh: true, onToggleSource() {}, signal, requestOptions: { signal } }),
   }
 }
@@ -146,6 +146,107 @@ test('脚本内部取消只结束这条线路，不等同于切歌', async() => 
   assert.deepEqual(h.calls, ['user_api_primary', 'user_api_backup'])
 })
 
+test('正常播放原曲时主源或备用卡住，同档官方地址可以先接手；只有一个脚本也能接手', async() => {
+  for (const mode of ['primary', 'backup', 'only']) {
+    const h = harness({
+      backups: mode === 'only' ? [] : ['user_api_backup'],
+      requestUrl: async(source, quality, id) => {
+        if (mode === 'backup' && id === 'user_api_primary') throw Error('unavailable')
+        return new Promise(() => {})
+      },
+    })
+    const result = await h.run({ routeStrategy: 'all' }, false)
+    assert.equal(result.transportMode, 'official')
+    assert.deepEqual(h.calls, mode === 'backup' ? ['user_api_primary', 'user_api_backup', 'official'] : ['user_api_primary', 'official'])
+  }
+})
+
+test('低档官方结果不能抢先替换音质，无地址和接口异常也不影响尚在返回的自定义源', async() => {
+  for (const mode of ['lower', 'unavailable', 'error', 'fallback']) {
+    let finish
+    const waiting = new Promise((resolve, reject) => { finish = () => {
+      if (mode === 'fallback') reject(Error('unavailable'))
+      else resolve('https://audio.test/sq')
+    } })
+    const h = harness({
+      quality: 'flac', backups: [], requestUrl: () => waiting,
+      officialResponse: async() => {
+        setTimeout(finish, 15)
+        if (mode === 'error') throw Error('network')
+        return mode === 'unavailable' ? { status: 'login_required' } : { status: 'available', quality: '128k', url: 'https://audio.test/standard' }
+      },
+    })
+    const result = await h.run({ routeStrategy: 'all' }, false)
+    assert.equal(result.quality, mode === 'fallback' ? '128k' : 'flac')
+    assert.equal(h.calls.filter(id => id === 'official').length, 1)
+  }
+})
+
+test('主源很快、明确换源或取消播放时，不额外请求官方地址', async() => {
+  for (const mode of ['fast', 'refresh', 'cancel']) {
+    const controller = new AbortController()
+    const h = harness({ signal: controller.signal, requestUrl: async() => {
+      if (mode === 'cancel') controller.abort()
+      if (mode === 'refresh') await new Promise(resolve => setTimeout(resolve, 400))
+      return 'https://audio.test/main'
+    } })
+    const pending = h.run({ routeStrategy: 'all' }, mode === 'refresh')
+    if (mode === 'cancel') await assert.rejects(pending, /Cancel request/)
+    else assert.equal((await pending).url, 'https://audio.test/main')
+    assert.deepEqual(h.calls, ['user_api_primary'])
+  }
+})
+
+test('主源响应慢时直接采用同平台已缓存的同档备用；正常主源与强制刷新不读备用缓存', async() => {
+  for (const mode of ['slow', 'fast', 'refresh']) {
+    const reads = []
+    let release
+    const primary = new Promise(resolve => { release = resolve })
+    const h = harness({
+      readCache: async(track, quality, provider) => {
+        reads.push([track.source, quality, provider])
+        return provider === 'user_api_backup' ? 'https://audio.test/cached.mp3' : null
+      },
+      requestUrl: async() => primary,
+    })
+    const wait = h.run({}, mode === 'refresh')
+    const timer = setTimeout(() => release('https://audio.test/primary.mp3'), mode === 'fast' ? 0 : 500)
+    const result = await wait
+    clearTimeout(timer)
+    assert.deepEqual(h.calls, ['user_api_primary'])
+    if (mode === 'slow') {
+      assert.equal(result.transportMode, 'cache')
+      assert.equal(result.cacheProviderId, 'user_api_backup')
+      assert.deepEqual(reads, [['tx', '128k', 'user_api_primary'], ['tx', '128k', 'user_api_backup']])
+    } else {
+      assert.equal(result.url, 'https://audio.test/primary.mp3')
+      assert.equal(reads.length, mode === 'refresh' ? 0 : 1)
+    }
+  }
+})
+
+test('同一次取址中备用缓存未命中不重复读取；下一次播放重新查，异常读取可重试', async() => {
+  let reads = 0, failPrimary
+  const h = harness({
+    readCache: async(track, quality, provider) => {
+      if (provider === 'user_api_backup') {
+        reads++
+        failPrimary(Error('unavailable'))
+        if (reads === 2) throw Error('temporary read error')
+      }
+      return null
+    },
+    requestUrl: async(source, quality, id) => id === 'user_api_primary'
+      ? new Promise((resolve, reject) => { failPrimary = reject })
+      : 'https://audio.test/backup.mp3',
+  })
+  assert.equal((await h.run({}, false)).transportMode, 'api')
+  assert.equal(reads, 1)
+  assert.equal((await h.run({}, false)).transportMode, 'api')
+  assert.equal(reads, 3)
+  assert.deepEqual(h.calls, ['user_api_primary', 'user_api_backup', 'user_api_primary', 'user_api_backup'])
+})
+
 test('默认播放入口在主源长时间未返回时启用已选备用', async() => {
   const h = harness({
     requestUrl: async(_source, _quality, id) => id === 'user_api_primary'
@@ -158,18 +259,25 @@ test('默认播放入口在主源长时间未返回时启用已选备用', async
 })
 
 test('等待官方地址期间取消，迟到的结果不能恢复旧歌曲或启动备用源', async() => {
-  for (const route of ['run', 'alternate']) {
+  for (const route of ['run', 'alternate', 'concurrent']) {
     const controller = new AbortController()
     let started, release
     const ready = new Promise(resolve => { started = resolve })
     const pending = new Promise(resolve => { release = resolve })
-    const h = harness({ backups: [], signal: controller.signal, officialResponse: () => { started(); return pending } })
-    const result = h[route]()
+    const concurrent = route === 'concurrent'
+    const h = harness({
+      backups: concurrent ? ['user_api_backup'] : [],
+      signal: controller.signal,
+      requestUrl: concurrent ? async() => (await pending).url : undefined,
+      officialResponse: () => { started(); return pending },
+    })
+    const result = concurrent ? h.run({ routeStrategy: 'all' }, false) : h[route]()
     await ready
     const rejected = assert.rejects(result, /Cancel request/)
     controller.abort()
     release({ status: 'available', url: 'https://audio.test/stale.mp3', quality: '128k' })
     await rejected
+    await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(h.calls, ['user_api_primary', 'official'])
   }
 })
@@ -185,6 +293,78 @@ const availableAt = async(source, quality) => {
   throw Error('unavailable')
 }
 const other = ['kg', 'wy'].map(source => ({ id: `${source}_test`, source, meta: {} }))
+
+test('QQ 无结果、网易云卡住时，排在酷狗之后的酷我缓存直接接手，不向排队平台发出网络请求', async() => {
+  const h = harness({
+    allowToggleSource: true, officialAvailable: false,
+    alternatives: ['wy', 'kg', 'kw'].map(source => ({ id: source + '_track', source, meta: {} })),
+    requestUrl: async source => {
+      if (source === 'wy') return new Promise(() => {})
+      throw Error('unavailable')
+    },
+    readCache: async(track, quality, provider) => track.source === 'kw' && provider === 'user_api_backup' && quality === '128k' ? 'https://audio.test/cached' : null,
+  })
+  const result = await h.run({}, false)
+  assert.equal(result.url, 'https://audio.test/cached')
+  assert.equal(result.musicInfo.source, 'kw')
+  assert.equal(result.cacheProviderId, 'user_api_backup')
+  assert.deepEqual(h.routes, ['tx:user_api_primary:128k', 'tx:user_api_backup:128k', 'wy:user_api_primary:128k'])
+})
+
+test('原平台失败且首个备用已在等待时，后面的同档缓存仍能接手', async() => {
+  const h = harness({
+    signal: AbortSignal.timeout(3000), officialAvailable: false, backups: ['user_api_a', 'user_api_b', 'user_api_c'],
+    readCache: async(track, quality, id) => id === 'user_api_c' ? 'https://audio.test/cached' : null,
+    requestUrl: async(source, quality, id) => {
+      if (id === 'user_api_primary') throw Error('unavailable')
+      return new Promise(() => {})
+    },
+  })
+  const result = await h.run({ routeStrategy: 'all' }, false)
+  assert.equal(result.transportMode, 'cache')
+  assert.equal(result.cacheProviderId, 'user_api_c')
+  assert.deepEqual(h.routes, ['tx:user_api_primary:128k', 'tx:user_api_a:128k'])
+})
+
+test('自动播放时前三个平台均无响应，酷我仍可按顺序接手，不会继续请求咪咕', async() => {
+  const h = harness({
+    signal: AbortSignal.timeout(5000), allowToggleSource: true, officialAvailable: false,
+    alternatives: ['mg', 'kw', 'kg', 'wy'].map(source => ({ id: source + '_track', source, meta: {} })),
+    requestUrl: async source => source === 'kw' ? 'https://audio.test/kw' : new Promise(() => {}),
+  })
+  const result = await h.run({ routeStrategy: 'all' }, false)
+  assert.equal(result.musicInfo.source, 'kw')
+  assert.deepEqual(h.routes.filter(call => call.includes('primary')), ['tx', 'wy', 'kg', 'kw'].map(id => id + ':user_api_primary:128k'))
+  assert.equal(h.calls.filter(call => call === 'search').length, 1)
+})
+
+test('预取命中的酷我可在原平台失败后直接复用，失效时回到配置顺序且不重复匹配', async() => {
+  let working = 'kw'
+  const h = harness({
+    backups: [], officialAvailable: false, allowToggleSource: true,
+    alternatives: ['wy', 'kg', 'kw'].map(source => ({ id: source + '_track', source, meta: {} })),
+    requestUrl: async source => {
+      if (source !== working) throw Error('unavailable')
+      return 'https://audio.test/' + source
+    },
+  })
+  const run = async(refresh = false) => {
+    h.routes.length = 0
+    assert.equal((await h.run({}, refresh)).musicInfo.source, working)
+    return h.routes.map(id => id.split(':')[0])
+  }
+  assert.deepEqual(await run(), ['tx', 'wy', 'kg', 'kw'])
+  assert.deepEqual(await run(), ['tx', 'kw'])
+  working = 'kg'
+  assert.deepEqual(await run(), ['tx', 'kw', 'wy', 'kg'])
+  assert.deepEqual(await run(true), ['tx', 'wy', 'kg'])
+  assert.equal(h.calls.filter(call => call === 'search').length, 1)
+  if (!mobile) {
+    h.clearMatches()
+    assert.deepEqual(await run(), ['tx', 'wy', 'kg'])
+    assert.equal(h.calls.filter(call => call === 'search').length, 2)
+  }
+})
 
 test('优先当前平台先降档，优先音质先跨平台，候选搜索只执行一次', async() => {
   for (const order of ['source', 'quality']) {
@@ -285,7 +465,35 @@ test('getPlayQualityCandidates 对缺少 24-bit 元数据的歌屏蔽 24-bit，�
 })
 
 
-test('PC 接口超时后立即返回取消错误，依然尝试下一个平台', async() => {
+test('PC 排序使用已有登录状态，退出后迟到的账号状态不应覆盖新结果', async() => {
+  let release
+  const status = new Promise(resolve => { release = resolve })
+  const keys = new Proxy({}, { get: () => ({}) })
+  const ipc = load('src/renderer/utils/ipc.ts', {
+    '@common/rendererIpc': { rendererInvoke: async name => {
+      if (name === 'login') return { status: 'connected' }
+      if (name === 'logout') return { status: 'disconnected' }
+      return status
+    } },
+    '@common/ipcNames': { WIN_MAIN_RENDERER_EVENT_NAME: { music_account_login: 'login', music_account_logout: 'logout' } },
+    '@common/utils/vueTools': { markRaw: obj => obj },
+    '@common/hotKey': { HOTKEY_COMMON: keys, HOTKEY_PLAYER: keys, HOTKEY_DESKTOP_LYRIC: keys },
+    '@common/constants': { APP_EVENT_NAMES: {} },
+  })
+  assert.deepEqual([...ipc.getConnectedPlaybackSources()], [])
+  await ipc.loginMusicAccount('tx')
+  assert.deepEqual([...ipc.getConnectedPlaybackSources()], ['tx'])
+  const stale = ipc.getMusicAccountStatus()
+  await ipc.logoutMusicAccount('tx')
+  await ipc.loginMusicAccount('wy')
+  release({ tx: true, wy: false })
+  await stale
+  assert.deepEqual([...ipc.getConnectedPlaybackSources()], ['wy'])
+  await ipc.getMusicAccountStatus()
+  assert.deepEqual([...ipc.getConnectedPlaybackSources()], ['tx'])
+})
+
+test('PC 接口超时后立即返回取消错误，依然尝试下一个平台且不触发账号联网校验', async() => {
   const requestMsg = { cancelRequest: 'cancel http', timeout: 'socket timeout', tooManyRequests: '429', notConnectNetwork: 'offline', unachievable: 'unreachable' }
   const boundedWait = load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg } }, {
     setTimeout: (callback, ms) => setTimeout(callback, Math.min(ms, 25)),
@@ -293,6 +501,7 @@ test('PC 接口超时后立即返回取消错误，依然尝试下一个平台',
   const song = { id: 'a', source: 'kg', name: 'song', singer: 'artist', meta: {} }
   const other = { ...song, id: 'b', source: 'wy' }
   let cancelled = 0
+  let accountChecks = 0
   const api = load('src/renderer/core/music/utils.ts', {
     '@common/utils/playbackPolicy': load('src/common/utils/playbackPolicy.ts'),
     '@renderer/utils/musicRequest': boundedWait,
@@ -302,7 +511,8 @@ test('PC 接口超时后立即返回取消错误，依然尝试下一个平台',
     '@renderer/utils/musicSdk': { findMusic: async() => [other] },
     '@renderer/utils/ipc': {
       getMusicUrl: () => new Promise(() => {}),
-      getMusicAccountStatus: () => new Promise(() => {}),
+      getMusicAccountStatus: () => { accountChecks++; return new Promise(() => {}) },
+      getConnectedPlaybackSources: () => ['wy'],
       getMusicAccountMusicUrl: async() => ({ status: 'available', url: 'https://audio.test/backup', quality: '128k' }),
     },
     '@renderer/store/setting': { appSetting: { 'common.apiSource': 'temp', 'player.playQuality': '128k' } },
@@ -320,6 +530,7 @@ test('PC 接口超时后立即返回取消错误，依然尝试下一个平台',
   const result = await api.handleGetOnlineMusicUrl({ musicInfo: song, isRefresh: false, allowToggleSource: true, onToggleSource() {} })
   assert.equal(result.url, 'https://audio.test/backup')
   assert.equal(cancelled, 1)
+  assert.equal(accountChecks, 0)
 })
 
 test('PC 匹配同一首歌时保留及时返回的候选，慢平台和异常数据不拖垮换源', async() => {
@@ -335,6 +546,36 @@ test('PC 匹配同一首歌时保留及时返回的候选，慢平台和异常�
   assert.deepEqual(Array.from(result, song => song.source), ['kg'])
 })
 
+test('PC 已加载脚本清单可直接核对勾选项，缺项时重新读取；运行状态不跨歌曲复用', async() => {
+  const requestMsg = { cancelRequest: 'cancel http' }
+  let reads = 0, starts = 0
+  const main = 'user_api_a', backup = 'user_api_b'
+  const userApi = { list: [{ id: main }, { id: backup }] }
+  const resolve = load('src/renderer/core/music/userApiFallback.ts', {
+    '@common/utils/userApiFallback': load('src/common/utils/userApiFallback.ts'),
+    '@renderer/utils/musicRequest': load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg } }),
+    '@renderer/utils/ipc': {
+      getUserApiList: async() => { reads++; return [{ id: main }, { id: backup }] },
+      getUserApiStatus: async id => {
+        starts++
+        return { status: true, apiInfo: { id, sources: { tx: { type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } } } }
+      },
+      sendUserApiRequest: async({ apiId }) => ({ data: { url: 'https://audio.test/' + apiId } }),
+    },
+    '@common/utils/vueTools': { watch: () => () => {} },
+    '@renderer/store/setting': { appSetting: { 'common.apiSource': main, 'common.apiBackupSources': [backup] } },
+    '@renderer/store': { userApi }, '@renderer/utils': { toOldMusicInfo: item => item }, '@renderer/utils/message': { requestMsg },
+  }).resolveCustomMusicUrl
+  const request = async id => resolve({ source: 'tx', id, meta: {} }, '128k', { providerScope: 'backup' })
+  assert.equal((await request('first')).providerId, backup)
+  assert.equal((await request('second')).providerId, backup)
+  assert.equal(reads, 0)
+  assert.equal(starts, 2)
+  userApi.list = [{ id: main }]
+  assert.equal((await request('third')).providerId, backup)
+  assert.equal(reads, 1)
+})
+
 test('PC 切歌能中止无响应的自定义脚本清单，旧任务不会调用脚本', async() => {
   const requestMsg = { cancelRequest: 'cancel http' }
   let cleaned = 0
@@ -344,7 +585,8 @@ test('PC 切歌能中止无响应的自定义脚本清单，旧任务不会调�
     '@renderer/utils/musicRequest': load('src/renderer/utils/musicRequest.ts', { './message': { requestMsg } }),
     '@renderer/utils/ipc': { getUserApiList: () => new Promise(() => {}) },
     '@common/utils/vueTools': { watch: () => () => { cleaned++ } },
-    '@renderer/store/setting': {}, '@renderer/utils': {}, '@renderer/utils/message': { requestMsg },
+    '@renderer/store/setting': { appSetting: { 'common.apiSource': 'user_api_a', 'common.apiBackupSources': [] } },
+    '@renderer/store': { userApi: { list: [] } }, '@renderer/utils': {}, '@renderer/utils/message': { requestMsg },
   }).resolveCustomMusicUrl
   const pending = resolve({ source: 'kg' }, '128k', { signal: controller.signal })
   controller.abort()

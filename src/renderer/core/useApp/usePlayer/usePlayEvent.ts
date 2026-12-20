@@ -11,6 +11,7 @@ import { setAllStatus } from '@renderer/store/player/action'
 export default () => {
   const t = useI18n()
   let loadingToken: number | null = null
+  let loadingUrl: string | undefined
   let loadingTimeout: NodeJS.Timeout | null = null
   let probeController: AbortController | null = null
   let probedStreamKey = ''
@@ -52,24 +53,31 @@ export default () => {
     if (loadingTimeout != null) clearTimeout(loadingTimeout)
     loadingTimeout = null
     loadingToken = null
+    loadingUrl = undefined
   }
 
-  const startLoadingTimeout = () => {
+  const startLoadingTimeout = (networkTimeout: number) => {
     const token = playbackRecovery.token()
-    if (loadingTimeout != null && loadingToken == token) return
+    const url = playbackSourceInfo.value?.streamUrl
+    // 同一地址重复上报 waiting 时不延长等待，换到新地址则重新计时。
+    if (loadingTimeout != null && loadingToken == token && loadingUrl == url) return
     clearLoadingTimeout()
     loadingToken = token
-    loadingTimeout = setTimeout(() => {
+    loadingUrl = url
+    const timeout = /^https?:\/\//i.test(url ?? '') ? networkTimeout : 25_000
+    const timer = setTimeout(() => {
+      if (timer !== loadingTimeout) return
       clearLoadingTimeout()
-      if (window.lx.isPlayedStop || !playbackRecovery.isCurrent(token) || isEmpty()) return
+      if (window.lx.isPlayedStop || !playbackRecovery.isCurrent(token) || isEmpty() || url != playbackSourceInfo.value?.streamUrl) return
       if (playMusicInfo.musicInfo) retryMusicUrl(playMusicInfo.musicInfo)
-    }, 25000)
+    }, timeout)
+    loadingTimeout = timer
   }
 
   const handleLoadstart = () => {
     if (window.lx.isPlayedStop || playbackRecovery.isCancelled() || isEmpty()) return
     isPlayPending.value = true
-    startLoadingTimeout()
+    startLoadingTimeout(10_000)
     setAllStatus(t('player__loading'))
   }
 
@@ -78,8 +86,17 @@ export default () => {
     setAllStatus(t('player__loading'))
   }
 
+  const discardPendingTiming = () => {
+    const source = playbackSourceInfo.value
+    if (source?.startupTiming && source.startupTiming.bufferMs == null) source.startupTiming = undefined
+  }
+
   const handlePlaying = () => {
     if (playbackRecovery.isCancelled()) return
+    const timing = playbackSourceInfo.value?.startupTiming
+    if (timing && timing.bufferMs == null && playbackRecovery.isCurrent(timing.token) && !isEmpty()) {
+      timing.bufferMs = Math.max(0, Date.now() - timing.resolvedAt)
+    }
     isPlayPending.value = false
     playbackRecovery.resetFailures()
     setAllStatus('')
@@ -93,14 +110,15 @@ export default () => {
   }
 
   const handleWaiting = () => {
-    if (playbackRecovery.isCancelled() || isEmpty()) return
+    if (window.lx.isPlayedStop || playbackRecovery.isCancelled() || isEmpty()) return
     isPlayPending.value = true
-    startLoadingTimeout()
+    startLoadingTimeout(14_000)
     setAllStatus(t('player__buffering'))
   }
 
   const handleError = (errCode?: number) => {
     if (!musicInfo.id || isEmpty()) return
+    discardPendingTiming()
     clearLoadingTimeout()
     if (window.lx.isPlayedStop || playbackRecovery.isCancelled()) return
     if (errCode !== 1 && playMusicInfo.musicInfo) {
@@ -132,6 +150,7 @@ export default () => {
   window.app_event.on('playerEmptied', handleMediaReset)
   window.app_event.on('playerPause', handleMediaReset)
   window.app_event.on('playerError', handleError)
+  window.app_event.on('setProgress', discardPendingTiming)
   window.app_event.on('musicToggled', handleSetPlayInfo)
 
   onBeforeUnmount(() => {
@@ -144,6 +163,7 @@ export default () => {
     window.app_event.off('playerEmptied', handleMediaReset)
     window.app_event.off('playerPause', handleMediaReset)
     window.app_event.off('playerError', handleError)
+    window.app_event.off('setProgress', discardPendingTiming)
     window.app_event.off('musicToggled', handleSetPlayInfo)
   })
 }

@@ -23,6 +23,7 @@ export interface Options {
   method?: DownloaderOptions['requestOptions']['method']
   headers?: DownloaderOptions['requestOptions']['headers']
   forceResume?: boolean
+  resume?: DownloaderOptions['resume']
   proxy?: { host: string, port: number }
   onCompleted?: () => void
   onError?: (error: Error) => void
@@ -38,6 +39,7 @@ export const createDownload = ({
   fileName,
   method = 'get',
   forceResume,
+  resume,
   proxy,
   // resumeTime = 5000,
   onCompleted = noop,
@@ -59,12 +61,12 @@ export const createDownload = ({
     },
 
     forceResume,
+    resume,
   })
 
   dl.on('completed', () => {
     onCompleted()
   }).on('error', (err: any) => {
-    if (err.message === 'socket hang up') return
     onError(err)
   }).on('start', () => {
     onStart()

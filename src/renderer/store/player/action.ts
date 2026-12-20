@@ -52,9 +52,8 @@ export const setStatusText = (val: string) => {
   statusText.value = val
 }
 
-export const setAllStatus = (val: string) => {
-  console.log('setAllStatus', val)
-  status.value = val
+export const setAllStatus = (val: string, playerMessage = val) => {
+  status.value = playerMessage
   statusText.value = val
 }
 

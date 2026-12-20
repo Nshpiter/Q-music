@@ -135,7 +135,7 @@
             <div :class="$style.detailActions">
               <base-btn min :disabled="!detailMusicList.length" @click="playDetailList()">{{ $t('search__daily_recommend_play') }}</base-btn>
               <base-btn v-if="detailKind == 'daily' && dailyRefreshAction" min :disabled="isDailyLoading" @click="loadDailyRecommend(true)">{{ $t(dailyRefreshAction == 'shuffle' ? 'search__daily_recommend_refresh' : 'search__retry') }}</base-btn>
-              <base-btn v-if="detailKind == 'playlist'" min :disabled="isPlaylistDetailLoading" @click="openAccountPlaylist(selectedAccountPlaylist)">{{ $t('search__hot_search_refresh') }}</base-btn>
+              <base-btn v-if="detailKind == 'playlist'" min :disabled="isPlaylistDetailLoading" @click="openAccountPlaylist(selectedAccountPlaylist, selectedAccountPlaylistProvider)">{{ $t('search__hot_search_refresh') }}</base-btn>
             </div>
           </header>
           <div :class="$style.detailList">
@@ -158,7 +158,11 @@
             <ol v-else-if="isDetailLoading" class="scroll" :class="$style.detailTracksSkeleton" :aria-label="detailEmptyText">
               <li v-for="index in 8" :key="index"><i /><i /><i /><i /><i /></li>
             </ol>
-            <p v-else :class="$style.detailEmpty">{{ detailEmptyText }}</p>
+            <div v-else :class="$style.detailEmpty" role="status">
+              <span>{{ detailEmptyText }}</span>
+              <KugouVerifyButton v-if="detailKind == 'playlist' && playlistDetailError == 'kugou__verification_required'" @verified="openAccountPlaylist(selectedAccountPlaylist, selectedAccountPlaylistProvider)" />
+              <base-btn v-if="detailKind == 'playlist' && playlistDetailError == 'search__account_expired'" min @click="openAccountModal">{{ $t('search__account_manage') }}</base-btn>
+            </div>
           </div>
         </div>
       </transition>
@@ -368,7 +372,7 @@
 import KugouVerifyButton from '@renderer/components/common/KugouVerifyButton.vue'
 import AccountTransferModal from '@renderer/components/common/AccountTransferModal.vue'
 import { computed, watch, shallowRef, ref } from '@common/utils/vueTools'
-import { onDeactivated } from 'vue'
+import { onBeforeUnmount, onDeactivated } from 'vue'
 import { getDailyRecommend } from '@renderer/core/dailyRecommend'
 import { getDailyRefreshAction } from '@common/utils/dailyRecommendPolicy'
 import { togglePlay } from '@renderer/core/player/action'
@@ -376,7 +380,8 @@ import { isPlay, playMusicInfo } from '@renderer/store/player/state'
 import { playFromPage, playAllFromPage } from '@renderer/core/player/selection'
 import { loadTrackArtwork } from '@renderer/utils/trackArtwork'
 import { LIST_IDS } from '@common/constants'
-import { getMusicAccountDaily, getMusicAccountPlaylistDetail, getMusicAccountPlaylists, getMusicAccountStatus, getQQDailyKeyStatus, loginMusicAccount, logoutMusicAccount, openQQDailyKeyPage, saveQQDailyApiKey } from '@renderer/utils/ipc'
+import { getMusicAccountDaily, getMusicAccountPlaylists, getMusicAccountStatus, getQQDailyKeyStatus, loginMusicAccount, logoutMusicAccount, openQQDailyKeyPage, saveQQDailyApiKey } from '@renderer/utils/ipc'
+import { loadAccountPlaylistMusic } from '@renderer/views/List/MyList/importPlaylist'
 import wyMusicDetail from '@renderer/utils/musicSdk/wy/musicDetail'
 import txMusicInfo from '@renderer/utils/musicSdk/tx/musicInfo'
 import { toNewMusicInfo } from '@renderer/utils'
@@ -396,7 +401,7 @@ const props = defineProps({
 
 const dailyRecommendList = shallowRef([])
 const dailyCoverUrls = shallowRef([])
-const isDailyLoading = shallowRef(false)
+const isDailyLoading = shallowRef(true)
 const isShowDailyDetail = ref(false)
 const detailKind = ref('daily')
 const selectedAccountPlaylist = ref(null)
@@ -459,9 +464,16 @@ const dailyRecommendKind = ref('radar')
 const dailyFallbackReason = ref('')
 const dailyRefreshAction = computed(() => getDailyRefreshAction(dailyRecommendMode.value, dailyFallbackReason.value))
 let dailyRequestId = 0
+let accountStatusReady = false
 let accountStatusRequestId = 0
 let accountPlaylistsRequestId = 0
 let playlistDetailRequestId = 0
+onBeforeUnmount(() => {
+  dailyRequestId++
+  accountStatusRequestId++
+  accountPlaylistsRequestId++
+  playlistDetailRequestId++
+})
 const now = new Date()
 const todayDay = String(now.getDate()).padStart(2, '0')
 const todayMonth = new Intl.DateTimeFormat(window.i18n.locale || 'zh-CN', { month: 'short' }).format(now)
@@ -575,7 +587,7 @@ const handleCoverLoad = event => {
   event.target.classList.add('q-cover-loaded')
 }
 const loadDailyRecommend = async(force = false, sourceOverride = selectedDailyProvider.value) => {
-  if (!props.visible) return
+  if (!props.visible || !accountStatusReady) return
   const requestId = ++dailyRequestId
   isDailyLoading.value = true
   dailyRecommendMode.value = 'loading'
@@ -638,15 +650,6 @@ const handleDailyCoverError = (index) => {
   dailyCoverUrls.value = urls
 }
 
-watch(
-  () => [props.visible, props.source],
-  ([visible]) => {
-    if (!visible) isShowDailyDetail.value = false
-    void loadDailyRecommend()
-  },
-  { immediate: true },
-)
-
 const playDailyRecommend = async(index) => {
   if (!dailyRecommendList.value.length) return
   if (typeof index == 'number') { await playFromPage('daily_selection', dailyRecommendList.value, index); return }
@@ -659,8 +662,15 @@ const openDailyDetail = () => {
 }
 
 const closeDailyDetail = () => {
+  playlistDetailRequestId++
+  isPlaylistDetailLoading.value = false
   isShowDailyDetail.value = false
 }
+
+watch(() => props.visible, visible => {
+  if (visible) void loadDailyRecommend()
+  else closeDailyDetail()
+})
 
 const canReadAccountPlaylists = provider => !!accountStatus.value[provider] || !!accountStatus.value.accounts[provider]?.hasSession
 const loadAccountPlaylists = async(force = false, provider = selectedDailyProvider.value) => {
@@ -697,10 +707,7 @@ const loadAccountPlaylists = async(force = false, provider = selectedDailyProvid
   }
 }
 
-const openAccountPlaylist = async(playlist) => {
-  // 歌单列表的提供方与“每日推荐”选择可以不同；必须沿用列表请求
-  // 的 provider，否则切换推荐平台后点击旧列表会请求错接口。
-  const provider = accountPlaylistsProvider.value || selectedDailyProvider.value
+const openAccountPlaylist = async(playlist, provider = accountPlaylistsProvider.value || selectedDailyProvider.value) => {
   if (playlist?.id == null || playlist.id === '' || !canReadAccountPlaylists(provider)) return
   const requestId = ++playlistDetailRequestId
   selectedAccountPlaylist.value = playlist
@@ -711,38 +718,18 @@ const openAccountPlaylist = async(playlist) => {
   isShowDailyDetail.value = true
   isPlaylistDetailLoading.value = true
   try {
-    const result = await getMusicAccountPlaylistDetail(provider, playlist.id)
+    const list = await loadAccountPlaylistMusic(provider, playlist.id, undefined, () => requestId != playlistDetailRequestId, { accountId: playlist.accountId })
+    if (requestId == playlistDetailRequestId) playlistDetailList.value = list
+  } catch (error) {
     if (requestId != playlistDetailRequestId) return
-    if (result.status != 'available') {
-      playlistDetailError.value = result.status == 'verification_required' ? 'kugou__verification_required' : result.status == 'login_required' ? 'search__account_expired' : 'list__load_failed'
-      return
-    }
-    if (Array.isArray(result?.ids) && result.ids.length) {
-      if (provider == 'bi') {
-        const list = (result.tracks ?? []).map(item => toNewMusicInfo(item))
-        if (requestId == playlistDetailRequestId) playlistDetailList.value = list
-      } else if (provider == 'kg') {
-        const { loadKugouHashMusic } = await import('@renderer/views/List/MyList/importPlaylist')
-        const list = await loadKugouHashMusic(result.ids, undefined, () => requestId != playlistDetailRequestId)
-        if (requestId == playlistDetailRequestId) playlistDetailList.value = list
-      } else if (provider == 'wy') {
-        const list = await wyMusicDetail.getList(result.ids).then(data => data.list.map(item => toNewMusicInfo(item))).catch(() => [])
-        if (requestId == playlistDetailRequestId) playlistDetailList.value = list
-      } else {
-        const list = []
-        for (let index = 0; index < result.ids.length; index += 30) {
-          const items = await Promise.all(result.ids.slice(index, index + 30).map(async id => txMusicInfo(id).catch(() => null)))
-          if (requestId != playlistDetailRequestId) return
-          list.push(...items.filter(Boolean).map(item => toNewMusicInfo(item)))
-        }
-        if (requestId == playlistDetailRequestId) playlistDetailList.value = list
-      }
-    }
-  } catch {
-    if (requestId == playlistDetailRequestId) {
-      playlistDetailList.value = []
-      playlistDetailError.value = 'list__load_failed'
-    }
+    playlistDetailError.value = {
+      verification_required: 'kugou__verification_required',
+      login_required: 'search__account_expired',
+      account_changed: 'list_sync_account_changed',
+      playlist_incomplete: 'list_sync_incomplete',
+      network: 'playlist_import_modal__account_network',
+      restricted: 'playlist_import_modal__account_restricted',
+    }[error?.code ?? error?.message] || 'list__load_failed'
   } finally {
     if (requestId == playlistDetailRequestId) isPlaylistDetailLoading.value = false
   }
@@ -768,6 +755,11 @@ const refreshAccountStatus = async() => {
   if (requestId != accountStatusRequestId) return
   accountStatus.value = status
   isAccountStatusLoading.value = false
+  // 首次只在账号状态确定后请求推荐，避免先按游客发起整批搜索。
+  if (!accountStatusReady) {
+    accountStatusReady = true
+    void loadDailyRecommend()
+  }
   if (accountPlaylistsProvider.value && !canReadAccountPlaylists(accountPlaylistsProvider.value)) {
     accountPlaylistsRequestId++
     accountPlaylistsProvider.value = ''
@@ -924,9 +916,7 @@ const useAccountRecommendation = provider => {
   isShowAccountModal.value = false
 }
 
-void refreshAccountStatus().then(() => {
-  void loadDailyRecommend(false, selectedDailyProvider.value)
-})
+void refreshAccountStatus()
 
 </script>
 
@@ -1482,6 +1472,13 @@ void refreshAccountStatus().then(() => {
 .trackDuration { font-variant-numeric: tabular-nums; }
 .detailEmpty {
   margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  line-height: 1.6;
+  text-align: center;
   color: var(--color-font-label);
   font-size: 12px;
 }

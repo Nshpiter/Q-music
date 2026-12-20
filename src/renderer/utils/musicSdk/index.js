@@ -175,22 +175,21 @@ export default {
     const query = { name, singer, source: s, limit: 25 }
     if (!options?.onCandidates) return rankMatches((await this.searchMusic(query)).map(matchSource).filter(Boolean))
 
-    // 先给自动换源一次非空快照。完整结果仍按原平台顺序排序，不受响应先后影响。
+    // 给快速返回的平台留出排序窗口；之后每个新匹配立即推送累计结果，不等最慢的平台。
     const matches = []
     let ready = false
-    let sent = false
     const notify = () => {
-      if (!ready || sent || !matches.length) return
-      sent = true
+      if (!ready || !matches.length) return
       try {
         options.onCandidates(rankMatches(matches.filter(Boolean).map(item => ({ ...item }))))
       } catch (error) {
-        console.warn('[music] first candidates failed', error)
+        console.warn('[music] candidates failed', error)
       }
     }
-    const timer = setTimeout(() => { ready = true; notify() }, 1000)
+    const timer = setTimeout(() => { ready = true; notify() }, 180)
     try {
       await this.searchMusic(query, (list, index) => {
+        if (matches[index]) return
         const item = matchSource(list)
         if (!item) return
         matches[index] = item

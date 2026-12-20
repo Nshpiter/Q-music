@@ -84,6 +84,10 @@ export class AppEvent extends Event {
   }
 
   // 播放器原始事件
+  playbackFailed() {
+    this.emit('playbackFailed')
+  }
+
   playerPlaying() {
     this.emit('playerPlaying')
   }

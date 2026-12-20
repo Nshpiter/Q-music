@@ -1,4 +1,4 @@
-import { closeApis, loadApi, reloadLoadedApi, setAllowShowUpdateAlert as setRendererEventAllowShowUpdateAlert, init } from './runtime'
+import { closeApis, reloadLoadedApi, setAllowShowUpdateAlert as setRendererEventAllowShowUpdateAlert, init } from './runtime'
 import { runUserApiImports, type UserApiImportEntry } from '@common/utils/userApiImport'
 import {
   getScript,
@@ -60,15 +60,14 @@ export const setAutoUpdate = (id: string, enable: boolean): LX.UserApi.UserApiIn
 }
 
 export const removeApi = async(ids: string[]): Promise<LX.UserApi.UserApiInfo[]> => {
-  await closeApis(ids)
-  handleRemoveApi(ids)
+  // 同步撤销实例和清单项，否则清理窗口期间的状态查询可能重新启动被删除的脚本。
+  const closing = closeApis(ids)
+  try {
+    handleRemoveApi(ids)
+  } finally {
+    await closing
+  }
   return getUserApis()
-}
-
-export const setApi = async(id: string) => {
-  // closeApis 同步摘除旧实例；独立会话的缓存清理不能阻塞新主源的授权和取址。
-  void closeApis().catch(error => { console.warn('[userApi] session cleanup failed', error) })
-  await loadApi(id)
 }
 
 export const setAllowShowUpdateAlert = (id: string, enable: boolean) => {

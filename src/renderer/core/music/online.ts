@@ -86,8 +86,10 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
       cacheProviderId,
       officialReportSongId,
     })
-    if (isOfficial) return url
-    if (!isFromCache) void saveMusicUrl(targetMusicInfo, resolvedQuality, url, cacheProviderId)
+    if (isOfficial || isFromCache) return url
+    const save = () => { void saveMusicUrl(targetMusicInfo, resolvedQuality, url, cacheProviderId) }
+    if (requestOptions?.deferCacheWrite) requestOptions.deferCacheWrite(save)
+    else save()
     return url
   })
 }

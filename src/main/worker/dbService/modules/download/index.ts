@@ -39,7 +39,7 @@ const initDownloadList = () => {
       statusText: item.statusText,
       downloaded: item.progress_downloaded,
       total: item.progress_total,
-      progress: item.progress_total ? parseInt((item.progress_downloaded / item.progress_total).toFixed(2)) * 100 : 0,
+      progress: item.isComplate ? 100 : item.progress_total ? Math.min(99, Math.floor(item.progress_downloaded * 100 / item.progress_total)) : 0,
       speed: '',
       writeQueue: 0,
       metadata: {

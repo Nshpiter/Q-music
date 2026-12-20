@@ -19,8 +19,12 @@ material-modal(:show="modelValue" bg-close teleport="#root" width="min(620px, ca
                 span(v-if="api.version" :class="$style.versionPill") {{ formatVersionName(api.version) }}
                 span(v-if="api.author") {{ api.author }}
               div(v-if="healthMap[api.id]" :class="$style.healthRow")
-                span.hover(v-if="healthMap[api.id].coolingDown" :class="[$style.healthBadge, $style.health_cooldown]" @click="resetHealth(api.id)") ● {{ $t('user_api__health_cooldown') }}
-                span(v-else :class="[$style.healthBadge, healthMap[api.id].successRate < 60 ? $style.health_warn : $style.health_ok]") ● {{ $t('user_api__health_ok', { latency: healthMap[api.id].avgLatencyMs, rate: healthMap[api.id].successRate }) }}
+                button.hover(v-if="healthMap[api.id].coolingDown" type="button" :class="[$style.healthBadge, $style.health_cooldown]" @click="resetHealth(api.id)")
+                  span(:class="$style.healthDot" aria-hidden="true")
+                  | {{ $t('user_api__health_cooldown') }}
+                span(v-else :class="[$style.healthBadge, healthMap[api.id].successRate < 60 ? $style.health_warn : $style.health_ok]")
+                  span(:class="$style.healthDot" aria-hidden="true")
+                  | {{ $t('user_api__health_ok', { latency: healthMap[api.id].avgLatencyMs, rate: healthMap[api.id].successRate }) }}
             div(:class="$style.headerRight")
               span(v-if="appSetting['common.apiSource'] == api.id" :class="$style.primaryBadge") {{ $t('user_api_primary') }}
               base-btn(v-else outline :class="$style.compactBtn" @click="setPrimary(api.id)") {{ $t('user_api__set_primary') }}
@@ -481,22 +485,45 @@ export default {
   font-weight: 600;
 }
 .healthRow {
-  margin-top: 3px;
+  margin-top: 5px;
   font-size: 11px;
 }
 .healthBadge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-family: inherit;
   font-size: 11px;
+  font-weight: 540;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.healthDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
 }
 .health_ok {
   color: var(--color-primary-font);
+  background: var(--color-primary-alpha-900);
+  border-color: rgb(from var(--color-primary) r g b / .14);
 }
 .health_warn {
-  color: #c27d1a;
+  color: color-mix(in srgb, #b45309 80%, var(--color-font));
+  background: color-mix(in srgb, #d97706 11%, transparent);
+  border-color: color-mix(in srgb, #d97706 24%, transparent);
 }
 .health_cooldown {
-  color: #c84b4b;
+  color: color-mix(in srgb, #b42318 78%, var(--color-font));
+  background: color-mix(in srgb, #dc2626 10%, transparent);
+  border-color: color-mix(in srgb, #dc2626 22%, transparent);
   cursor: pointer;
+  &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 }
 .descText {
   margin-top: 4px !important;
@@ -532,14 +559,14 @@ export default {
   gap: 6px;
 }
 .moreDrawer {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  margin-top: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
   background: rgb(from var(--color-font) r g b / .035);
   border: 1px solid rgb(from var(--color-font) r g b / .07);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 .drawerToggles {
   display: flex;
@@ -618,10 +645,10 @@ export default {
   display: flex;
   flex-flow: row nowrap;
   align-items: stretch;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
-  padding: 11px 12px;
-  + .listItem { margin-top: 7px; }
-  border-radius: @radius-border;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+  padding: 12px 14px;
+  + .listItem { margin-top: 8px; }
+  border-radius: 14px;
   border: 1px solid rgb(from var(--color-font) r g b / .07);
   &:hover {
     background-color: var(--color-primary-background-hover);

@@ -47,6 +47,8 @@ export interface MusicUrlRequestOptions {
   userApiScope?: UserApiProviderScope
   /** all 会遵循设置中的自定义 API 优先策略；显式值用于单次线路尝试。 */
   routeStrategy?: 'all' | 'official' | 'api'
+  /** 预加载等试播通过再写入，避免无效地址污染正式播放缓存。 */
+  deferCacheWrite?: (save: () => void) => void
   excludedUrls?: ReadonlySet<string>
   excludedRouteKeys?: ReadonlySet<string>
   refreshRouteKeys?: ReadonlySet<string>

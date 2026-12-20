@@ -147,17 +147,38 @@ export interface MusicAccountPlaybackReportResult {
   provider: MusicAccountProvider
   status: 'reported' | 'login_required' | 'unavailable'
 }
+// 只用于候选平台排序，取址权限仍由主进程按当前会话核对。
+const connectedPlaybackSources = new Set<MusicAccountProvider>()
+let accountRevision = 0
+export const getConnectedPlaybackSources = () => [...connectedPlaybackSources]
 export const getMusicAccountStatus = async() => {
-  return rendererInvoke<MusicAccountStatus>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_status)
+  const revision = ++accountRevision
+  const status = await rendererInvoke<MusicAccountStatus>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_status)
+  if (revision == accountRevision) {
+    connectedPlaybackSources.clear()
+    if (status.tx) connectedPlaybackSources.add('tx')
+    if (status.wy) connectedPlaybackSources.add('wy')
+  }
+  return status
 }
 export const addQQFavoriteSong = async(songMid: string, action: QQFavoriteRequest['action'] = 'add', playlistId?: string) => {
   return rendererInvoke<QQFavoriteRequest, QQFavoriteResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_qq_favorite_add, { songMid, action, playlistId })
 }
 export const loginMusicAccount = async(provider: MusicAccountProvider) => {
-  return rendererInvoke<MusicAccountProvider, MusicAccountLoginResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_login, provider)
+  const result = await rendererInvoke<MusicAccountProvider, MusicAccountLoginResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_login, provider)
+  if (result.status == 'connected' && (provider == 'tx' || provider == 'wy')) {
+    accountRevision++
+    connectedPlaybackSources.add(provider)
+  }
+  return result
 }
 export const logoutMusicAccount = async(provider: MusicAccountProvider) => {
-  return rendererInvoke<MusicAccountProvider, MusicAccountLogoutResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_logout, provider)
+  const result = await rendererInvoke<MusicAccountProvider, MusicAccountLogoutResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_logout, provider)
+  if (result.status == 'disconnected' && (provider == 'tx' || provider == 'wy')) {
+    accountRevision++
+    connectedPlaybackSources.delete(provider)
+  }
+  return result
 }
 export const getMusicAccountDaily = async(provider: MusicAccountProvider) => {
   return rendererInvoke<MusicAccountProvider, MusicAccountDailyResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_daily, provider)

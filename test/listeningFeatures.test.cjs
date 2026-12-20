@@ -2,15 +2,125 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const root = path.resolve(__dirname, '..')
 const mobile = fs.existsSync(path.join(root, 'src/core/player/session.ts'))
 const read = file => fs.readFileSync(path.join(root, file), 'utf8')
-const load = (file, dependencies = {}) => {
-  const context = { exports: {}, AbortController, URL, URLSearchParams, require: name => { if (dependencies[name]) return dependencies[name]; throw new Error('Unexpected dependency: ' + name) } }
+const load = (file, dependencies = {}, globals = {}) => {
+  const context = { exports: {}, ...globals, AbortController, URL, URLSearchParams, require: name => { if (dependencies[name]) return dependencies[name]; throw new Error('Unexpected dependency: ' + name) } }
   vm.runInNewContext(ts.transpileModule(read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context)
   return context.exports
 }
 const utils = mobile ? 'src/utils/' : 'src/common/utils/'
-const { PlayHistory } = load(utils + 'playHistory.ts')
+const { PlayHistory, historyRows, historyTime } = load(utils + 'playHistory.ts')
 const song = (id, source = 'wy') => ({ id, source, name: id, singer: 'Artist', meta: { albumName: 'Album' } })
 const plain = value => JSON.parse(JSON.stringify(value))
+
+test('久未听按播放次数和间隔挑选，剔除未播出与近期听过的跨平台同曲，保留不同版本', () => {
+  const now = 40 * 86400000
+  const make = (name, days, playCount, source) => ({ track: song(name, source), playedAt: now - days * 86400000, playCount })
+  const entries = [{ ...make('retry', 1, 1), failedAt: now }, { ...make('failed', 35, 20), failedAt: now }, make('new', 1, 1), make('old', 30, 4), make('new (Live)', 31, 2), make('NEW', 32, 10, 'tx'), make('retry', 35, 1, 'tx'), make('oldest', 36, 4)]
+  assert.deepEqual(plain(historyRows(entries, 'play_history_rediscover', now)).map(e => e.track.name), ['oldest', 'old', 'new (Live)'])
+  assert.equal(historyRows(Array.from({ length: 50 }, (_, i) => make(String(i), 31, 1)), 'play_history_rediscover', now).length, 30)
+})
+
+test('未播出按尝试时间持久化，不增加排行，重试成功恢复同一条记录', async() => {
+  let saved
+  const open = () => new PlayHistory(async() => saved, async snapshot => { saved = plain(snapshot) })
+  const history = open()
+  const a = song('a'), b = song('a', 'tx')
+  await history.record(a, 10)
+  await history.recordFailure(b, 20)
+  await history.recordFailure(b, 30)
+  const reloaded = open()
+  await reloaded.load()
+  const rows = view => plain(historyRows(reloaded.snapshot().entries, view))
+  assert.deepEqual(rows('play_history_recent').map(historyTime), [30, 10])
+  assert.deepEqual(rows('play_history_unplayed'), [{ track: b, playedAt: 0, failedAt: 30, playCount: 0 }])
+  assert.deepEqual(rows('play_history_rank').map(e => e.track), [a])
+  await reloaded.record(b, 40)
+  assert.deepEqual(rows('play_history_unplayed'), [])
+  await reloaded.recordFailure(a, 50)
+  assert.deepEqual(rows('play_history_rank').map(e => [e.track.source, e.playCount, e.playedAt]), [['tx', 1, 40], ['wy', 1, 10]])
+  await reloaded.setLimit(1)
+  assert.equal(saved.entries[0].failedAt, 50)
+  await reloaded.remove(a)
+  assert.equal(saved.entries.length, 0)
+  await reloaded.recordFailure(b, 60)
+  await reloaded.clear()
+  assert.equal(saved.entries.length, 0)
+})
+
+test('切歌、重复失败、暂停恢复与播放后断流不重复计数，下载项使用原歌曲', () => {
+  const events = new (require('node:events').EventEmitter)()
+  const calls = []
+  const playHistory = { record: async track => calls.push(['ok', track.id]), recordFailure: async track => calls.push(['fail', track.id]) }
+  const state = { musicInfo: { id: 'old' }, playMusicInfo: { musicInfo: song('a') } }
+  let cleanup
+  load('src/renderer/core/useApp/usePlayer/usePlayHistory.ts', {
+    '@common/utils/vueTools': { onBeforeUnmount: fn => { cleanup = fn } },
+    '@renderer/core/playHistory': { playHistory },
+    '@renderer/store/player/state': state,
+  }, { window: { app_event: events } }).default()
+  events.emit('playbackFailed')
+  state.musicInfo.id = 'a'
+  events.emit('musicToggled')
+  events.emit('playerPause')
+  assert.deepEqual(calls, [])
+  events.emit('playbackFailed')
+  events.emit('playbackFailed')
+  events.emit('playerPlaying')
+  events.emit('playerPause')
+  events.emit('playerPlaying')
+  events.emit('playbackFailed')
+  state.playMusicInfo.musicInfo = { id: 'task', progress: 100, metadata: { musicInfo: song('b') } }
+  state.musicInfo.id = 'task'
+  events.emit('musicToggled')
+  events.emit('playbackFailed')
+  events.emit('musicToggled')
+  events.emit('playerPlaying')
+  assert.deepEqual(calls, [['fail', 'a'], ['ok', 'a'], ['fail', 'b'], ['ok', 'b']])
+  cleanup()
+  assert.equal(events.listenerCount('playbackFailed'), 0)
+})
+
+test('历史页面按当前筛选项重试，恢复播放后从未播出中消失，旧歌不显示播放标识', async() => {
+  const vue = require('vue')
+  const compiler = require('@vue/compiler-sfc')
+  const { descriptor } = compiler.parse(read('src/renderer/views/History/index.vue'))
+  const script = compiler.compileScript(descriptor, { id: 'history' })
+  const template = compiler.compileTemplate({ id: 'history', source: descriptor.template.content, filename: 'History.vue', compilerOptions: { expressionPlugins: ['typescript'], bindingMetadata: script.bindings } })
+  assert.deepEqual(template.errors, [])
+  const history = new PlayHistory(async() => null, async() => {})
+  const a = song('a'), b = song('retry-track')
+  await history.recordFailure(a)
+  await history.recordFailure(b)
+  const calls = []
+  const dependencies = {
+    vue,
+    '@common/utils/vueTools': { ...vue, onMounted() {}, onBeforeUnmount() {} },
+    '@common/utils/vueRouter': { useRouter: () => ({}) },
+    '@common/utils/playHistory': load(utils + 'playHistory.ts'),
+    '@common/utils/trackSearch': load(utils + 'trackSearch.ts'),
+    '@renderer/core/playHistory': { playHistory: history },
+    '@renderer/core/player/selection': { playFromPage: async(key, tracks, index) => calls.push([key, tracks.length, tracks[index].id]) },
+    '@renderer/store/player/state': { playMusicInfo: { musicInfo: a } },
+    '@root/lang': { useI18n: () => key => key },
+  }
+  const context = { exports: {}, require: name => dependencies[name] ?? {} }
+  vm.runInNewContext(ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context)
+  const scope = vue.effectScope()
+  try {
+    const state = scope.run(() => context.exports.default.setup({}, { expose() {} }))
+    state.view.value = 'play_history_unplayed'
+    state.query.value = 'retry'
+    assert.equal(state.rows.value.length, 1)
+    await state.playAt('wy:retry-track')
+    assert.deepEqual(calls, [['play-history', 1, 'retry-track']])
+    state.query.value = ''
+    await history.record(b)
+    assert.equal(state.rows.value.length, 1)
+    assert.equal(state.isCurrentTrack(state.rows.value[0]), false)
+    state.view.value = 'play_history_rank'
+    assert.equal(state.rows.value[0].track.id, 'retry-track')
+  } finally { scope.stop() }
+})
 
 test('网易云分享跟踪参数不参与歌曲定位', () => {
   const { neteaseSongId, cleanNeteaseShare } = load('src/common/utils/neteaseSongLink.ts')

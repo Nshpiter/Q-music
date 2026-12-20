@@ -16,7 +16,10 @@ let primaryId = ''
 const runtimes = new Map<string, Runtime>()
 const requests = new Map<string, { apiId: string, resolve: (value: any) => void, reject: (error: Error) => void, timeout: NodeJS.Timeout }>()
 
-const isAllowed = (id: string) => id === primaryId || (global.lx.appSetting['common.apiBackupSources'] ?? []).includes(id)
+// 配置先于渲染进程的 setApi 通知到达。升为主源的脚本此时已从备用列表移除。
+const selectedSource = () => global.lx.appSetting['common.apiSource'] ?? primaryId
+const isAllowed = (id: string, selected = selectedSource()) => /^user_api/.test(selected) &&
+  (id === selected || (global.lx.appSetting['common.apiBackupSources'] ?? []).includes(id))
 
 const finishInit = (runtime: Runtime, status: LX.UserApi.UserApiStatus) => {
   if (runtime.status) return
@@ -45,6 +48,12 @@ export const closeApis = async(ids = [...runtimes.keys()]) => {
     for (const [key, request] of requests) if (request.apiId === id) cancelRequest(key)
     await closeWindow(id)
   }))
+}
+
+const releaseInactive = (selected: string, reload = false) => {
+  const ids = [...runtimes.keys()].filter(id => !isAllowed(id, selected) || (reload && id === selected))
+  // 同步撤销旧实例和请求，不等待独立会话的缓存清理。
+  void closeApis(ids).catch(error => { console.warn('[userApi] session cleanup failed', error) })
 }
 
 const ensureRuntime = async(id: string): Promise<LX.UserApi.UserApiStatus> => {
@@ -97,11 +106,20 @@ export const loadApi = async(id: string) => {
   if (existing === status && runtimes.get(primaryId)?.status === status) sendStatusChange(status)
 }
 
+export const setApi = async(id: string) => {
+  const selected = global.lx.appSetting['common.apiSource']
+  if (selected != null && selected !== id) return
+  // 仅显式重载或上次初始化失败时重建，正常升主源复用原来的隔离窗口。
+  releaseInactive(id, id === primaryId || runtimes.get(id)?.status?.status === false)
+  await loadApi(id)
+}
+
 export const reloadLoadedApi = async(id: string) => {
   if (!runtimes.has(id) && primaryId !== id) return
   await closeApis([id])
+  if (!isAllowed(id)) return
   if (primaryId === id) await loadApi(id)
-  else if (isAllowed(id)) void ensureRuntime(id)
+  else void ensureRuntime(id)
 }
 
 export const getStatus = async(id?: string): Promise<LX.UserApi.UserApiStatus> => {
@@ -164,7 +182,7 @@ export const init = () => {
     if (info?.allowShowUpdateAlert) sendShowUpdateAlert({ ...params.data, id: info.id, name: info.name, description: info.description })
   })
   global.lx.event_app.on('updated_config', keys => {
-    if (!keys.includes('common.apiBackupSources')) return
-    void closeApis([...runtimes.keys()].filter(id => !isAllowed(id)))
+    if (!keys.includes('common.apiSource') && !keys.includes('common.apiBackupSources')) return
+    releaseInactive(selectedSource())
   })
 }

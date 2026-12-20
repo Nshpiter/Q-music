@@ -5,10 +5,13 @@
       <router-link :class="$style.settingsLink" :to="{ path: '/setting', query: { name: 'SettingDownload', section: 'download_path' } }">{{ $t('setting__download') }}</router-link>
     </div>
     <div :class="[$style.downloadPanel, $style.listColumns, { [$style.selecting]: isSelectionMode }]">
-      <material-list-toolbar show-play :count="list.length" :selected-count="selectedList.length" :selecting="isSelectionMode" @play="handlePlayAll" @select="startSelection" @invert="invertSelection" @clear="removeAllSelect" @select-all="handleSelectAllData">
+      <material-list-toolbar :show-play="list.some(task => task.isComplate)" :count="list.length" :selected-count="selectedList.length" :selecting="isSelectionMode" @play="handlePlayAll" @select="startSelection" @invert="invertSelection" @clear="removeAllSelect" @select-all="handleSelectAllData">
+        <template v-if="activeTab == 'error' && list.length && !isSelectionMode" #heading>
+          <base-btn min :disabled="isBusy" @click="handleRetryFailed">{{ $t('download__retry_failed') }}</base-btn>
+        </template>
         <template #selected-actions>
-          <button type="button" :disabled="isBusy || !selectedList.length" @click="handleStartTask(-1)">{{ $t('list__start') }}</button>
-          <button type="button" :disabled="isBusy || !selectedList.length" @click="handlePauseTask(-1)">{{ $t('list__pause') }}</button>
+          <button type="button" :disabled="isBusy || !selectedList.some(task => task.status == downloadStatus.PAUSE || task.status == downloadStatus.ERROR)" @click="handleStartTask(-1)">{{ $t('list__start') }}</button>
+          <button type="button" :disabled="isBusy || !selectedList.some(task => task.status == downloadStatus.RUN || task.status == downloadStatus.WAITING)" @click="handlePauseTask(-1)">{{ $t('list__pause') }}</button>
           <button type="button" :disabled="isBusy || !selectedList.length" @click="handleRemoveTask(-1)">{{ $t('download__remove_records') }}</button>
         </template>
       </material-list-toolbar>
@@ -20,7 +23,7 @@
               <th class="nobreak">{{ $t('music_name') }}</th>
               <th class="nobreak" style="width: 20%;">{{ $t('download__progress') }}</th>
               <th class="nobreak" style="width: 22%;">{{ $t('download__status') }}</th>
-              <th class="nobreak" :class="$style.qualityColumn" style="width: 10%;">{{ $t('download__quality') }}</th>
+              <th class="nobreak" :class="$style.qualityColumn">{{ $t('download__quality') }}</th>
               <th class="nobreak" :class="$style.actionColumn">{{ $t('action') }}</th>
             </tr>
           </thead>
@@ -54,8 +57,17 @@
               </div>
               <progress v-if="item.status != downloadStatus.COMPLETED" :value="item.progress" max="100" :aria-label="$t('download__progress')" />
             </div>
-            <div class="list-item-cell" style="flex: 0 0 22%;" :aria-label="item.statusText">{{ item.statusText }}</div>
-            <div class="list-item-cell" :class="$style.qualityColumn" style="flex: 0 0 10%;">{{ getTypeName(item.metadata.quality) }}</div>
+            <div class="list-item-cell" :class="$style.statusCell" style="flex: 0 0 22%;" :aria-label="item.statusText">
+              <span :class="[$style.statusPill, $style[`status_${item.status}`]]">
+                <svg v-if="item.status == downloadStatus.COMPLETED" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7" /></svg>
+                <span v-else-if="item.status == downloadStatus.RUN" :class="$style.statusPulse" aria-hidden="true" />
+                <svg v-else-if="item.status == downloadStatus.WAITING" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5v4.5l3 2" /></svg>
+                <svg v-else-if="item.status == downloadStatus.PAUSE" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5v11M15 6.5v11" /></svg>
+                <svg v-else-if="item.status == downloadStatus.ERROR" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 8v4.5M12 16h.01" /></svg>
+                <span :class="$style.statusText">{{ item.statusText }}</span>
+              </span>
+            </div>
+            <div class="list-item-cell" :class="$style.qualityColumn"><span :class="$style.qualityBadge">{{ getTypeName(item.metadata.quality) }}</span></div>
             <div class="list-item-cell" :class="$style.actionColumn" style="padding-left: 0; padding-right: 0;">
               <material-list-buttons
                 :index="index" :disabled="isBusy" :download-btn="false" :file-btn="item.status == downloadStatus.COMPLETED" remove-btn="remove-btn" :remove-label="$t('download__remove_records')"
@@ -138,6 +150,7 @@ export default {
 
     const {
       isBusy,
+      handleRetryFailed,
       handleSearch,
       handleOpenMusicDetail,
       handleStartTask,
@@ -262,6 +275,7 @@ export default {
       playTaskId,
       isPlay,
       isBusy,
+      handleRetryFailed,
       handleSelectAllData,
       toggleSelect,
       handleStartTask,
@@ -294,6 +308,7 @@ export default {
 @import '@renderer/assets/styles/layout.less';
 @import '@renderer/assets/styles/listColumns.less';
 
+.qualityColumn { width: 88px; flex: 0 0 88px; }
 @container (max-width: 620px) {
   .qualityColumn { display: none; }
 }
@@ -323,23 +338,105 @@ export default {
 }
 .settingsLink {
   margin-inline-start: auto;
-  padding: 5px 8px;
-  border-radius: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgb(from var(--color-font) r g b / .09);
+  background: rgb(from var(--color-content-background) r g b / .48);
   color: var(--color-font-label);
   font-size: 12px;
   text-decoration: none;
-  &:hover, &:focus-visible { color: var(--color-primary); background: var(--color-primary-background-hover); }
+  transition: color .16s ease, background-color .16s ease, border-color .16s ease, transform .14s ease;
+  &:hover, &:focus-visible { color: var(--color-primary); background: var(--color-primary-background-hover); border-color: var(--color-primary-alpha-700); outline: none; }
+  &:active { transform: scale(.97); }
 }
 .tab { gap: clamp(10px, 2vw, 25px); font-variant-numeric: tabular-nums; }
+.statusCell {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 540;
+  line-height: 1.3;
+  color: var(--color-font-label);
+  background: rgb(from var(--color-font) r g b / .055);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-font) r g b / .06);
+  svg {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+}
+.statusText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.statusPulse {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: q-download-pulse 1.6s ease-in-out infinite;
+}
+.status_run {
+  color: var(--color-primary-dark-200);
+  background: var(--color-primary-alpha-900);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-primary) r g b / .18);
+}
+.status_completed {
+  color: var(--color-font);
+  background: rgb(from var(--color-primary) r g b / .075);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-primary) r g b / .14);
+}
+.status_error {
+  color: color-mix(in srgb, #b45309 78%, var(--color-font));
+  background: color-mix(in srgb, #d97706 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #d97706 24%, transparent);
+}
+.status_pause, .status_waiting {
+  color: var(--color-font-label);
+  background: rgb(from var(--color-font) r g b / .045);
+}
+.qualityBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  color: var(--color-font-label);
+  background: rgb(from var(--color-font) r g b / .05);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-font) r g b / .07);
+}
+.rowArtwork {
+  border-radius: 8px;
+}
 .downloadPanel .listContent .progress {
   flex: 0 0 20%;
   font-variant-numeric: tabular-nums;
-  .progressInfo { display: flex; align-items: baseline; gap: 6px; }
+  .progressInfo { display: flex; align-items: baseline; gap: 6px; font-size: 12px; }
   .speed { overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--color-font-label); }
   progress {
-    display: block; width: 100%; max-width: 140px; height: 4px; margin-top: 4px; appearance: none;
-    &::-webkit-progress-bar { background: var(--q-outline); border-radius: 4px; }
-    &::-webkit-progress-value { background: var(--color-primary); border-radius: 4px; transition: width .24s cubic-bezier(.22, 1, .36, 1); }
+    display: block; width: 100%; max-width: 140px; height: 4px; margin-top: 5px; appearance: none;
+    &::-webkit-progress-bar { background: rgb(from var(--color-font) r g b / .09); border-radius: 999px; }
+    &::-webkit-progress-value { background: var(--color-primary); border-radius: 999px; transition: width .24s cubic-bezier(.22, 1, .36, 1); }
   }
 }
 .downloadPanel {
@@ -452,6 +549,15 @@ export default {
 @keyframes q-download-empty-in {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
+}
+@keyframes q-download-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .4; transform: scale(.82); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noItem, .statusPulse { animation: none; }
+  .settingsLink, .downloadPanel .listContent .progress progress::-webkit-progress-value { transition: none; }
 }
 
 @media (max-width: 980px) {

@@ -63,6 +63,8 @@ export interface PlaybackSourceInfo {
   cacheProviderId?: string
   streamUrl?: string
   streamSpec?: string
+  /** 只计本次在线取址到首次播放，不计后续拖动或断流缓冲。 */
+  startupTiming?: { token: number, resolveMs: number, resolvedAt: number, bufferMs?: number }
 }
 
 export const playbackSourceInfo = ref<PlaybackSourceInfo | null>(null)

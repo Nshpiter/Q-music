@@ -30,7 +30,7 @@ if (!mobile) test('首页账号状态暂时未确认时，仍能打开已读取�
     accountStatus: { value: { kg: false, accounts: { kg: { hasSession: true } } } },
     accountPlaylistsProvider: { value: 'kg' }, selectedDailyProvider: { value: 'tx' },
     playlistDetailRequestId: 0,
-    getMusicAccountPlaylistDetail: async (provider, id) => { requests++; assert.equal(provider, 'kg'); assert.equal(id, 0); return { status: 'login_required' } },
+    loadAccountPlaylistMusic: async (provider, id) => { requests++; assert.equal(provider, 'kg'); assert.equal(id, 0); throw Error('login_required') },
   }
   for (const key of ['selectedAccountPlaylist', 'playlistDetailError', 'selectedAccountPlaylistProvider', 'playlistDetailList', 'detailKind', 'isShowDailyDetail', 'isPlaylistDetailLoading']) context[key] = { value: null }
   vm.runInNewContext(`${canRead}\n${open}\nthis.open = openAccountPlaylist`, context)
@@ -39,6 +39,56 @@ if (!mobile) test('首页账号状态暂时未确认时，仍能打开已读取�
   assert.equal(context.isShowDailyDetail.value, true)
   assert.equal(context.playlistDetailError.value, 'search__account_expired')
   assert.equal(context.isPlaylistDetailLoading.value, false)
+})
+
+if (!mobile) test('首页只在确认账号后加载一次手选推荐；歌单复用账号详情并在返回后丢弃迟到结果', async() => {
+  const compiler = require('@vue/compiler-sfc')
+  const vue = require('vue')
+  const source = fs.readFileSync(path.join(root, 'src/renderer/views/Search/components/BlankView.vue'), 'utf8')
+  const script = compiler.compileScript(compiler.parse(source).descriptor, { id: 'discovery' }).content
+  const calls = []
+  let resolveAccount, complete, cancelled
+  const props = vue.reactive({ visible: true, source: 'all' })
+  const modules = {
+    vue: { ...vue, onDeactivated() {}, onBeforeUnmount() {} },
+    '@common/utils/vueTools': vue,
+    '@renderer/core/dailyRecommend': { getDailyRecommend: async() => { calls.push('fallback'); return [] } },
+    '@renderer/utils/ipc': {
+      getMusicAccountStatus: () => new Promise(resolve => { resolveAccount = resolve }),
+      getMusicAccountDaily: async provider => { calls.push(provider); return { status: 'personalized', ids: ['song'] } },
+      getMusicAccountPlaylists: async() => ({ status: 'available', playlists: [] }),
+    },
+    '@renderer/utils/musicSdk/wy/musicDetail': { default: { getList: async() => ({ list: [{ id: 'song', meta: { picUrl: 'cover' } }] }) } },
+    '@renderer/utils': { toNewMusicInfo: item => item },
+    '@renderer/views/List/MyList/importPlaylist': {
+      loadAccountPlaylistMusic: async(provider, id, progress, shouldCancel, options) => {
+        calls.push([provider, id, options.accountId])
+        cancelled = shouldCancel
+        return new Promise(resolve => { complete = resolve })
+      },
+    },
+  }
+  const context = { exports: {}, require: id => modules[id] ?? {}, window: { i18n: {}, localStorage: { getItem() {}, setItem() {} } } }
+  vm.runInNewContext(ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, context)
+  const scope = vue.effectScope()
+  try {
+    const view = scope.run(() => context.exports.default.setup(props, { expose() {} }))
+    view.selectDailyProvider('wy')
+    assert.deepEqual(calls, [])
+    resolveAccount({ tx: true, wy: true, accounts: { tx: { state: 'connected' }, wy: { state: 'connected' } } })
+    await new Promise(setImmediate)
+    props.source = 'kg'
+    await vue.nextTick()
+    assert.deepEqual(calls, ['wy'])
+    assert.equal(view.dailyRecommendList.value[0].id, 'song')
+    const request = view.openAccountPlaylist({ id: '123', accountId: 'user' }, 'tx')
+    assert.deepEqual(calls[1], ['tx', '123', 'user'])
+    view.closeDailyDetail()
+    assert.equal(cancelled(), true)
+    complete([track('late')])
+    await request
+    assert.equal(view.playlistDetailList.value.length, 0)
+  } finally { scope.stop() }
 })
 
 test('酷狗真实专辑、排行榜、搜索封面字段不再丢失，并替换尺寸与 HTTP', () => {
