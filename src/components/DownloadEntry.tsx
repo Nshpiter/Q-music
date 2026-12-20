@@ -50,20 +50,35 @@ export default ({ compact = false, gridCard = false }: { compact?: boolean, grid
     )
   }
 
-  return <Button accessibilityLabel={`${t('download_entry')}，${status}`} onPress={() => { setNavActiveId('download') }} style={[styles.entry, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
-    <View style={[styles.icon, { backgroundColor: theme['q-surface-tint'] }]}><Icon accessible={false} name="download-2" rawSize={21} color={theme['q-accent-text']} /></View>
+  return <Button pressScale={0.985} accessibilityLabel={`${t('download_entry')}，${status}`} onPress={() => { setNavActiveId('download') }} style={[styles.entry, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
+    <View style={[styles.icon, { backgroundColor: theme['q-surface-tint'] }]}><Icon accessible={false} name="download-2" rawSize={19} color={theme['q-accent-text']} /></View>
     <View style={styles.text}>
-      <Text size={14} color={theme['q-text-primary']} style={{ fontWeight: '600' }}>{t('download_entry')}</Text>
-      <Text size={11} color={theme['q-text-secondary']} numberOfLines={2}>{status}</Text>
+      <Text size={14.5} color={theme['q-text-primary']} style={styles.title}>{t('download_entry')}</Text>
+      <Text size={12} color={theme['q-text-secondary']} numberOfLines={2}>{status}</Text>
     </View>
-    <Icon accessible={false} name="chevron-right" rawSize={17} color={theme['q-text-secondary']} />
+    {(counts.active > 0 || counts.error > 0) ? <View style={[styles.countPill, {
+      backgroundColor: counts.active > 0
+        ? theme['q-surface-tint']
+        : theme.isDark ? 'rgba(251, 191, 36, 0.14)' : 'rgba(180, 83, 9, 0.09)',
+      borderColor: counts.active > 0
+        ? theme['q-outline']
+        : theme.isDark ? 'rgba(251, 191, 36, 0.24)' : 'rgba(180, 83, 9, 0.18)',
+    }]}>
+      <Text size={11} style={styles.countPillText} color={counts.active > 0 ? theme['q-accent-text'] : theme['q-warning-text']}>
+        {counts.active > 0 ? (counts.active > 99 ? '99+' : String(counts.active)) : counts.error > 99 ? '99+' : String(counts.error)}
+      </Text>
+    </View> : null}
+    <Icon accessible={false} name="chevron-right" rawSize={16} color={theme['q-text-secondary']} />
   </Button>
 }
 
 const styles = StyleSheet.create({
-  entry: { minHeight: 66, paddingHorizontal: 14, paddingVertical: 10, gap: 12, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center' },
-  icon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  entry: { minHeight: 66, paddingHorizontal: 14, paddingVertical: 11, gap: 12, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center' },
+  icon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   text: { flex: 1, minWidth: 0, gap: 3 },
+  title: { fontWeight: '600' },
+  countPill: { minWidth: 24, paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center' },
+  countPillText: { fontWeight: '700', fontVariant: ['tabular-nums'] },
   gridCard: { flex: 1, minWidth: 0, minHeight: 102, paddingHorizontal: 14, paddingVertical: 14, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, justifyContent: 'space-between', gap: 6 },
   gridIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 2 },
   gridTitle: { fontWeight: '700' },

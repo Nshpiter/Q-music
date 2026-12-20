@@ -108,10 +108,10 @@ const EntryRow = ({ icon, title, subtitle, accentSubtitle = false, onPress, isLa
         <Icon accessible={false} name={icon} rawSize={18} color={theme['q-accent-text']} />
       </View>
       <View style={styles.rowText}>
-        <Text size={14} color={theme['q-text-primary']} style={{ fontWeight: '600' }} numberOfLines={1}>
+        <Text size={14.5} color={theme['q-text-primary']} style={styles.rowTitle} numberOfLines={1}>
           {title}
         </Text>
-        <Text size={12} color={accentSubtitle ? theme['q-accent-text'] : theme['q-text-secondary']} numberOfLines={2}>
+        <Text size={12} color={accentSubtitle ? theme['q-accent-text'] : theme['q-text-secondary']} style={styles.rowSubtitle} numberOfLines={2}>
           {subtitle}
         </Text>
       </View>
@@ -175,26 +175,37 @@ const RecentPlayback = memo(({ active }: { active: boolean }) => {
   const play = (index: number) => {
     void playFromPage('play-history', entries.map(entry => entry.track), index).catch(() => { toast(t('play_history_failed')) })
   }
+  const preview = pickRecentPreview(entries)
   return <View style={styles.sectionBlock}>
     <View style={styles.sectionHead}>
-      <Text accessibilityRole="header" size={18} style={styles.sectionTitle}>{t('play_history_recent')}</Text>
-      <Button onPress={openHistory} accessibilityLabel={t('play_history_title')} style={styles.historyLink}>
-        <Text size={13} color={theme['q-accent-text']}>{t('play_history_title')}</Text>
+      <Text accessibilityRole="header" size={18} style={styles.primarySectionTitle} color={theme['q-text-primary']}>{t('play_history_recent')}</Text>
+      <Button pressScale={0.96} onPress={openHistory} accessibilityLabel={t('play_history_title')} style={styles.historyLink}>
+        <Text size={13} style={styles.historyLinkText} color={theme['q-accent-text']}>{t('play_history_title')}</Text>
         <Icon accessible={false} name="chevron-right" rawSize={15} color={theme['q-accent-text']} />
       </Button>
     </View>
     {entries.length ? <View style={[styles.groupCard, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
-      {pickRecentPreview(entries).map(({ entry: { track }, index }) => <Button key={`${track.source}:${track.id}`} onPress={() => { play(index) }}
-        accessibilityLabel={`${t('play')} ${track.name} ${track.singer}`} style={styles.trackRow}>
-        <TrackArtwork item={track} style={styles.trackCover} />
+      {preview.map(({ entry: { track, failedAt }, index }, rowIndex) => <Button key={`${track.source}:${track.id}`} pressScale={0.985} onPress={() => { play(index) }}
+        accessibilityLabel={`${t('play')} ${track.name} ${track.singer}${failedAt == null ? '' : ' ' + t('play_history_unplayed')}`}
+        style={[styles.trackRow, rowIndex < preview.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme['q-outline'] }]}>
+        <TrackArtwork item={track} style={[styles.trackCover, { borderColor: theme['q-outline'] }]} />
         <View style={styles.rowText}>
-          <Text size={15} numberOfLines={1} style={styles.trackName}>{track.name}</Text>
+          <Text size={14.5} numberOfLines={1} style={styles.trackName} color={theme['q-text-primary']}>{track.name}</Text>
           {track.singer ? <Text size={12} numberOfLines={1} color={theme['q-text-secondary']}>{track.singer}</Text> : null}
         </View>
+        {failedAt != null && <View style={[styles.unplayedPill, {
+          backgroundColor: theme.isDark ? 'rgba(251, 191, 36, 0.14)' : 'rgba(180, 83, 9, 0.09)',
+          borderColor: theme.isDark ? 'rgba(251, 191, 36, 0.24)' : 'rgba(180, 83, 9, 0.18)',
+        }]}>
+          <Icon accessible={false} name="available_updates" rawSize={10} color={theme['q-warning-text']} />
+          <Text size={10.5} style={styles.unplayedText} color={theme['q-warning-text']}>{t('play_history_unplayed')}</Text>
+        </View>}
         <Icon accessible={false} name="play-outline" rawSize={17} color={theme['q-text-secondary']} />
       </Button>)}
-    </View> : <View style={[styles.emptyRecent, { backgroundColor: theme['q-surface-base'] }]}>
-      <Icon accessible={false} name="music_time" rawSize={24} color={theme['q-text-secondary']} />
+    </View> : <View style={[styles.emptyRecent, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}>
+      <View style={[styles.emptyRecentIcon, { backgroundColor: theme['q-surface-tint'] }]}>
+        <Icon accessible={false} name="music_time" rawSize={18} color={theme['q-accent-text']} />
+      </View>
       <Text size={13} color={theme['q-text-secondary']} style={styles.rowText}>{t(unavailable ? 'play_history_failed' : 'play_history_empty')}</Text>
     </View>}
   </View>
@@ -279,7 +290,7 @@ export default memo(() => {
         </View>
         <View style={[styles.column, splitLibrary ? styles.wideColumn : styles.nextSection]}>
           <View style={styles.sectionBlock}>
-            <Text accessibilityRole="header" size={16} style={styles.sectionTitle}>{t('setting_music_account_title')}</Text>
+            <Text accessibilityRole="header" size={13} color={theme['q-text-secondary']} style={styles.groupLabel}>{t('setting_music_account_title')}</Text>
             <View style={[styles.groupCard, panel]}>
               {ACCOUNT_PROVIDERS.map((provider, index) => {
                 const profile = profiles[provider]
@@ -288,6 +299,7 @@ export default memo(() => {
                 const stateLabel = profile
                   ? profile.vipLabel || t(profile.connected ? 'setting_music_account_connected' : 'favorite_action_login')
                   : ''
+                const isVip = Boolean(profile?.connected && profile?.vipLabel)
                 return (
                   <Button key={provider} pressScale={0.985}
                     accessibilityLabel={[label, name, stateLabel].filter(Boolean).join('，')}
@@ -296,10 +308,19 @@ export default memo(() => {
                   >
                     <AccountAvatar provider={provider} avatar={profile?.avatar ?? ''} connected={!!profile?.connected} />
                     <View style={styles.rowText}>
-                      <Text size={15} style={styles.trackName}>{label}</Text>
+                      <Text size={14.5} color={theme['q-text-primary']} style={styles.rowTitle}>{label}</Text>
                       {name && name != label ? <Text size={12} numberOfLines={1} color={theme['q-text-secondary']}>{name}</Text> : null}
                     </View>
-                    <Text size={12} numberOfLines={2} color={theme[profile?.connected ? 'q-text-secondary' : 'q-accent-text']} style={styles.accountStatus}>{stateLabel}</Text>
+                    {stateLabel ? <View style={[styles.accountPill, {
+                      backgroundColor: !profile?.connected || isVip
+                        ? theme['q-surface-tint']
+                        : theme.isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(28, 30, 32, 0.045)',
+                      borderColor: !profile?.connected || isVip
+                        ? theme['q-outline']
+                        : 'transparent',
+                    }]}>
+                      <Text size={11} numberOfLines={1} color={!profile?.connected || isVip ? theme['q-accent-text'] : theme['q-text-secondary']} style={styles.accountPillText}>{stateLabel}</Text>
+                    </View> : null}
                     <Icon accessible={false} name="chevron-right" rawSize={16} color={theme['q-text-secondary']} />
                   </Button>
                 )
@@ -307,7 +328,7 @@ export default memo(() => {
             </View>
           </View>
           <View style={styles.sectionBlock}>
-            <Text accessibilityRole="header" size={16} style={styles.sectionTitle}>{t('me_section_tools')}</Text>
+            <Text accessibilityRole="header" size={13} color={theme['q-text-secondary']} style={styles.groupLabel}>{t('me_section_tools')}</Text>
             <View style={[styles.groupCard, panel]}>
               <SleepTimerRow />
               <EntryRow icon="save" title={t('setting_backup')} subtitle={t('setting_summary_backup')} onPress={openBackup} />
@@ -321,46 +342,67 @@ export default memo(() => {
 })
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 16, paddingTop: 12 },
+  scroll: { paddingHorizontal: 16, paddingTop: 14 },
   wideScroll: { width: '100%', maxWidth: 960, alignSelf: 'center', paddingHorizontal: 24 },
   columns: { flexDirection: 'row', alignItems: 'flex-start', gap: 20 },
-  column: { gap: 16 },
+  column: { gap: 18 },
   wideColumn: { flex: 1, minWidth: 0 },
-  nextSection: { marginTop: 20 },
-  sectionBlock: { gap: 8 },
-  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  sectionTitle: { fontWeight: '700', flexShrink: 1 },
-  historyLink: { minHeight: 44, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', gap: 3 },
-  trackRow: { minHeight: 58, paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  trackCover: { width: 42, height: 42, borderRadius: 8 },
+  nextSection: { marginTop: 22 },
+  sectionBlock: { gap: 9 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 2 },
+  primarySectionTitle: { fontWeight: '700', flexShrink: 1 },
+  groupLabel: { fontWeight: '600', paddingHorizontal: 4, letterSpacing: 0.2 },
+  historyLink: { minHeight: 36, paddingHorizontal: 8, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 2 },
+  historyLinkText: { fontWeight: '600' },
+  trackRow: { minHeight: 62, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  trackCover: { width: 44, height: 44, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
   trackName: { fontWeight: '600' },
-  emptyRecent: { minHeight: 60, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  accountStatus: { flexShrink: 1, maxWidth: '32%', textAlign: 'right' },
+  unplayedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  unplayedText: { fontWeight: '600' },
+  emptyRecent: { minHeight: 64, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  emptyRecentIcon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  accountPill: {
+    maxWidth: '34%',
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexShrink: 1,
+  },
+  accountPillText: { fontWeight: '600', textAlign: 'center' },
   avatarSlot: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarWrap: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     position: 'relative',
   },
   avatarImg: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
   },
   avatarBadge: {
     position: 'absolute',
     right: -2,
     bottom: -2,
-    width: 15,
-    height: 15,
-    borderRadius: 7.5,
-    borderWidth: 1,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -370,19 +412,25 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   row: {
-    minHeight: 60,
+    minHeight: 62,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 11,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
   rowIcon: {
-    width: 35,
-    height: 35,
+    width: 36,
+    height: 36,
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  rowTitle: {
+    fontWeight: '600',
+  },
+  rowSubtitle: {
+    lineHeight: 17,
   },
   rowText: {
     flex: 1,

@@ -5,7 +5,8 @@ import { StyleSheet, View } from 'react-native'
 
 import SubTitle from '../../components/SubTitle'
 import Button from '../../components/Button'
-import { toast, resetNotificationPermissionCheck, confirmDialog, resetIgnoringBatteryOptimizationCheck } from '@/utils/tools'
+import { toast, confirmDialog } from '@/utils/tools'
+import { withIdleDownloadCache } from '@/core/download/worker'
 import { getAppCacheSize, clearAppCache } from '@/utils/nativeModules/cache'
 import { getCacheSize, clearCache } from '@/plugins/player/utils'
 import { sizeFormate } from '@/utils'
@@ -25,7 +26,7 @@ export default memo(() => {
     void Promise.all([getAppCacheSize(), getCacheSize()]).then(([size, size2]) => {
       const count = size + size2
       setCacheSize(sizeFormate(count))
-    })
+    }).catch(() => { setCacheSize('--') })
   }
 
   const handleCleanCache = () => {
@@ -36,15 +37,12 @@ export default memo(() => {
     }).then(confirm => {
       if (!confirm) return
       setCleaning(true)
-      void Promise.all([
-        clearAppCache(),
-        clearCache(),
-        clearMusicUrl(),
-        resetNotificationPermissionCheck(),
-        resetIgnoringBatteryOptimizationCheck(),
-      ]).then(() => {
-        toast(t('setting_other_cache_clear_success_tip'))
-      }).finally(() => {
+      void withIdleDownloadCache(async() => {
+        const results = await Promise.allSettled([clearAppCache(), clearCache(), clearMusicUrl()])
+        if (results.some(result => result.status == 'rejected')) throw new Error('cache clear failed')
+      }).then(cleared => {
+        toast(t(cleared ? 'setting_other_cache_clear_success_tip' : 'download_cache_busy'))
+      }).catch(() => { toast(t('setting_other_cache_clear_failed')) }).finally(() => {
         handleGetAppCacheSize()
         setCleaning(false)
       })

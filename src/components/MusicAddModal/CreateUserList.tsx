@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Keyboard, View } from 'react-native'
+import { ActivityIndicator, Keyboard, StyleSheet, View } from 'react-native'
 import Input, { type InputType } from '@/components/common/Input'
 import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
@@ -80,36 +80,42 @@ export default ({ disabled = false, onBusyChange }: {
         />
         {error ? <Text accessibilityRole="alert" size={12} color={theme['q-text-secondary']}>{error}</Text> : null}
         <View style={styles.actions}>
-          <Button accessibilityLabel={t('cancel')} disabled={saving} style={styles.action} onPress={cancel}>
-            <Text size={14} color={theme['q-text-secondary']}>{t('cancel')}</Text>
+          <Button pressScale={0.96} accessibilityLabel={t('cancel')} disabled={saving} style={styles.action} onPress={cancel}>
+            <Text size={13.5} color={theme['q-text-secondary']}>{t('cancel')}</Text>
           </Button>
           <Button
+            pressScale={0.96}
             accessibilityLabel={t('list_create')}
             accessibilityState={{ busy: saving }}
             disabled={disabled || saving || !text.trim()}
-            style={[styles.action, { backgroundColor: theme['q-surface-base'] }]}
+            style={[styles.action, { backgroundColor: theme['q-surface-base'], borderWidth: StyleSheet.hairlineWidth, borderColor: theme['q-outline'] }]}
             onPress={() => { void save() }}
           >
             {saving ? <ActivityIndicator size="small" color={theme['q-accent-text']} /> : null}
-            <Text size={14} color={theme['q-accent-text']}>{t(saving ? 'list_create_saving' : 'list_create')}</Text>
+            <Text size={13.5} style={styles.createText} color={theme['q-accent-text']}>{t(saving ? 'list_create_saving' : 'list_create')}</Text>
           </Button>
         </View>
       </View>
     : <Button
+        pressScale={0.985}
         accessibilityLabel={t('list_create')}
         disabled={disabled}
-        style={[styles.create, { borderColor: theme['q-outline'] }]}
+        style={[styles.create, { borderColor: theme['q-outline'], backgroundColor: theme['q-surface-base'] }]}
         onPress={() => { setEditing(true) }}
       >
-        <Icon accessible={false} name="add_folder" rawSize={20} color={theme['q-accent-text']} />
-        <Text size={14} color={theme['q-accent-text']}>{t('list_create')}</Text>
+        <View style={[styles.createIcon, { backgroundColor: theme['q-surface-tint'] }]}>
+          <Icon accessible={false} name="add_folder" rawSize={17} color={theme['q-accent-text']} />
+        </View>
+        <Text size={14} style={styles.createText} color={theme['q-accent-text']}>{t('list_create')}</Text>
       </Button>
 }
 
 const styles = createStyle({
-  create: { minHeight: 56, borderWidth: 1, borderStyle: 'dashed', borderRadius: Q_UI.radius.control, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  editor: { padding: 12, borderWidth: 1, borderRadius: Q_UI.radius.control, gap: 10 },
+  create: { minHeight: 56, borderWidth: 1, borderStyle: 'dashed', borderRadius: Math.max(Q_UI.radius.control, 14), paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  createIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  createText: { fontWeight: '600' },
+  editor: { padding: 13, borderWidth: StyleSheet.hairlineWidth, borderRadius: Math.max(Q_UI.radius.control, 14), gap: 10 },
   input: { flexGrow: 0 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
-  action: { minHeight: Q_UI.touchSize, paddingHorizontal: 14, borderRadius: Q_UI.radius.control, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  action: { minHeight: 40, paddingHorizontal: 15, borderRadius: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
 })

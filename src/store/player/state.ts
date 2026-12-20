@@ -72,6 +72,8 @@ const state: InitState = {
     isFromCache: false,
     streamUrl: '',
     streamSpec: '',
+    routeLookupMs: null,
+    routeBufferMs: null,
     apiSourceId: '',
     apiSourceUrl: '',
   },

@@ -118,10 +118,15 @@ const ListItem = ({
       ? '#C94A4A'
       : theme['c-font-label']
   const healthColor = health?.coolingDown
-    ? '#C94A4A'
+    ? (theme.isDark ? '#f87171' : '#b42318')
     : health && health.successRate < 60
-      ? '#C27D1A'
+      ? theme['q-warning-text']
       : theme['q-accent-text']
+  const healthBg = health?.coolingDown
+    ? (theme.isDark ? 'rgba(248, 113, 113, 0.14)' : 'rgba(180, 35, 24, 0.08)')
+    : health && health.successRate < 60
+      ? (theme.isDark ? 'rgba(251, 191, 36, 0.14)' : 'rgba(180, 83, 9, 0.09)')
+      : theme['q-surface-tint']
   const changelog = statusResult?.updateLog ?? item.updateLog
 
   return (
@@ -130,6 +135,7 @@ const ListItem = ({
       {
         backgroundColor: isPrimary ? theme['c-primary-background-active'] : theme['q-surface-raised'],
         borderColor: isPrimary ? theme['q-accent'] : theme['q-outline'],
+        borderWidth: isPrimary ? 1 : StyleSheet.hairlineWidth,
       },
     ]}>
       <View style={styles.itemHeading}>
@@ -147,13 +153,6 @@ const ListItem = ({
               ) : null
             }
           </Text>
-          {health ? (
-            health.coolingDown
-              ? <Button style={{ alignSelf: 'flex-start', paddingVertical: 2 }} onPress={() => { onResetHealth(item.id) }}>
-                  <Text size={11} color={healthColor}>{`● ${t('user_api_health_cooldown')}`}</Text>
-                </Button>
-              : <Text size={11} color={healthColor}>{`● ${t('user_api_health_ok', { latency: health.avgLatencyMs, rate: health.successRate })}`}</Text>
-          ) : null}
         </View>
         {isPrimary ? (
           <View style={[styles.primaryPill, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-accent'] }]}>
@@ -161,6 +160,7 @@ const ListItem = ({
           </View>
         ) : (
           <Button
+            pressScale={0.96}
             accessibilityLabel={`${t('user_api_set_primary')}: ${item.name}`}
             style={[styles.compactBtn, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}
             onPress={() => { onSetPrimary(item.id) }}
@@ -168,12 +168,23 @@ const ListItem = ({
             <Text size={12} color={theme['c-primary-font']}>{t('user_api_set_primary')}</Text>
           </Button>
         )}
-        <Button accessibilityLabel={`${t('delete')}: ${item.name}`} style={styles.btn} onPress={handleRemove}>
+        <Button pressScale={0.92} accessibilityLabel={`${t('delete')}: ${item.name}`} style={styles.btn} onPress={handleRemove}>
           <Icon accessible={false} name="close" color={theme['c-button-font']} rawSize={18} />
         </Button>
       </View>
 
       <View style={styles.itemDetails}>
+        {health ? (
+          health.coolingDown
+            ? <Button pressScale={0.96} hitSlop={4} style={[styles.healthPill, { backgroundColor: healthBg }]} onPress={() => { onResetHealth(item.id) }}>
+                <View style={[styles.healthDot, { backgroundColor: healthColor }]} />
+                <Text size={11} style={styles.healthText} color={healthColor}>{t('user_api_health_cooldown')}</Text>
+              </Button>
+            : <View style={[styles.healthPill, { backgroundColor: healthBg }]}>
+                <View style={[styles.healthDot, { backgroundColor: healthColor }]} />
+                <Text size={11} style={styles.healthText} color={healthColor}>{t('user_api_health_ok', { latency: health.avgLatencyMs, rate: health.successRate })}</Text>
+              </View>
+        ) : null}
         {item.description ? (
           <Text size={12} color={theme['c-font-label']} numberOfLines={2}>{item.description}</Text>
         ) : null}
@@ -442,11 +453,11 @@ export default ({ children }: { children: React.ReactNode }) => {
       <ScrollView scrollEnabled={!dragging} style={styles.scrollView} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always">
         {userApiList.length > 0 && (
           <View style={styles.headerActions}>
-            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', paddingHorizontal: 8 }}>
-              {[false, true].map(quality => <Button key={String(quality)} accessibilityRole="radio" accessibilityState={{ checked: preferQuality === quality }}
+            <View style={[styles.modeSegment, { backgroundColor: theme.isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(28, 30, 32, 0.04)', borderColor: theme['q-outline'] }]}>
+              {[false, true].map(quality => <Button key={String(quality)} pressScale={0.97} accessibilityRole="radio" accessibilityState={{ checked: preferQuality === quality }}
                 onPress={() => { updateSetting({ 'common.apiPreferQuality': quality }) }}
-                style={{ paddingHorizontal: 14, minHeight: 40, justifyContent: 'center', borderRadius: 12, backgroundColor: quality === preferQuality ? theme['q-surface-tint'] : theme['q-surface-raised'] }}>
-                <Text size={13} color={quality === preferQuality ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(quality ? 'user_api_quality_first' : 'user_api_play_first')}</Text>
+                style={[styles.modeOption, quality === preferQuality && { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'], borderWidth: StyleSheet.hairlineWidth }]}>
+                <Text size={12.5} style={[styles.modeText, quality === preferQuality && styles.modeActiveText]} color={quality === preferQuality ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(quality ? 'user_api_quality_first' : 'user_api_play_first')}</Text>
               </Button>)}
             </View>
             <View style={styles.updateAllRow}>
@@ -527,35 +538,80 @@ export default ({ children }: { children: React.ReactNode }) => {
 
 const styles = createStyle({
   headerActions: {
-    gap: 8,
+    gap: 10,
+  },
+  modeSegment: {
+    flexDirection: 'row',
+    width: '100%',
+    maxWidth: 440,
+    padding: 3,
+    gap: 3,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  modeOption: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 5,
+    paddingVertical: 6,
+    minHeight: 38,
+    justifyContent: 'center',
+    borderRadius: 10,
+  },
+  modeText: {
+    textAlign: 'center',
+  },
+  modeActiveText: {
+    fontWeight: '600',
+  },
+  healthPill: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    marginTop: 2,
+  },
+  healthDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  healthText: {
+    flexShrink: 1,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
   },
   updateAllRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 8,
+    paddingHorizontal: 2,
   },
   actionRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
-    marginTop: 4,
+    marginTop: 6,
   },
   compactBtn: {
-    minHeight: 32,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    minHeight: 34,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     borderRadius: 10,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
   primaryPill: {
-    minHeight: 28,
+    minHeight: 26,
     paddingHorizontal: 10,
-    borderRadius: 99,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -575,11 +631,11 @@ const styles = createStyle({
   },
   moreDrawer: {
     marginTop: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
-    gap: 4,
+    gap: 6,
   },
   urlRow: {
     flexDirection: 'row',
@@ -590,18 +646,17 @@ const styles = createStyle({
     flex: 1,
   },
   scrollContent: {
-    padding: 12,
+    padding: 14,
     gap: 10,
   },
   list: {
-    gap: 8,
+    gap: 9,
     flexShrink: 0,
   },
   listItem: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: BorderRadius.normal,
-    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
+    borderRadius: Math.max(BorderRadius.normal, 14),
     flexShrink: 0,
   },
   itemHeading: {
@@ -611,7 +666,7 @@ const styles = createStyle({
   },
   titleBlock: {
     flex: 1,
-    gap: 2,
+    minWidth: 0,
   },
   sourceName: {
     fontWeight: '600',

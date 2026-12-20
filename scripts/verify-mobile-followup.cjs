@@ -9,12 +9,107 @@ function load(file, deps = {}) {
     if (!(id in deps)) throw Error('Missing dependency ' + id)
     return deps[id]
   } }
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context)
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText, context)
   return context.exports
 }
 const bvid = 'BV1xx411c7mD'
 const video = { bvid, title: '音乐合集', pages: [{ cid: 10, part: '第一首' }, { cid: 20, part: '第二首' }] }
 const convert = item => ({ id: 'bi_' + item.songmid, source: 'bi', name: item.name, meta: { songId: item.songmid } })
+
+// 用同一组 hook 槽重渲染两个真实组件，网络请求由用例逐个完成。
+function favoriteFixture() {
+  const slots = [], requests = [], writes = []
+  let i, finishSync
+  const useRef = current => (slots[i++] ??= { current })
+  const jsx = (type, props) => typeof type == 'function' ? type(props) : { type, ...props }
+  const shared = {
+    react: { useRef, useState: initial => { const slot = useRef(initial); return [slot.current, value => { slot.current = value }] }, useMemo: fn => fn(), useEffect: () => {} },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react-native': { StyleSheet: {}, View: 'View', ScrollView: 'ScrollView' },
+    '@/components/common/Text': { default: 'Text' }, '@/components/common/Button': { default: 'Button' },
+    '@/store/theme/hook': { useTheme: () => ({}) }, '@/lang': { useI18n: () => key => key },
+    '@/components/common/Icon': {}, '@/components/SourceLogo': {}, '@/components/KugouVerifyButton': {},
+  }
+  const destination = load('src/components/MusicAddModal/PlaylistDestination.tsx', {
+    ...shared,
+    '@/core/musicAccount/playlistTargets': { getWritablePlaylists: () => new Promise((resolve, reject) => requests.push({ resolve, reject })) },
+  })
+  const favorite = load('src/components/MusicAddModal/QQFavoriteTarget.tsx', {
+    ...shared, './PlaylistDestination': destination,
+    './useKugouVerification': { useKugouVerification: () => ({}) },
+    '@/core/musicAccount/kugouFavorite': { createKugouFavoriteAction: () => {} },
+    '@/core/musicAccount/neteaseFavorite': {},
+    '@/core/musicAccount/qqFavorite': { addQQFavoriteSong: async input => {
+      writes.push(input.playlistId)
+      return { status: 'added', owner: 'test', accountId: 'test' }
+    } },
+    '@/core/musicAccount/autoSync': { syncQQFavorites: () => new Promise(resolve => { finishSync = resolve }) },
+  }).default
+  function render() {
+    i = 0
+    const all = []
+    const visit = node => {
+      if (Array.isArray(node)) return node.forEach(visit)
+      if (!node || typeof node != 'object') return
+      all.push(node)
+      visit(node.children)
+    }
+    visit(favorite({ musicInfo: { source: 'tx', meta: { songId: 'abc' } }, onBusy() {} }))
+    return {
+      submit: all.find(item => item.type == 'Button' && item.accessibilityLabel),
+      expand: all.find(item => item.accessibilityState?.expanded != null),
+      rows: all.filter(item => item.accessibilityState?.selected != null),
+      labels: all.filter(item => item.type == 'Text').map(item => item.children),
+    }
+  }
+  const expand = async() => {
+    render().expand.onPress()
+    requests.shift().resolve([{ id: 'dir:5', name: '自建' }])
+    await new Promise(setImmediate)
+  }
+  return { render, expand, requests, writes, finishSync: () => finishSync({ total: 1 }) }
+}
+
+test('自建歌单刷新期间、目标消失或请求失败均不能提交旧目标，也不自动改成我喜欢', async() => {
+  for (const missing of [true, false]) {
+    const { render, expand, requests, writes } = favoriteFixture()
+    await expand()
+    render().rows[1].onPress()
+    const previous = render()
+    previous.expand.onPress()
+    previous.submit.onPress()
+    assert.equal(render().submit.disabled, true)
+    const request = requests.shift()
+    if (missing) request.resolve([])
+    else request.reject(Error('offline'))
+    await new Promise(setImmediate)
+    const invalid = render()
+    assert.ok(invalid.labels.includes('favorite_destination_reselect'))
+    assert.equal(invalid.rows.length, 1)
+    assert.equal(invalid.submit.disabled, true)
+    invalid.submit.onPress()
+    assert.deepEqual(writes, [])
+    invalid.rows[0].onPress()
+    render().submit.onPress()
+    assert.deepEqual(writes, [undefined])
+  }
+})
+
+test('我喜欢的迟到同步结果不显示在当前选中的自建歌单上', async() => {
+  const { render, expand, finishSync, writes } = favoriteFixture()
+  render().submit.onPress()
+  await new Promise(setImmediate)
+  await expand()
+  render().rows[1].onPress()
+  render().submit.onPress()
+  finishSync()
+  await new Promise(setImmediate)
+  assert.deepEqual(writes, [undefined, 'dir:5'])
+  assert.ok(!render().labels.includes('list_sync_favorite_done'))
+  await expand()
+  render().rows[0].onPress()
+  assert.ok(render().labels.includes('list_sync_favorite_done'))
+})
 
 test('搜索短期缓存与详情复用，不把播放地址放入缓存，也不忽略取消', async() => {
   const calls = []

@@ -31,7 +31,7 @@ test('安卓多选下一首保持选择顺序，回听中先插播，再回到�
       './session': { playbackSession: session },
       './recovery': { playbackRecovery: { resetFailures: noop, cancel: noop, begin: noop, isCancelled: () => false } },
       '@/core/player/tempPlayList': queue,
-      '@/core/player/playStatus': { setIsPlayPending: noop },
+      '@/core/player/playStatus': { setIsPlay: noop, setIsPlayPending: noop },
       '@/core/player/playInfo': { setPlayMusicInfo(listId, musicInfo, isTempPlay) { state.playMusicInfo = { listId, musicInfo, isTempPlay } } },
       '@/store/player/state': { default: state },
       '@/store/setting/state': { default: { setting: {} } },

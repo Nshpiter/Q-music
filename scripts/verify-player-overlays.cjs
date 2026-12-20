@@ -51,31 +51,71 @@ function loadTracks(file, deps = {}) {
   return context.exports
 }
 const trackSearch = loadTracks('src/utils/filterTracks.ts')
-const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...[].concat(node.props?.children ?? []).flatMap(nodes)]
+const nodes = node => !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(nodes) : [node, ...[].concat(node.props?.children ?? []).flatMap(nodes)]
 
-test('音质面板允许从官方或备用重试当前平台，切歌后旧候选不能被选中', async () => {
+function qualityPanel() {
+  const lang = require('../src/lang/zh-cn.json')
+  const t = (key, args = {}) => (lang[key] ?? key).replace(/\{(\w+)\}/g, (_, id) => args[id])
   const first = { source: 'tx', id: 'tx_1', meta: {} }
   const selected = []
   const player = { isPlayPending: false, playMusicInfo: { musicInfo: first } }
   const info = { id: first.id, resolvedSource: 'tx', isOfficialRoute: true }
-  const settings = { 'common.apiSource': 'user_api_main', 'common.apiBackupSources': ['user_api_b'], 'player.playQuality': '128k' }
+  const settings = { 'common.sourceNameType': 'real', 'common.apiSource': 'user_api_main', 'common.apiBackupSources': ['user_api_b'], 'player.playQuality': '128k' }
   const h = harness('src/screens/PlayDetail/components/SettingPopup/settings/SettingPlayQuality.tsx', {
     '@/components/common/Icon': { Icon: 'Icon' }, '@/components/SourceLogo': 'SourceLogo',
     '@/components/common/Text': 'Text', '@/components/common/Button': 'Button',
     '@/core/player/player': { setPlaybackSource: value => selected.push(value) },
+    '@/core/download/store': { getDownloadTasks: () => [{ status: 'completed', filePath: '/test/song.mp3' }] },
+    '@/utils/userApiFallback': loadTracks('src/utils/userApiFallback.ts'),
     '@/core/music/utils': {
       getPlayQualityCandidates: quality => [quality], TRY_QUALITYS_LIST: [],
       isCustomApiSource: id => id.startsWith('user_api'),
       getOtherSource: async() => [{ id: 'wy_1', source: 'wy', meta: {} }],
     },
-    '@/lang': { useI18n: () => key => key },
+    '@/lang': { useI18n: () => t },
     '@/store/player/hook': { usePlayMusicInfo: () => player.playMusicInfo, usePlayerMusicInfo: () => info },
     '@/store/player/state': player,
     '@/store/setting/hook': { useSettingValue: key => settings[key] },
     '@/store/theme/hook': { useTheme: () => ({}) },
-    '@/store/userApi': { useStatus: () => ({}), useUserApiList: () => [] },
-    '../../PlaybackQualityBadge': { getQualityLabel: () => '128k' },
+    '@/store/userApi': { useStatus: () => ({}), useUserApiList: () => [{ id: 'user_api_main', name: 'A' }, { id: 'user_api_b', name: 'B' }] },
+    '../../PlaybackQualityBadge': { getQualityLabel: (_, quality) => quality },
   })
+  return { h, settings, selected, first, player, info }
+}
+
+test('音质面板展示实际来源与取址、缓冲耗时，缓存和本地播放不冒充主源', () => {
+  const { h, settings, info, player } = qualityPanel()
+  const text = () => nodes(h.render()).filter(n => n.type === 'Text').map(n => n.props.children).join('\n')
+  Object.assign(info, { streamUrl: 'https://example.test/?secret=abc', routeLookupMs: 0, routeBufferMs: 101, resolvedSource: 'wy' })
+  assert.match(text(), /官方账号/)
+  assert.match(text(), /QQ音乐 → 实播 网易云音乐/)
+  assert.match(text(), /取址 0 ms · 首次缓冲 101 ms/)
+  assert.doesNotMatch(text(), /secret|example/)
+  Object.assign(info, { isOfficialRoute: false, apiSourceId: 'user_api_main', routeBufferMs: null })
+  assert.match(text(), /主源 · A/)
+  assert.doesNotMatch(text(), /首次缓冲/)
+  info.apiSourceId = 'user_api_b'
+  assert.match(text(), /备用源 #1 · B/)
+  settings['common.apiBackupSources'] = []
+  assert.match(text(), /当前线路：B/)
+  assert.doesNotMatch(text(), /主源|备用源/)
+  info.isFromCache = true
+  assert.match(text(), /缓存直链 · B/)
+  Object.assign(info, { apiSourceId: 'bilibili:account', isFromCache: false, initialRequestedQuality: '128k', quality: '192k' })
+  assert.match(text(), /官方账号/)
+  assert.doesNotMatch(text(), /主源|音质回退/)
+  Object.assign(info, { apiSourceId: '', streamUrl: '/test/song.mp3', resolvedSource: null })
+  assert.match(text(), /已下载歌曲/)
+  player.playMusicInfo.musicInfo = { id: info.id, source: 'local', meta: {} }
+  info.streamUrl = '/test/local.mp3'
+  assert.match(text(), /本地文件/)
+  assert.doesNotMatch(text(), /官方|主源|mp3|重新加载在线歌曲/)
+  info.streamUrl = 'https://example.test/stream'
+  assert.match(text(), /在线播放/)
+})
+
+test('音质面板允许从官方或备用重试当前平台，切歌后旧候选不能被选中', async () => {
+  const { h, selected, first, player, info } = qualityPanel()
   const chips = () => nodes(h.render()).filter(node => node.type === 'Button' && node.key.includes('_'))
   chips()[0].props.onPress()
   assert.deepEqual(selected, [null])
@@ -89,12 +129,15 @@ test('音质面板允许从官方或备用重试当前平台，切歌后旧候�
   info.apiSourceId = 'user_api_b'
   chips()[0].props.onPress()
   assert.deepEqual(selected, [null, null])
+  info.apiSourceId = 'user_api_old'
+  chips()[0].props.onPress()
+  assert.deepEqual(selected, [null, null, null])
   await new Promise(resolve => setImmediate(resolve))
   const previous = chips()[1]
   assert.equal(previous.key, 'wy_wy_1')
   player.playMusicInfo.musicInfo = { ...first, id: 'tx_2' }
   previous.props.onPress()
-  assert.equal(selected.length, 2)
+  assert.equal(selected.length, 3)
   assert.deepEqual(chips().map(item => item.key), ['tx_tx_2'])
 })
 
@@ -245,6 +288,7 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
     '@/components/SongMenuSheet': 'SongMenuSheet', '@/store/setting/hook': { useSettingValue: () => true },
     '@/core/player/tempPlayList': { addTempPlayList: () => {} },
     '@/components/OnlineList/listAction': { handleDislikeMusic: () => {}, handleShare: () => {}, handleShowMusicSourceDetail: () => {} },
+    '@/utils/playHistory': loadTracks('src/utils/playHistory.ts'),
     '@/utils/songMenu': loadTracks('src/utils/songMenu.ts'),
     '@/core/playHistory': { playHistory: { snapshot: () => ({ entries }), subscribe: fn => { notify = fn }, load: async() => {},
       remove: async track => { calls.push(['remove', track.id]); entries = entries.filter(entry => entry.track !== track); notify() } } },
@@ -255,12 +299,12 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
     '@/store/player/hook': { usePlayMusicInfo: () => ({}) }, '@/store/theme/hook': { useTheme: () => ({}) },
     '@/lang': { useI18n: () => key => key }, '@/navigation': {}, '@/utils/tools': {}, '@/utils/filterTracks': trackSearch,
     '@/theme/ui': { Q_UI: { motion: { settle: {} }, radius: { control: 12 } } },
-    'react-native': { View: 'View', FlatList: 'List', Keyboard: { dismiss() {} }, StyleSheet: { create: value => value },
+    'react-native': { View: 'View', FlatList: 'List', useWindowDimensions: () => ({ width: 360, fontScale: 1 }), Keyboard: { dismiss() {} }, StyleSheet: { create: value => value, hairlineWidth: 0.5 },
       Animated: { Value: class { stopAnimation() {} }, spring: () => ({ start() {} }) } },
   })
   const tree = () => nodes(h.render({ componentId: 'history' }))
   const list = () => tree().find(node => node.type === 'List').props
-  const button = key => tree().find(node => node.type === 'Button' && nodes(node).some(child => child.props?.children === key))
+  const button = key => tree().find(node => node.type === 'Button' && (node.props.accessibilityLabel === key || nodes(node).some(child => child.props?.children === key)))
   tree().find(node => node.props?.accessibilityLabel === 'track_search_hint').props.onPress()
   const search = text => tree().find(node => node.type === 'Input').props.onChangeText(text)
   search('  NoV   夜曲 artist  ')
@@ -301,6 +345,14 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
   assert.ok(nodes(list().ListEmptyComponent).some(node => node.props?.children === 'play_history_search_empty'))
   tree().find(node => node.props?.accessibilityLabel === 'back').props.onPress()
   assert.deepEqual(Array.from(list().data, row => row.track.id), ['x', 'p'])
+  entries = [{ ...entry('lost', '未播出歌曲', 'Album', 0, 0), failedAt: 50 }, ...entries]
+  notify()
+  assert.deepEqual(Array.from(list().data, row => row.track.id), ['x', 'p'])
+  button('play_history_unplayed').props.onPress()
+  const failed = list()
+  assert.deepEqual(Array.from(failed.data, row => row.track.id), ['lost'])
+  failed.renderItem({ item: failed.data[0], index: 0 }).props.onPress()
+  assert.deepEqual(calls.at(-1), ['play', 'lost', 0])
 })
 
 test('安卓队列搜索保留原序号，普通、重复插播和下载歌曲会播放所点条目', async () => {

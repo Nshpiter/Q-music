@@ -17,7 +17,9 @@ export const downloadSelection = async(musics: LX.Music.MusicInfo[]): Promise<bo
   // 权限请求串行处理，重复点击同一批歌曲共用任务。
   const task = queue.catch(() => false).then(async() => {
     try {
-      if (!await downloadMusics(targets, quality)) return false
+      const result = await downloadMusics(targets, quality)
+      if (!result) return false
+      if (result === 'duplicate') { toast(global.i18n.t('download_already_added')); return false }
       toast(global.i18n.t('download_selection_added'))
       return true
     } catch {

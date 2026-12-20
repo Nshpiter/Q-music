@@ -1,6 +1,6 @@
 import TrackPlayer, { Capability, Event, RepeatMode, State } from 'react-native-track-player'
 import BackgroundTimer from 'react-native-background-timer'
-import { playMusic as handlePlayMusic, cancelPlayMusic } from './playList'
+import { playMusic as handlePlayMusic, cancelPlayMusic, isExpectedTrack } from './playList'
 import { existsFile, moveFile, privateStorageDirectoryPath, temporaryDirectoryPath } from '@/utils/fs'
 import { toast } from '@/utils/tools'
 // import { PlayerMusicInfo } from '@/store/modules/player/playInfo'
@@ -8,12 +8,8 @@ import { toast } from '@/utils/tools'
 
 export { useBufferProgress } from './hook'
 
-const emptyIdRxp = /\/\/default$/
 const tempIdRxp = /\/\/default$|\/\/default\/\/restorePlay$/
-export const isEmpty = (trackId = global.lx.playerTrackId) => {
-  // console.log(trackId)
-  return !trackId || emptyIdRxp.test(trackId)
-}
+export const isEmpty = (trackId = global.lx.playerTrackId) => !isExpectedTrack(trackId)
 export const isTempId = (trackId = global.lx.playerTrackId) => !trackId || tempIdRxp.test(trackId)
 
 // export const replacePlayTrack = async(newTrack, oldTrack) => {
@@ -116,9 +112,10 @@ export const setPlay = async() => TrackPlayer.play()
 export const getPosition = async() => TrackPlayer.getPosition()
 export const getDuration = async() => TrackPlayer.getDuration()
 export const setStop = async(isCurrent: () => boolean = () => true) => {
-  cancelPlayMusic()
+  cancelPlayMusic(true)
   await TrackPlayer.stop()
-  if (isCurrent() && !isEmpty()) await TrackPlayer.skipToNext()
+  // 已取消的旧曲仍可能在原生队列，停止时按物理位置跳到占位项。
+  if (isCurrent() && !isTempId()) await TrackPlayer.skipToNext()
 }
 export const setLoop = async(loop: boolean) => TrackPlayer.setRepeatMode(loop ? RepeatMode.Off : RepeatMode.Track)
 

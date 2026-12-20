@@ -3,6 +3,7 @@ import { playbackSession } from './session'
 import { getPosition, isInitialized, initial as playerInitial, isEmpty, setPause, setPlay, setResource, setStop, initTrackInfo } from '@/plugins/player'
 import {
   setStatusText,
+  setIsPlay,
   setIsPlayPending,
 } from '@/core/player/playStatus'
 import { playbackRecovery } from './recovery'
@@ -27,7 +28,7 @@ import {
   clearTempPlayeList,
   removeTempPlayList,
 } from '@/core/player/tempPlayList'
-import { getMusicPlayUrlInfo, getPicPath, getLyricInfo, getRememberedSource } from '@/core/music'
+import { getMusicPlayUrlInfo, getPicPath, getLyricInfo, getRememberedSource, type MusicPlayUrlResult } from '@/core/music'
 import { findMatchedTranslation } from '@/core/music/online'
 import { requestMsg } from '@/utils/message'
 import { withMusicRequestTimeout } from '@/utils/musicRequest'
@@ -119,6 +120,7 @@ const cancelPendingPlayback = (paused = false) => {
 
 export const handlePlaybackFailure = (message = global.i18n.t('player__error')) => {
   if (playbackRecovery.isCancelled() || global.lx.isPlayedStop) return
+  global.app_event.playbackFailed()
   ++musicUrlRequestId
   musicUrlAbortController.abort()
   global.lx.gettingUrlId = ''
@@ -178,8 +180,8 @@ export const getPlaybackTarget = (track: LX.Music.MusicInfo | LX.Download.ListIt
 }
 
 let cancelDelayRetry: (() => void) | null = null
-const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, requestId: number): Promise<string | null> => {
-  return new Promise<string | null>((resolve) => {
+const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, requestId: number): Promise<MusicPlayUrlResult | null> => {
+  return new Promise<MusicPlayUrlResult | null>((resolve) => {
     const time = getRandom(2, 6)
     setStatusText(global.i18n.t('player__getting_url_delay_retry', { time }))
     const timer = setTimeout(() => {
@@ -193,7 +195,7 @@ const delayRetry = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, r
     }
   })
 }
-const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, requestId: number, isRefresh = false, isRetryed = false): Promise<string | null> => {
+const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, requestId: number, isRefresh = false, isRetryed = false): Promise<MusicPlayUrlResult | null> => {
   const isCurrent = () => requestId == musicUrlRequestId && !playbackRecovery.isCancelled()
   const signal = musicUrlAbortController.signal
   if (!isCurrent()) return null
@@ -221,22 +223,7 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
 
     if (!result.url) throw new Error(global.i18n.t('toggle_source_failed'))
 
-    // 回写实际播放音质与实际命中的线路来源（主源/备用源/官方直连/跨平台）
-    setMusicInfo({
-      quality: result.quality,
-      requestedQuality: null,
-      initialRequestedQuality: result.requestedQuality ?? null,
-      resolvedSource: result.resolvedSource ?? null,
-      resolvedSongName: result.resolvedSongName ?? '',
-      resolvedSinger: result.resolvedSinger ?? '',
-      isOfficialRoute: Boolean(result.isOfficial),
-      isFromCache: Boolean(result.isFromCache),
-      streamUrl: result.url,
-      streamSpec: '',
-      apiSourceId: result.providerId ?? '',
-      apiSourceUrl: result.providerId ? result.url : '',
-    })
-    return result.url
+    return result
   }).catch(async err => {
     // console.log('err', err.message)
     if (!isCurrent() || global.lx.isPlayedStop ||
@@ -253,6 +240,26 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   })
 }
 
+// 首播与热切共用同一份实播信息，失败的切换不改写原线路。
+const applyPlaybackRoute = (result: MusicPlayUrlResult, lookupMs: number, quality?: LX.Quality, retain = false) => {
+  setMusicInfo({
+    quality: result.quality,
+    requestedQuality: null,
+    initialRequestedQuality: result.requestedQuality ?? quality ?? null,
+    resolvedSource: result.resolvedSource ?? null,
+    resolvedSongName: result.resolvedSongName ?? '',
+    resolvedSinger: result.resolvedSinger ?? '',
+    isOfficialRoute: Boolean(result.isOfficial),
+    isFromCache: Boolean(result.isFromCache),
+    streamUrl: result.url,
+    streamSpec: retain ? playerState.musicInfo.streamSpec : '',
+    routeLookupMs: Math.max(0, lookupMs),
+    routeBufferMs: null,
+    apiSourceId: result.providerId ?? '',
+    apiSourceUrl: result.providerId ? result.url : '',
+  })
+}
+
 export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh?: boolean) => {
   if (playbackRecovery.isCancelled()) return
   if (musicInfo.id != playerState.playMusicInfo.musicInfo?.id || createGettingUrlId(musicInfo) == global.lx.gettingUrlId) return
@@ -260,9 +267,11 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   global.lx.gettingUrlId = createGettingUrlId(musicInfo)
   const isCurrent = () => requestId == musicUrlRequestId && !playbackRecovery.isCancelled()
   addLoadTimeout()
-  void getMusicPlayUrl(musicInfo, requestId, isRefresh).then((url) => {
-    if (!url || !isCurrent()) return
-    setResource(musicInfo, url, playerState.progress.nowPlayTime, isCurrent)
+  const started = Date.now()
+  void getMusicPlayUrl(musicInfo, requestId, isRefresh).then((result) => {
+    if (!result || !isCurrent() || global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) return
+    applyPlaybackRoute(result, Date.now() - started)
+    setResource(musicInfo, result.url, playerState.progress.nowPlayTime, isCurrent)
   }).catch((err: any) => {
     if (!isCurrent()) return
     console.log(err)
@@ -313,7 +322,7 @@ const resolveSwitchUrl = async(options: Parameters<typeof getMusicPlayUrlInfo>[0
 const resumeResource = () => {
   const request = musicUrlRequestId
   const isCurrent = () => request == musicUrlRequestId && !playbackRecovery.isCancelled()
-  global.app_event.playerLoadstart(isCurrent)
+  global.app_event.playerLoadstart(isCurrent, true)
   void setPlay().catch(() => { if (isCurrent()) global.app_event.playerError() })
 }
 
@@ -348,6 +357,38 @@ export const refreshPlaybackSource = (backupOnly: boolean) => {
   setPlayQuality(requestedQuality())
 }
 
+const beginSwitch = (track: LX.Music.MusicInfoOnline, quality: LX.Quality, resume: boolean, platform?: LX.Music.MusicInfoOnline | null) => {
+  // 只有仍在正常播放的同一音频才可保留，暂停恢复和原生装载中的资源仍需重新提交。
+  const stableUrl = !resume && playerState.isPlay && (!playerState.isPlayPending || qualityRequestPending) && !isEmpty()
+    ? playerState.musicInfo.streamUrl : ''
+  const request = beginUrlRequest()
+  const started = Date.now()
+  qualityRequestPending = true
+  const isCurrent = () => request == musicUrlRequestId && !playbackRecovery.isCancelled() && track.id == playerState.playMusicInfo.musicInfo?.id
+  const commit = async(result: MusicPlayUrlResult) => {
+    if (!isCurrent()) return
+    const lookupMs = Date.now() - started
+    const retain = !!stableUrl && result.url === stableUrl && playerState.isPlay && !isEmpty()
+    const position = retain ? undefined : await readSwitchPosition()
+    if (!isCurrent()) return
+    if (platform !== undefined) {
+      pendingPlatform = null
+      track.meta.toggleMusicInfo = platform
+      savePlaybackSource(track, platform)
+    }
+    applyPlaybackRoute(result, lookupMs, quality, retain)
+    qualityRequestPending = false
+    if (retain) {
+      setIsPlayPending(false)
+      setStatusText('')
+      global.app_event.playerResourceRetained(isCurrent)
+      return
+    }
+    setResource(track, result.url, position, isCurrent)
+  }
+  return { isCurrent, commit }
+}
+
 // 暂停时保留本曲的选择；播放时先准备新地址，再替换音频。
 export const setPlayQuality = (quality: LX.Quality, resume = false) => {
   const track = playerState.playMusicInfo.musicInfo
@@ -361,34 +402,12 @@ export const setPlayQuality = (quality: LX.Quality, resume = false) => {
   // 初次装载还没有发出取址请求时，由原来的播放流程使用刚选的音质。
   if (!resume && !playerState.isPlay && isEmpty() && !global.lx.gettingUrlId && !qualityRequestPending) return
   const changingSource = routeChanged()
-  const request = beginUrlRequest()
-  qualityRequestPending = true
-  const isCurrent = () => request == musicUrlRequestId && !playbackRecovery.isCancelled() && track.id == playerState.playMusicInfo.musicInfo?.id
+  const { isCurrent, commit } = beginSwitch(track, quality, resume)
   setStatusText(global.i18n.t(changingSource ? 'player__switching_source' : 'player__switching_quality'))
   // 更换音源优先重试用户选择的平台，单独切音质才沿用当前命中的跨平台歌曲。
   const remembered = changingSource ? undefined : getRememberedSource(track)
   const target = getPlaybackTarget(track, remembered?.source == playerState.musicInfo.resolvedSource ? remembered : undefined)
-  void resolveSwitchUrl({ ...target, quality, isRefresh: true }).then(async result => {
-    if (!isCurrent()) return
-    const position = await readSwitchPosition()
-    if (!isCurrent()) return
-    setMusicInfo({
-      quality: result.quality,
-      requestedQuality: null,
-      initialRequestedQuality: result.requestedQuality ?? quality,
-      resolvedSource: result.resolvedSource ?? null,
-      resolvedSongName: result.resolvedSongName ?? '',
-      resolvedSinger: result.resolvedSinger ?? '',
-      isOfficialRoute: Boolean(result.isOfficial),
-      isFromCache: Boolean(result.isFromCache),
-      streamUrl: result.url,
-      streamSpec: '',
-      apiSourceId: result.providerId ?? '',
-      apiSourceUrl: result.providerId ? result.url : '',
-    })
-    qualityRequestPending = false
-    setResource(track, result.url, position, isCurrent)
-  }).catch(() => {
+  void resolveSwitchUrl({ ...target, quality, isRefresh: true }).then(commit).catch(() => {
     if (!isCurrent()) return
     qualityRequestPending = false
     setMusicInfo({ requestedQuality: null })
@@ -407,39 +426,14 @@ export const setPlaybackSource = (selected: LX.Music.MusicInfoOnline | null, res
   const quality = requestedQuality()
   pendingPlatform = { track, target }
   if (!isInitialized() || (!resume && !playerState.isPlay && !playerState.isPlayPending)) return
-  const request = beginUrlRequest()
-  qualityRequestPending = true
-  const isCurrent = () => request == musicUrlRequestId && !playbackRecovery.isCancelled() && track.id == playerState.playMusicInfo.musicInfo?.id
+  const { isCurrent, commit } = beginSwitch(track, quality, resume, target)
   setStatusText(global.i18n.t('player__switching_source'))
   void resolveSwitchUrl({
     musicInfo: target ?? track,
     quality,
     isRefresh: true,
     allowToggleSource: false,
-  }).then(async result => {
-    if (!isCurrent()) return
-    const position = await readSwitchPosition()
-    if (!isCurrent()) return
-    pendingPlatform = null
-    track.meta.toggleMusicInfo = target
-    savePlaybackSource(track, target)
-    setMusicInfo({
-      quality: result.quality,
-      requestedQuality: null,
-      initialRequestedQuality: result.requestedQuality ?? quality,
-      resolvedSource: result.resolvedSource ?? null,
-      resolvedSongName: result.resolvedSongName ?? '',
-      resolvedSinger: result.resolvedSinger ?? '',
-      isOfficialRoute: Boolean(result.isOfficial),
-      isFromCache: Boolean(result.isFromCache),
-      streamUrl: result.url,
-      streamSpec: '',
-      apiSourceId: result.providerId ?? '',
-      apiSourceUrl: result.providerId ? result.url : '',
-    })
-    qualityRequestPending = false
-    setResource(track, result.url, position, isCurrent)
-  }).catch(() => {
+  }).then(commit).catch(() => {
     if (!isCurrent()) return
     pendingPlatform = null
     qualityRequestPending = false
@@ -516,13 +510,18 @@ const handlePlay = async() => {
   musicUrlAbortController.abort()
   cancelPendingPlayback()
   playbackRecovery.begin()
+  // 切歌后原生旧曲的暂停回调会被过滤，不能靠旧回调更新新选择的播放状态。
+  setIsPlay(false)
   setIsPlayPending(true)
   const request = ++playRequest
   const selected = playerState.playMusicInfo.musicInfo
-  if (selected && !('progress' in selected) && selected.source == 'local' && await needsSharedFileAccess(selected.meta.filePath)) {
+  if (selected && !('progress' in selected) && selected.source == 'local') {
+    const needsPermission = await needsSharedFileAccess(selected.meta.filePath).catch(() => null)
     if (request != playRequest) return
-    if (!await requestStoragePermission()) {
+    if (needsPermission !== false && isInitialized()) void setPause().catch(() => {})
+    if (needsPermission == null || (needsPermission && !await requestStoragePermission().catch(() => false))) {
       if (request == playRequest) {
+        global.lx.restorePlayInfo = null
         cancelPendingPlayback()
         setStatusText(global.i18n.t('storage_all_files_unconfirmed'))
       }
@@ -531,17 +530,27 @@ const handlePlay = async() => {
     if (request != playRequest) return
   }
   if (!isInitialized()) {
-    await playerInitial({
-      volume: settingState.setting['player.volume'],
-      playRate: settingState.setting['player.playbackRate'],
-      cacheSize: settingState.setting['player.cacheSize'] ? parseInt(settingState.setting['player.cacheSize']) : 0,
-      isHandleAudioFocus: settingState.setting['player.isHandleAudioFocus'],
-      isEnableAudioOffload: settingState.setting['player.isEnableAudioOffload'],
-    })
+    try {
+      await withMusicRequestTimeout(playerInitial({
+        volume: settingState.setting['player.volume'],
+        playRate: settingState.setting['player.playbackRate'],
+        cacheSize: settingState.setting['player.cacheSize'] ? parseInt(settingState.setting['player.cacheSize']) : 0,
+        isHandleAudioFocus: settingState.setting['player.isHandleAudioFocus'],
+        isEnableAudioOffload: settingState.setting['player.isEnableAudioOffload'],
+      }), 14000, requestMsg.timeout)
+    } catch {
+      if (request != playRequest) return
+      // 播放器本身不可用，换歌无济于事；恢复上次的封面也不算播放尝试。
+      if (selected && !global.lx.restorePlayInfo) global.app_event.playbackFailed()
+      global.lx.restorePlayInfo = null
+      cancelPendingPlayback()
+      setStatusText(global.i18n.t('player__initialization_failed'))
+      return
+    }
     if (request != playRequest) return
-    await checkNotificationPermission()
+    await checkNotificationPermission().catch(() => {})
     if (request != playRequest) return
-    void checkIgnoringBatteryOptimization()
+    void checkIgnoringBatteryOptimization().catch(() => {})
   }
 
   if (request != playRequest) return
@@ -621,8 +630,11 @@ export const playList = async(listId: string, index: number, continuous = false)
 }
 
 const handleToggleStop = async() => {
-  await stop()
+  const stopping = stop()
+  const token = playbackRecovery.token()
+  await stopping
   setTimeout(() => {
+    if (token != playbackRecovery.token()) return
     setPlayMusicInfo(null, null)
   })
 }
@@ -694,9 +706,9 @@ export const getNextPlayMusicInfo = async(): Promise<LX.Player.PlayMusicInfo | n
   })
 
   if (!filteredList.length) return null
-  // let currentIndex: number = filteredList.indexOf(currentList[playInfo.playerPlayIndex])
-  if (playerIndex == -1 && filteredList.length) playerIndex = 0
-  let nextIndex = playerIndex
+  // 插播位于队首时，前驱是 -1，顺序播放加一后才是第一首。
+  if (playerIndex == -1 && !(playMusicInfo.isTempPlay && playInfo.playerPlayIndex < 0)) playerIndex = 0
+  let nextIndex = Math.max(0, playerIndex)
 
   let togglePlayMethod = playbackSession.continuous ? 'listLoop' : settingState.setting['player.togglePlayMethod']
   switch (togglePlayMethod) {
@@ -817,9 +829,9 @@ export const playNext = async(isAutoToggle = false, afterFailure = false): Promi
   if (!playbackRecovery.isCurrent(token)) return
 
   if (!filteredList.length) return handleToggleStop()
-  // let currentIndex: number = filteredList.indexOf(currentList[playInfo.playerPlayIndex])
-  if (playerIndex == -1 && filteredList.length) playerIndex = 0
-  let nextIndex = playerIndex
+  // 插播位于队首时，前驱是 -1，顺序播放加一后才是第一首。
+  if (playerIndex == -1 && !(playMusicInfo.isTempPlay && playInfo.playerPlayIndex < 0)) playerIndex = 0
+  let nextIndex = Math.max(0, playerIndex)
 
   let togglePlayMethod = playbackSession.continuous ? 'listLoop' : settingState.setting['player.togglePlayMethod']
   if (!isAutoToggle) {
@@ -977,6 +989,8 @@ export const play = () => {
     return
   }
   if (isEmpty()) {
+    const selected = playerState.playMusicInfo.musicInfo
+    if (!('progress' in selected) && selected.source == 'local') { void handlePlay(); return }
     if (createGettingUrlId(playerState.playMusicInfo.musicInfo) != global.lx.gettingUrlId) setMusicUrl(playerState.playMusicInfo.musicInfo)
     return
   }
@@ -988,6 +1002,7 @@ export const play = () => {
  */
 export const pause = async() => {
   cancelPendingPlayback(true)
+  setIsPlay(false)
   setStatusText('')
   if (isInitialized()) await setPause()
 }
@@ -998,7 +1013,7 @@ export const pause = async() => {
 export const stop = async() => {
   cancelPendingPlayback()
   const token = playbackRecovery.token()
-  if (isInitialized()) await setStop()
+  if (isInitialized()) await setStop(() => token == playbackRecovery.token())
   setTimeout(() => {
     if (token != playbackRecovery.token()) return
     global.app_event.stop()
@@ -1081,7 +1096,7 @@ export const removeQueueIndex = async(index: number) => {
   const removed = list[index]
   if (!removed || !Number.isInteger(index)) return
   const current = playerState.playMusicInfo
-  const anchor = list[playerState.playInfo.playerPlayIndex]
+  const anchorIndex = playerState.playInfo.playerPlayIndex
   const removingCurrent = !current.isTempPlay && index == playerState.playInfo.playerPlayIndex
   const shouldResume = playerState.isPlay || playerState.isPlayPending
   if (list.length == 1 && !playerState.tempPlayList.length && removingCurrent) {
@@ -1096,9 +1111,8 @@ export const removeQueueIndex = async(index: number) => {
   clearPlayedList()
   resetRandomNextMusicInfo()
   if (!removingCurrent) {
-    if (current.isTempPlay && anchor) {
-      const anchorIndex = remaining.indexOf(anchor)
-      playerActions.updatePlayIndex(playerState.playInfo.playIndex, anchorIndex)
+    if (current.isTempPlay && index <= anchorIndex) {
+      playerActions.updatePlayIndex(playerState.playInfo.playIndex, anchorIndex - 1)
     }
     updatePlayIndex()
     return

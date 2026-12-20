@@ -25,7 +25,8 @@ const list = (v: unknown): v is BackupList => record(v) && typeof v.id == 'strin
   (v.source == null || (typeof v.source == 'string' && sources.has(v.source))) &&
   (v.sourceListId == null || typeof v.sourceListId == 'string')
 const historyEntry = (v: unknown): v is HistoryEntry<LX.Music.MusicInfo> => record(v) && track(v.track) &&
-  typeof v.playCount == 'number' && Number.isSafeInteger(v.playCount) && v.playCount > 0 &&
+  (v.failedAt == null || (typeof v.failedAt == 'number' && Number.isSafeInteger(v.failedAt) && v.failedAt >= 0 && v.failedAt <= 8.64e15)) &&
+  typeof v.playCount == 'number' && Number.isSafeInteger(v.playCount) && (v.playCount > 0 || (v.playCount === 0 && v.failedAt != null)) &&
   typeof v.playedAt == 'number' && Number.isSafeInteger(v.playedAt) && v.playedAt >= 0
 
 export const settingsForParts = (settings: Record<string, unknown>, parts: readonly BackupPart[]) =>

@@ -86,6 +86,10 @@ export class AppEvent extends Event {
   }
 
   // 播放器原始事件
+  playbackFailed() {
+    this.emit('playbackFailed')
+  }
+
   playerPlaying() {
     this.emit('playerPlaying')
   }
@@ -114,8 +118,8 @@ export class AppEvent extends Event {
     this.emit('playerResourceRetained', isCurrent)
   }
 
-  playerLoadstart(isCurrent?: () => boolean) {
-    this.emit('playerLoadstart', isCurrent)
+  playerLoadstart(isCurrent?: () => boolean, resume = false) {
+    this.emit('playerLoadstart', isCurrent, resume)
   }
 
   // playerCanplay() {

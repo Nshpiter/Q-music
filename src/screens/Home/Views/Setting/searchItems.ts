@@ -59,6 +59,7 @@ import Control52 from './AccountEntry'
 import PredictiveBack from './settings/Basic/PredictiveBack'
 import LargeScreenNavigation from './settings/Basic/LargeScreenNavigation'
 import LiquidGlass from './settings/Theme/LiquidGlass'
+import StylePresets from './settings/Theme/StylePresets'
 import HideNavigationBar from './settings/Theme/HideNavigationBar'
 import StartupPage from './settings/Basic/StartupPage'
 import LyricDesktop from './settings/LyricDesktop'
@@ -75,15 +76,16 @@ interface SettingSearchItem {
 
 // 搜索结果复用原设置控件，避免维护两套保存逻辑。
 export const SETTINGS_SEARCH_ITEMS: SettingSearchItem[] = [
-  { id: 'Player/PlaybackFallback', title: 'playback_fallback_title', section: 'player', keywords: '智能 换源 降级 降音质 跨平台 平台优先级 策略 順序 換源 降級 音質 fallback quality priority', component: PlaybackFallback },
+  { id: 'Player/PlaybackFallback', title: 'playback_fallback_title', section: 'player', keywords: '智能 自动换源 自动切源 切换音源 降级 降音质 跨平台 平台优先级 音质优先 策略 順序 自動換源 自動切源 切換音源 降級 音質優先 fallback quality priority', component: PlaybackFallback },
   { id: 'LyricDesktop', title: 'setting_lyric_desktop', section: 'lyrics', keywords: '悬浮歌词 桌面歌词 懸浮歌詞 桌面歌詞 overlay floating lyric', component: LyricDesktop, standalone: true },
+  { id: 'Theme/StylePresets', title: 'setting_group_presets', section: 'appearance', keywords: '风格预设 主题预设 風格預設 主題預設 style presets', component: StylePresets },
   { id: 'Theme/LiquidGlass', title: 'setting_liquid_glass', section: 'appearance', keywords: '液态玻璃 液態玻璃 底栏 底欄 迷你 播放条 卡顿 卡頓 性能 glass blur performance', component: LiquidGlass },
   { id: 'Theme/HideNavigationBar', title: 'setting_hide_navigation_bar', section: 'appearance', keywords: '小白条 底部 导航条 手势条 隐藏 透明 沉浸 小白條 導航列 手勢 隱藏 gesture navigation bar pill hide', component: HideNavigationBar },
   { id: 'Basic/StartupPage', title: 'setting_basic_startup_page', section: 'basic', keywords: '启动 首页 默认页面 打开 发现 歌单 搜索 我的 上次 啟動 首頁 預設 startup default home page', component: StartupPage },
   { id: 'Basic/PredictiveBack', title: 'setting_predictive_back', section: 'appearance', keywords: '预测性返回 預測性返回 手势 返回 跟手 回弹 动画 手勢 動畫 gesture predictive back', component: PredictiveBack },
   { id: 'Accounts', title: 'setting_accounts_entry', section: 'basic', keywords: 'QQ 微信 网易云 酷狗 登录 歌单 平台 賬號 登入 網易雲 賬戶 微信 account login kugou netease', component: Control52, standalone: true },
   { id: 'Download', title: 'download_directory', section: 'download', keywords: '目录 路径 保存位置 下载位置 下载路径 下载目录 下载文件夹 存储 下载 資料夾 下載 儲存 目錄 storage folder path location', component: Control0, standalone: true },
-  { id: 'Basic/Source', title: 'setting_basic_source', section: 'sources', keywords: '音源 接口 脚本 主源 备用 備用 腳本 api source fallback', component: Control1 },
+  { id: 'Basic/Source', title: 'setting_basic_source', section: 'sources', keywords: '自定义音源 接口 脚本 主源 备用源 备用音源 自訂音源 自定義音源 備用源 備用音源 腳本 api source fallback', component: Control1 },
   { id: 'Basic/SourceName', title: 'setting_basic_sourcename', section: 'sources', keywords: '来源 來源 source name', component: Control2 },
   { id: 'Theme/IsAutoTheme', title: 'theme_appearance', section: 'appearance', keywords: '白天 夜间 深色 暗黑 自动 跟随系统 时间 自動 跟隨系統 時間 dark light time schedule', component: Control3 },
   { id: 'Theme/Theme', title: 'setting_basic_theme', section: 'appearance', keywords: '颜色 配色 背景 顏色 background color theme', component: Control4 },
@@ -101,9 +103,9 @@ export const SETTINGS_SEARCH_ITEMS: SettingSearchItem[] = [
   { id: 'Basic/IsStartupPushPlayDetailScreen', title: 'setting_basic_startup_push_play_detail_screen', section: 'player', keywords: '启动 啟動 startup', component: Control15 },
   { id: 'Player/IsSavePlayTime', title: 'setting_player_save_play_time', section: 'player', keywords: '进度 記憶 進度 resume progress', component: Control16 },
   { id: 'Player/IsAutoCleanPlayedList', title: 'setting_play_auto_clean_played_list', section: 'player', keywords: '队列 隊列 queue', component: Control17 },
-  { id: 'Player/MaxCache', title: 'setting_play_cache_size', section: 'player', keywords: '缓存 缓冲 緩存 緩衝 cache size', component: Control18 },
+  { id: 'Player/MaxCache', title: 'setting_play_cache_size', section: 'player', keywords: '音乐缓存 歌曲缓存 缓冲 音樂緩存 音樂快取 緩衝 cache size', component: Control18 },
   { id: '@/components/player/LyricFontSelector', title: 'lyric_font_title', section: 'lyrics', keywords: '字体 字體 字号 字號 font', component: Control19 },
-  { id: 'Player/IsWordLyric', title: 'play_detail_word_lyric_mode', section: 'lyrics', keywords: '逐字 按句 逐行 高亮 卡拉ok 歌詞 word line highlight karaoke', component: IsWordLyric },
+  { id: 'Player/IsWordLyric', title: 'play_detail_word_lyric_mode', section: 'lyrics', keywords: '逐字歌词 逐字歌詞 按句 逐行 高亮 卡拉ok word line highlight karaoke', component: IsWordLyric },
   { id: 'Player/IsShowLyricTranslation', title: 'setting_play_show_translation', section: 'lyrics', keywords: '歌词 双语 翻译 中文 对照 歌詞 雙語 翻譯 對照 bilingual translation', component: Control20 },
   { id: 'Player/IsShowLyricRoma', title: 'setting_play_show_roma', section: 'lyrics', keywords: '罗马音 羅馬音 romanization', component: Control21 },
   { id: 'Player/IsS2T', title: 'setting_play_s2t', section: 'lyrics', keywords: '简体 繁体 簡體 繁體 traditional', component: Control22 },

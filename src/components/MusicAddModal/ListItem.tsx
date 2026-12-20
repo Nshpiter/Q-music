@@ -1,4 +1,4 @@
-import { View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 import Button from '@/components/common/Button'
 import PlaylistIdentity, { getPlaylistLabel } from '@/components/PlaylistIdentity'
 import { Icon } from '@/components/common/Icon'
@@ -26,16 +26,24 @@ export default ({ listInfo, onPress, musicInfo, disabled = false }: {
 
   const content = <>
     <PlaylistIdentity list={listInfo} subtitle localCopy />
-    {isExists ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-      <Icon accessible={false} name="check" rawSize={14} color={theme['q-accent-text']} />
-      <Text size={11} color={theme['q-accent-text']}>{t('favorite_local_exists')}</Text>
-    </View> : <Icon accessible={false} name="add" rawSize={16} color={theme['q-text-secondary']} />}
+    {isExists ? <View style={[styles.existsBadge, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
+      <Icon accessible={false} name="check" rawSize={12} color={theme['q-accent-text']} />
+      <Text size={11} style={styles.existsText} color={theme['q-accent-text']}>{t('favorite_local_exists')}</Text>
+    </View> : <View style={[styles.addIconWrap, { backgroundColor: theme.isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(28, 30, 32, 0.045)' }]}>
+      <Icon accessible={false} name="add" rawSize={15} color={theme['q-text-secondary']} />
+    </View>}
   </>
-  const rowStyle = { ...styles.button, backgroundColor: theme['q-surface-raised'], borderWidth: 0.5, borderColor: theme['q-outline'] }
+  const rowStyle = {
+    ...styles.button,
+    backgroundColor: isExists ? theme['q-surface-base'] : theme['q-surface-raised'],
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme['q-outline'],
+  }
   return isExists
-    ? <View accessible accessibilityLabel={`${getPlaylistLabel(listInfo)}，${t('favorite_local_exists')}`} accessibilityState={{ disabled: true }} style={rowStyle}>{content}</View>
+    ? <View accessible accessibilityLabel={`${getPlaylistLabel(listInfo)}，${t('favorite_local_exists')}`} accessibilityState={{ disabled: true }} style={[rowStyle, styles.existsRow]}>{content}</View>
     : (
       <Button
+        pressScale={0.985}
         accessibilityLabel={getPlaylistLabel(listInfo)}
         disabled={disabled}
         style={rowStyle}
@@ -48,15 +56,37 @@ export default ({ listInfo, onPress, musicInfo, disabled = false }: {
 
 export const styles = createStyle({
   button: {
-    minHeight: 56,
+    minHeight: 58,
     paddingVertical: 10,
     flexDirection: 'row',
     gap: 12,
-    paddingLeft: 16,
-    paddingRight: 16,
-    borderRadius: Q_UI.radius.control,
+    paddingLeft: 14,
+    paddingRight: 13,
+    borderRadius: Math.max(Q_UI.radius.control, 14),
     width: '100%',
     alignItems: 'center',
     justifyContent: 'flex-start',
+  },
+  existsRow: {
+    opacity: 0.88,
+  },
+  existsBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  existsText: {
+    fontWeight: '600',
+  },
+  addIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 })

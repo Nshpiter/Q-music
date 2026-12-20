@@ -9,7 +9,7 @@ const qualityRank = (quality: LX.Quality) => {
   return index < 0 ? QUALITY_ORDER.length : index
 }
 
-const isQualityDowngraded = (actual: LX.Quality, requested: LX.Quality) => qualityRank(actual) > qualityRank(requested)
+export const isQualityDowngraded = (actual: LX.Quality, requested: LX.Quality) => qualityRank(actual) > qualityRank(requested)
 
 const parseUrlParts = (url: string): { path: string, query: string } | null => {
   const match = /^https?:\/\/[^/?#]+([^?#]*)(?:\?([^#]*))?/i.exec(url.trim())

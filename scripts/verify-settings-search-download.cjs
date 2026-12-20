@@ -69,16 +69,17 @@ test('下载开始后切换目录不改变该任务；后续任务使用新目�
   f.state.setting['download.fileName'] = '歌手 - 歌名'
   const deps = {
     ...f.deps,
-    'react-native-fs': { ...f.native, downloadFile: () => ({ promise: Promise.resolve({ statusCode: 200 }) }), moveFile: async(from, to) => { moved.push(to); f.files.add(to) } },
+    'react-native-fs': { ...f.native, downloadFile: () => ({ promise: Promise.resolve({ statusCode: 200, bytesWritten: 123 }) }), moveFile: async(from, to) => { moved.push(to); f.files.add(to) } },
     'react-native': { NativeModules: { UtilsModule: { scanMediaFile: async() => {} } } },
     '@/core/music/online': { getMusicPlayUrlInfo: async({ quality }) => { if (++requests == 1) await gate; return { url: 'https://example.test/song', quality } } },
     './location': f,
     './store': {
+      restoreDownloadTasks: async() => {},
       getDownloadTask: id => tasks.get(id), removeDownloadTask: id => tasks.delete(id),
       upsertDownloadTask: task => { tasks.set(task.id, task); if (['completed', 'error'].includes(task.status)) completed.push(task) },
     },
   }
-  const worker = load('src/core/download/worker.ts', deps)
+  const worker = load('src/core/download/worker.ts', deps, { AbortController })
   await worker.downloadMusics([{ id: 'first', name: 'track/one', singer: 'artist', source: 'tx' }], 'flac')
   await f.saveDownloadDirectory('/storage/new')
   release()
@@ -89,7 +90,7 @@ test('下载开始后切换目录不改变该任务；后续任务使用新目�
   assert.ok(completed.every(task => task.status == 'completed'))
   assert.equal(moved[0], `${f.DEFAULT_DOWNLOAD_DIRECTORY}/artist - track_one.flac`)
   assert.equal(moved[1], '/storage/new/artist - track.mp3')
-  await worker.deleteDownloadTask('first_flac', true)
+  await worker.deleteDownloadTask(completed[0].id, true)
   assert.equal(f.files.has(moved[0]), false)
   assert.equal(f.files.has(moved[1]), true)
 })
@@ -108,6 +109,12 @@ test('设置搜索命中实际控件：目录、双语、后台、音源及多�
       assert.equal(typeof item.component, 'function')
     }
     const t = key => labels[key]
+    for (const [query, id] of [
+      ['备用源', 'Basic/Source'], ['备用音源', 'Basic/Source'], ['自定义音源', 'Basic/Source'],
+      ['自动换源', 'Player/PlaybackFallback'], ['切源', 'Player/PlaybackFallback'], ['音质优先', 'Player/PlaybackFallback'],
+      ['逐字歌词', 'Player/IsWordLyric'], ['音乐缓存', 'Player/MaxCache'], ['风格预设', 'Theme/StylePresets'],
+    ]) assert.equal(matchSettings(query, items, t)[0]?.id, id, language + ': ' + query)
+    for (const query of ['系统托盘', '全局快捷键', '窗口置顶']) assert.equal(matchSettings(query, items, t).length, 0)
     for (const [query, expected] of [['预测性返回', 'Basic/PredictiveBack'], ['gesture', 'Basic/PredictiveBack'], ['保存位置', 'Download'], ['下载位置', 'Download'], ['雙語', 'Player/IsShowLyricTranslation'], ['后台', 'Player/BackgroundPlayback'], ['备用 音源', 'Basic/Source'], ['  ＦＬＡＣ  ', 'Player/PlayHighQuality']]) {
       assert.ok(matchSettings(query, items, t).some(item => item.id == expected), `${language}: ${query}`)
     }

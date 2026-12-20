@@ -25,6 +25,8 @@ declare global {
         isFromCache?: boolean
         streamUrl?: string
         streamSpec?: string
+        routeLookupMs?: number | null
+        routeBufferMs?: number | null
         apiSourceId?: string
         apiSourceUrl?: string
       }

@@ -2,11 +2,11 @@
 import TrackPlayer, { State as TPState, Event as TPEvent } from 'react-native-track-player'
 // import { store } from '@/store'
 // import { action as playerAction, STATUS } from '@/store/modules/player'
-import { isTempId, isEmpty } from './utils'
+import { isTempId } from './utils'
 // import { play as lrcPlay, pause as lrcPause } from '@/core/lyric'
 import { exitApp } from '@/core/common'
 import { syncStatusBarLyricPlayback } from '@/core/statusBarLyric'
-import { getCurrentTrackId, isExpectedTrack } from './playList'
+import { getCurrentTrackId, isExpectedEndTrack, isExpectedSelection, isExpectedTrack } from './playList'
 import { pause, play, playNext, playPrev } from '@/core/player/player'
 
 let isInitialized = false
@@ -59,6 +59,7 @@ const registerPlaybackService = async() => {
   })
 
   TrackPlayer.addEventListener(TPEvent.PlaybackError, async(err: any) => {
+    if (!isExpectedSelection()) return
     console.log('playback-error', err)
     global.app_event.error()
     global.app_event.playerError()
@@ -68,14 +69,16 @@ const registerPlaybackService = async() => {
     global.app_event.setProgress(position as number)
   })
 
+  let trackChange = 0
   TrackPlayer.addEventListener(TPEvent.PlaybackState, async info => {
     void syncStatusBarLyricPlayback()
-    if (global.lx.gettingUrlId) return
+    if (global.lx.gettingUrlId || (!isExpectedSelection() && !global.lx.isPlayedStop)) return
     // Playing 可能先于 TrackChanged 到达，核对本次提交的原生曲目再结束加载。
     if (info.state == TPState.Playing && !isExpectedTrack(global.lx.playerTrackId)) {
       try {
         const [trackId, state] = await Promise.all([getCurrentTrackId(), TrackPlayer.getState()])
         if (global.lx.gettingUrlId || state != TPState.Playing || !isExpectedTrack(trackId)) return
+        trackChange++
         global.lx.playerTrackId = trackId
       } catch { return }
     }
@@ -113,16 +116,20 @@ const registerPlaybackService = async() => {
     // void updateMetaData(global.lx.store_playMusicInfo.musicInfo, currentIsPlaying)
   })
   TrackPlayer.addEventListener(TPEvent.PlaybackTrackChanged, async info => {
-    // console.log('PlaybackTrackChanged====>', info)
-    global.lx.playerTrackId = await getCurrentTrackId()
+    // 较慢的原生查询不可覆盖后到的 TrackChanged 或已经确认的新 Playing。
+    const change = ++trackChange
+    const trackId = await getCurrentTrackId()
+    if (change !== trackChange) return
+    global.lx.playerTrackId = trackId
     void syncStatusBarLyricPlayback()
     if (info.track == null) return
     if (global.lx.isPlayedStop) return handleExitApp('Timeout Exit')
 
     // console.log('global.lx.playerTrackId====>', global.lx.playerTrackId)
-    if (isEmpty()) {
+    if (isExpectedEndTrack(trackId)) {
       // console.log('====TEMP PAUSE====')
       await TrackPlayer.pause()
+      if (change !== trackChange || !isExpectedEndTrack(trackId)) return
       global.app_event.playerPause()
       global.app_event.pause()
       global.app_event.playerEnded()

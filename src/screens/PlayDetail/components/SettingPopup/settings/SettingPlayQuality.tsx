@@ -5,7 +5,9 @@ import { Icon } from '@/components/common/Icon'
 import SourceLogo, { SOURCE_LOGOS } from '@/components/SourceLogo'
 import Text from '@/components/common/Text'
 import { setPlaybackSource, setPlayQuality } from '@/core/player/player'
+import { getDownloadTasks } from '@/core/download/store'
 import { getOtherSource, getPlayQualityCandidates, isCustomApiSource, TRY_QUALITYS_LIST } from '@/core/music/utils'
+import { isQualityDowngraded } from '@/utils/userApiFallback'
 import { useI18n } from '@/lang'
 import { usePlayMusicInfo, usePlayerMusicInfo } from '@/store/player/hook'
 import playerState from '@/store/player/state'
@@ -89,8 +91,14 @@ export default memo(() => {
   const normalizedActiveQuality = activeQuality && ['ape', 'wav'].includes(activeQuality) ? 'flac' : activeQuality
   const customApi = isCustomApiSource(apiSource)
   const actualApi = isCurrentTrack && playerMusicInfo.apiSourceId?.length ? playerMusicInfo.apiSourceId : undefined
-  const isOfficialActive = isCurrentTrack && Boolean(playerMusicInfo.isOfficialRoute)
-  const usedCustomApi = !isOfficialActive && (!!actualApi || (!currentMusic && customApi))
+  const streamUrl = isCurrentTrack ? playerMusicInfo.streamUrl : ''
+  const localFile = streamUrl && !/^https?:\/\//i.test(streamUrl) ? streamUrl : ''
+  const isDownloaded = useMemo(() => Boolean(localFile && getDownloadTasks().some(task =>
+    task.status === 'completed' && task.filePath === localFile,
+  )), [localFile])
+  const isCached = isCurrentTrack && playerMusicInfo.isFromCache
+  const isOfficialActive = isCurrentTrack && (playerMusicInfo.isOfficialRoute === true || actualApi?.startsWith('bilibili:') === true)
+  const usedCustomApi = !isOfficialActive && (actualApi ? isCustomApiSource(actualApi) : customApi && onlineMusic?.source !== 'bi')
   const customApiName = usedCustomApi ? userApiList.find(item => item.id == (actualApi ?? apiSource))?.name : null
   const backupOrder = actualApi && actualApi !== apiSource
     ? backupSources.filter(id => id !== apiSource).indexOf(actualApi) + 1
@@ -117,26 +125,32 @@ export default memo(() => {
       ? t('setting_basic_source_status_initing')
       : t('setting_basic_source_status_failed')
 
-  const routeTitle = useMemo(() => {
-    if (!onlineMusic) {
-      return usedCustomApi ? t('play_detail_quality_custom_first') : t('play_detail_quality_official_first')
+  const getRouteTitle = () => {
+    if (localFile || (!streamUrl && currentMusic && !onlineMusic)) {
+      return isDownloaded || (currentMusic && 'progress' in currentMusic)
+        ? t('play_detail_quality_route_download_live')
+        : t('play_detail_quality_route_local_live')
+    }
+    if (isCached) {
+      const label = t('play_detail_quality_route_cached_live')
+      return actualApi && customApiName ? `${label} · ${customApiName}` : label
     }
     if (isOfficialActive) return t('play_detail_quality_route_official_live')
-    if (actualApi && actualApi !== 'bilibili:public') {
+    if (actualApi && usedCustomApi) {
       const displayName = customApiName ?? t('play_detail_quality_custom_source')
       if (backupOrder > 0) return t('play_detail_quality_route_backup_live', { order: backupOrder, name: displayName })
-      return t('play_detail_quality_route_primary_live', { name: displayName })
+      return t(actualApi === apiSource ? 'play_detail_quality_route_primary_live' : 'play_detail_quality_route_custom_live', { name: displayName })
     }
-    if (isCurrentTrack && playerMusicInfo.isFromCache) return t('play_detail_quality_route_cached_live')
+    if (streamUrl) return t('play_detail_quality_route_online_live')
     return usedCustomApi ? t('play_detail_quality_custom_first') : t('play_detail_quality_official_first')
-  }, [actualApi, backupOrder, customApiName, isCurrentTrack, isOfficialActive, onlineMusic, playerMusicInfo.isFromCache, t, usedCustomApi])
+  }
 
-  const routeDetailLines = useMemo(() => {
+  const getRouteDetailLines = () => {
     const lines: string[] = []
     if (onlineMusic && requestedPlatform && resolvedPlatform && requestedPlatform !== resolvedPlatform) {
       lines.push(t('play_detail_quality_route_cross_platform', {
-        from: requestedPlatform.toUpperCase(),
-        to: resolvedPlatform.toUpperCase(),
+        from: getSourceLabel(requestedPlatform),
+        to: getSourceLabel(resolvedPlatform),
       }))
       const norm = (s: string) => s.trim().toLowerCase()
       if (resolvedSongName && (norm(resolvedSongName) !== norm(onlineMusic.name) || (resolvedSinger && norm(resolvedSinger) !== norm(onlineMusic.singer)))) {
@@ -144,22 +158,28 @@ export default memo(() => {
         lines.push(t('play_detail_quality_matched_track', { name: label }))
       }
     }
-    if (initialRequested && actualQuality && initialRequested !== actualQuality) {
-      lines.push(t('play_detail_quality_route_downgraded', {
-        requested: getQualityLabel(t, initialRequested),
-        actual: getQualityLabel(t, actualQuality),
-      }))
+    if (initialRequested && actualQuality && isQualityDowngraded(actualQuality, initialRequested)) {
+      const requested = getQualityLabel(t, initialRequested)
+      const actual = getQualityLabel(t, actualQuality)
+      if (requested !== actual) lines.push(t('play_detail_quality_route_downgraded', { requested, actual }))
+    }
+    if (isCurrentTrack && playerMusicInfo.routeLookupMs != null) {
+      const times = [t('play_detail_quality_route_lookup', { time: playerMusicInfo.routeLookupMs })]
+      if (playerMusicInfo.routeBufferMs != null) times.push(t('play_detail_quality_route_buffer', { time: playerMusicInfo.routeBufferMs }))
+      lines.push(times.join(' · '))
     }
     if (streamSpec) {
       lines.push(t('play_detail_quality_stream_verified', { spec: streamSpec }))
     }
-    if (!lines.length) {
+    if (!lines.length && !streamUrl && !actualApi && !isOfficialActive && !isCached && (!currentMusic || onlineMusic)) {
       lines.push(usedCustomApi
         ? t('play_detail_quality_custom_desc', { name: customApiName ?? t('play_detail_quality_custom_source'), status: apiStatusLabel })
         : t('play_detail_quality_official_desc'))
     }
     return lines
-  }, [actualQuality, apiStatusLabel, customApiName, initialRequested, onlineMusic, requestedPlatform, resolvedPlatform, resolvedSinger, resolvedSongName, streamSpec, t, usedCustomApi])
+  }
+  const isDowngraded = Boolean(initialRequested && actualQuality && isQualityDowngraded(actualQuality, initialRequested) && getQualityLabel(t, initialRequested) !== getQualityLabel(t, actualQuality))
+  const routeDetailLines = getRouteDetailLines()
 
   const handleChange = (id: LX.Quality, available: boolean) => {
     if (!available || normalizedActiveQuality == id) return
@@ -168,8 +188,8 @@ export default memo(() => {
 
   const handleSelectPlatform = (item: LX.Music.MusicInfoOnline) => {
     if (!onlineMusic || playerState.playMusicInfo.musicInfo?.id !== onlineMusic.id) return
-    // 官方或备用正在兜底时，重选当前平台可重新尝试主音源。
-    const retry = customApi && !playerState.isPlayPending && (isOfficialActive || backupOrder > 0)
+    // 官方、备用或保留的旧源仍在播放时，重选当前平台可重新尝试主音源。
+    const retry = customApi && !playerState.isPlayPending && (isOfficialActive || (actualApi && actualApi !== apiSource))
     if (item.source === resolvedPlatform && !retry) return
     setPlaybackSource(item.source === onlineMusic.source && item.id === onlineMusic.id ? null : item)
   }
@@ -177,19 +197,36 @@ export default memo(() => {
   return (
     <View style={styles.container}>
       <Text size={15} style={styles.sectionTitle} color={theme['q-text-primary']}>{t('play_detail_setting_quality')}</Text>
-      <View style={{ ...styles.routeCard, backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }}>
-        {resolvedPlatform
-          ? <SourceLogo source={resolvedPlatform} size={30} />
-          : <Icon name="music_time" color={theme['q-accent-text']} rawSize={24} />}
+      <View style={[styles.routeCard, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
+        <View style={[styles.routeIconTile, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}>
+          {resolvedPlatform
+            ? <SourceLogo source={resolvedPlatform} size={24} />
+            : <Icon name="music_time" color={theme['q-accent-text']} rawSize={20} />}
+        </View>
         <View style={styles.routeCopy}>
-          <Text size={13} style={styles.routeTitle} color={theme['q-text-primary']}>
-            {routeTitle}
+          <Text size={13.5} style={styles.routeTitle} color={theme['q-text-primary']}>
+            {getRouteTitle()}
           </Text>
-          {routeDetailLines.map((line, index) => (
-            <Text key={index} size={11} color={index === routeDetailLines.length - 1 && Boolean(streamSpec) ? theme['q-accent-text'] : theme['q-text-secondary']} numberOfLines={2}>
-              {line}
-            </Text>
-          ))}
+          {routeDetailLines.length > 0 ? <View style={styles.routeDetails}>
+            {routeDetailLines.map((line, index) => {
+              const isVerified = index === routeDetailLines.length - 1 && Boolean(streamSpec)
+              const isDowngradeLine = isDowngraded && line === t('play_detail_quality_route_downgraded', {
+                requested: getQualityLabel(t, initialRequested!),
+                actual: getQualityLabel(t, actualQuality!),
+              })
+              return (
+                <Text
+                  key={index}
+                  size={11}
+                  style={styles.routeDetailLine}
+                  color={isVerified ? theme['q-accent-text'] : isDowngradeLine ? theme['q-warning-text'] : theme['q-text-secondary']}
+                  numberOfLines={2}
+                >
+                  {line}
+                </Text>
+              )
+            })}
+          </View> : null}
         </View>
       </View>
 
@@ -206,6 +243,7 @@ export default memo(() => {
               return (
                 <Button
                   key={`${item.source}_${item.id}`}
+                  pressScale={0.96}
                   accessibilityRole="radio"
                   accessibilityLabel={label}
                   accessibilityState={{ checked: active }}
@@ -214,15 +252,16 @@ export default memo(() => {
                     {
                       backgroundColor: active ? theme['q-surface-tint'] : theme['q-surface-base'],
                       borderColor: active ? theme['q-accent'] : theme['q-outline'],
+                      borderWidth: active ? 1 : StyleSheet.hairlineWidth,
                     },
                   ]}
                   onPress={() => { handleSelectPlatform(item) }}
                 >
                   <SourceLogo source={item.source} size={18} />
-                  <Text size={12} numberOfLines={1} style={styles.platformChipText} color={active ? theme['q-accent-text'] : theme['q-text-primary']}>
+                  <Text size={12} numberOfLines={1} style={[styles.platformChipText, active && styles.platformChipActiveText]} color={active ? theme['q-accent-text'] : theme['q-text-primary']}>
                     {label}
                   </Text>
-                  {active ? <Icon accessible={false} name="checkbox-marked" color={theme['q-accent-text']} rawSize={14} /> : null}
+                  {active ? <Icon accessible={false} name="check" color={theme['q-accent-text']} rawSize={14} /> : null}
                 </Button>
               )
             })}
@@ -238,6 +277,7 @@ export default memo(() => {
           return (
             <Button
               key={id}
+              pressScale={0.97}
               accessibilityRole="radio"
               accessibilityLabel={`${t(`play_detail_quality_${info.name}`)} · ${info.desc}`}
               accessibilityState={{ checked: active, disabled: !available }}
@@ -247,22 +287,24 @@ export default memo(() => {
                 {
                   backgroundColor: active ? theme['q-surface-tint'] : theme['q-surface-base'],
                   borderColor: active ? theme['q-accent'] : theme['q-outline'],
+                  borderWidth: active ? 1 : StyleSheet.hairlineWidth,
+                  opacity: available ? 1 : 0.48,
                 },
               ]}
               onPress={() => { handleChange(id, available) }}
             >
               <View style={styles.qualityTop}>
-                <Text size={14} style={styles.qualityName} color={active ? theme['q-accent-text'] : theme['q-text-primary']}>
+                <Text size={14} style={[styles.qualityName, active && styles.qualityNameActive]} color={active ? theme['q-accent-text'] : theme['q-text-primary']}>
                   {t(`play_detail_quality_${info.name}`)}
                 </Text>
                 {active ? <Icon accessible={false} name="checkbox-marked" color={theme['q-accent-text']} rawSize={17} /> : null}
               </View>
-              <Text size={11} color={theme['q-text-secondary']}>{info.desc}</Text>
+              <Text size={11} style={styles.qualityDesc} color={theme['q-text-secondary']}>{info.desc}</Text>
             </Button>
           )
         })}
       </View>
-      <Text size={10} style={styles.tip} color={theme['q-text-secondary']}>{t('play_detail_quality_reload_tip')}</Text>
+      {effectiveTrack ? <Text size={10.5} style={styles.tip} color={theme['q-text-secondary']}>{t('play_detail_quality_reload_tip')}</Text> : null}
     </View>
   )
 })
@@ -271,38 +313,55 @@ const styles = StyleSheet.create({
   container: {
     paddingHorizontal: 16,
     paddingTop: 8,
-    paddingBottom: 16,
+    paddingBottom: 18,
   },
   sectionTitle: {
-    marginBottom: 10,
+    marginBottom: 11,
     fontWeight: '700',
   },
   routeCard: {
-    minHeight: 66,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    minHeight: 68,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 15,
+    borderRadius: 16,
     flexDirection: 'row',
     alignItems: 'center',
   },
+  routeIconTile: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   routeCopy: {
     flex: 1,
-    marginLeft: 10,
-    gap: 2,
+    minWidth: 0,
+    marginLeft: 12,
   },
   routeTitle: {
-    marginBottom: 1,
-    fontWeight: '700',
+    fontWeight: '600',
+    lineHeight: 19,
+  },
+  routeDetails: {
+    marginTop: 4,
+    gap: 2.5,
+  },
+  routeDetailLine: {
+    lineHeight: 16,
+    fontVariant: ['tabular-nums'],
   },
   platformSection: {
-    marginTop: 11,
+    marginTop: 14,
   },
   platformHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    marginBottom: 7,
     paddingHorizontal: 2,
   },
   platformLabel: {
@@ -312,35 +371,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingVertical: 1,
+    paddingVertical: 2,
   },
   platformChip: {
-    minHeight: 36,
-    paddingHorizontal: 10,
+    minHeight: 38,
+    paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 12,
-    borderWidth: 1,
+    borderRadius: 999,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
   platformChipText: {
+    fontWeight: '500',
+    maxWidth: 96,
+  },
+  platformChipActiveText: {
     fontWeight: '600',
-    maxWidth: 92,
   },
   qualityList: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 11,
+    gap: 9,
+    marginTop: 13,
   },
   qualityItem: {
     width: '47%',
     flexGrow: 1,
-    minHeight: 62,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderWidth: 1,
+    minHeight: 66,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     borderRadius: 14,
     justifyContent: 'center',
   },
@@ -351,10 +411,20 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   qualityName: {
+    flexShrink: 1,
+    minWidth: 0,
+    marginRight: 4,
+    fontWeight: '600',
+  },
+  qualityNameActive: {
     fontWeight: '700',
   },
+  qualityDesc: {
+    fontVariant: ['tabular-nums'],
+  },
   tip: {
-    marginTop: 9,
-    lineHeight: 15,
+    marginTop: 10,
+    lineHeight: 16,
+    paddingHorizontal: 2,
   },
 })

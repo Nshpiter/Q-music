@@ -184,8 +184,8 @@ const getStorageKeys = async(keys: string[]) => {
   return allKeys
 }
 
-// 音源升级需要同时保留列表、脚本和上一个版本。Android 的 multiSet 在同一事务内写入。
-const writeUserApiData = async(datas: Array<[string, unknown]>) => {
+// Android 的 multiSet 在同一事务内写入，旧分片在成功后清理；相同键的调用由业务侧串行化。
+export const writeAtomicData = async(datas: Array<[string, unknown]>) => {
   const pairs: Array<[string, string]> = []
   for (const [key, value] of datas) buildData(key, value, pairs)
   const previous = await getStorageKeys(datas.map(([key]) => key))
@@ -196,7 +196,7 @@ const writeUserApiData = async(datas: Array<[string, unknown]>) => {
     try {
       await AsyncStorage.multiRemove(unused)
     } catch (error: any) {
-      log.warn('storage error[remove unused source parts]:', error.message)
+      log.warn('storage error[remove unused parts]:', error.message)
     }
   }
 }
@@ -204,7 +204,7 @@ const writeUserApiData = async(datas: Array<[string, unknown]>) => {
 // 避免导入与自动更新同时写入时，旧批次的清理误删刚复用的分片。
 let pendingUserApiWrite = Promise.resolve()
 export const saveUserApiData = async(datas: Array<[string, unknown]>) => {
-  const task = pendingUserApiWrite.then(async() => writeUserApiData(datas))
+  const task = pendingUserApiWrite.then(async() => writeAtomicData(datas))
   pendingUserApiWrite = task.catch(() => {})
   return task
 }

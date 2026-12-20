@@ -99,7 +99,7 @@ test('已有本地版本时下载另一音质仍使用在线地址，不把本�
       exists: async path => path === '/storage/Music/QMusic/Song.flac',
       mkdir: async() => {},
       moveFile: async() => {},
-      downloadFile: options => { downloads.push(options); return { promise: Promise.resolve({ statusCode: 200 }) } },
+      downloadFile: options => { downloads.push(options); return { promise: Promise.resolve({ statusCode: 200, bytesWritten: 123 }) } },
     },
     'react-native': { NativeModules: { UtilsModule: { scanMediaFile: async() => {} } } },
     '@/utils/tools': { requestStoragePermission: async() => true },
@@ -108,12 +108,13 @@ test('已有本地版本时下载另一音质仍使用在线地址，不把本�
     '@/core/music/online': { getMusicPlayUrlInfo: async options => { requests.push(options); return { url: 'https://audio.example/song.flac', quality: 'flac' } } },
     './location': { getDownloadDirectory: () => '/storage/Music/QMusic' },
     './store': {
+      restoreDownloadTasks: async() => {},
       getDownloadTask: id => tasks.get(id),
       removeDownloadTask: id => tasks.delete(id),
       upsertDownloadTask: task => { tasks.set(task.id, task); if (['completed', 'error'].includes(task.status)) finished(task) },
     },
   }
-  const context = { exports: {}, console, require: id => { assert.ok(id in deps, id); return deps[id] } }
+  const context = { exports: {}, console, AbortController, require: id => { assert.ok(id in deps, id); return deps[id] } }
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/core/download/worker.ts'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText, context)
@@ -125,4 +126,149 @@ test('已有本地版本时下载另一音质仍使用在线地址，不把本�
   assert.equal(requests[0].quality, 'flac')
   assert.equal(downloads.length, 1)
   assert.equal(downloads[0].fromUrl, 'https://audio.example/song.flac')
+})
+
+const flush = async() => new Promise(resolve => setImmediate(resolve))
+const track = (id, source = 'tx') => ({
+  id, source, name: id, singer: 'artist', interval: '03:00',
+  meta: { songId: id, albumName: 'album', strMediaMid: 'media', _qualitys: {}, qualitys: [],
+    picUrl: 'https://cover.test/pic?token=secret', token: 'secret', playback: 'https://audio.test/secret' },
+})
+
+function downloads(db = new Map(), hooks = {}) {
+  const files = new Set(), jobs = [], writes = [], requests = [], messages = []
+  const native = {
+    CachesDirectoryPath: '/cache',
+    exists: async file => files.has(file),
+    unlink: async file => { files.delete(file) },
+    moveFile: async(from, to) => { assert.ok(files.delete(from)); files.add(to) },
+    mkdir: async() => {},
+    stopDownload(id) { jobs[id].reject(Error('cancel')) },
+    downloadFile(options) {
+      files.add(options.toFile)
+      const jobId = jobs.length
+      options.begin({ contentLength: 50 })
+      const promise = new Promise((resolve, reject) => jobs.push({
+        ...options, reject, done: (bytesWritten = 50) => { resolve({ statusCode: 200, bytesWritten }) },
+      }))
+      return { promise, jobId }
+    },
+  }
+  const deps = {
+    '@/plugins/storage': {
+      getAllKeys: async() => { await hooks.read?.(); return [...db.keys()] },
+      getDataMultiple: async keys => keys.map(key => [key, db.get(key)]),
+      writeAtomicData: async pairs => {
+        writes.push(pairs)
+        await hooks.write?.()
+        for (const [key, value] of pairs) db.set(key, JSON.parse(JSON.stringify(value)))
+      },
+      removeDataMultiple: async ids => { for (const id of ids) db.delete(id) },
+    },
+    '@/utils/tools': { toast: value => messages.push(value), requestStoragePermission: async() => true },
+    'react-native-fs': native,
+    'react-native': { NativeModules: { UtilsModule: { scanMediaFile: async() => {} } } },
+    '@/utils/bilibili': require('./load-pure-module.cjs')('src/utils/bilibili.ts'),
+    '@/store/setting/state': { setting: { 'download.fileName': '歌名' } },
+    '@/core/music/online': { getMusicPlayUrlInfo: async options => {
+      requests.push(options)
+      return { url: 'https://audio.test/secret', quality: '128k' }
+    } },
+    './location': { getDownloadDirectory: () => '/Music' },
+  }
+  function load(file) {
+    const context = { exports: {}, AbortController, console, global: { i18n: { t: key => key } }, require: id => {
+      assert.ok(id in deps, id)
+      return deps[id]
+    } }
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/core/download/' + file + '.ts'), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    }).outputText, context)
+    return context.exports
+  }
+  const store = deps['./store'] = load('store')
+  return { ...store, ...load('worker'), files, jobs, writes, requests, messages, db }
+}
+
+test('下载按真实音质保存；重启并发恢复和新增不丢任务，不保存临时地址或脚本参数', async() => {
+  const first = downloads()
+  await first.downloadMusics([track('song'), track('song', 'wy'), track('third'), track('queued')], 'flac')
+  await flush()
+  assert.equal(first.jobs.length, 2)
+  assert.equal(first.writes.length, 1)
+  first.jobs[0].progress({ bytesWritten: 20, contentLength: 50 })
+  await flush()
+  assert.equal(first.writes.length, 1)
+  first.jobs[0].done()
+  first.jobs[1].done(4)
+  await flush()
+  assert.equal(first.jobs.length, 4)
+  assert.equal(first.db.size, 4)
+  assert.equal(JSON.stringify([...first.db]).includes('secret'), false)
+  const restored = downloads(first.db)
+  await Promise.all([restored.restoreDownloadTasks(), restored.downloadMusics([track('new')], '320k')])
+  assert.equal(restored.getDownloadTasks().length, 5)
+  assert.equal(restored.requests.length, 1, '重启不自动消耗流量')
+  const done = restored.getDownloadTasks().find(row => row.status === 'completed')
+  assert.equal(done.quality, '128k')
+  assert.equal(done.requestedQuality, 'flac')
+  assert.equal(done.fileName, 'song.mp3')
+  assert.equal(done.downloaded, 50)
+  assert.equal(restored.getDownloadTasks().filter(row => row.reason === 'download_interrupted').length, 2)
+  assert.equal(restored.getDownloadTasks().filter(row => row.reason === 'download_incomplete').length, 1)
+  await restored.retryDownload()
+  await flush()
+  assert.equal(restored.requests.length, 2)
+  assert.equal(restored.requests[1].quality, 'flac')
+})
+
+test('清理缓存与下载互斥；主动取消释放名额，迟到的进度事件不能覆盖重试状态', async() => {
+  const h = downloads()
+  let release
+  const cleaning = h.withIdleDownloadCache(() => new Promise(resolve => { release = resolve }))
+  await h.downloadMusics([track('one'), track('two'), track('three')], 'flac')
+  assert.equal(h.jobs.length, 0)
+  release()
+  assert.equal(await cleaning, true)
+  await flush()
+  assert.equal(h.jobs.length, 2)
+  assert.equal(await h.withIdleDownloadCache(async() => { assert.fail('下载中不得清理缓存') }), false)
+  const task = h.getDownloadTasks().find(row => row.musicInfo.id === 'one')
+  h.cancelDownload(task.id)
+  await flush()
+  assert.equal(h.jobs.length, 3)
+  assert.equal(h.getDownloadTask(task.id).reason, 'download_cancelled')
+  assert.equal(h.files.has(h.jobs[0].toFile), false)
+  await h.retryDownload(task.id)
+  h.jobs[1].done()
+  await flush()
+  assert.equal(h.jobs.length, 4)
+  h.jobs[0].progress({ bytesWritten: 49, contentLength: 50 })
+  assert.equal(h.getDownloadTask(task.id).progress, 0)
+  h.jobs[3].done()
+  await flush()
+  assert.equal(await h.downloadMusics([track('one')], 'flac'), 'duplicate')
+  await h.deleteDownloadTask(task.id)
+  await flush()
+  const restored = downloads(h.db)
+  await restored.restoreDownloadTasks()
+  assert.equal(restored.getDownloadTask(task.id), undefined)
+  assert.ok(h.files.has('/Music/one.mp3'))
+})
+
+test('旧写入挂起时后续完成和删除按次序写入，不会复活已移除记录', async() => {
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const h = downloads(new Map(), { write: () => pending })
+  await h.downloadMusics([track('first'), track('second')], 'flac')
+  await flush()
+  h.jobs[0].done()
+  h.jobs[1].done()
+  await flush()
+  await h.deleteDownloadTask(h.getDownloadTasks()[0].id)
+  assert.equal(h.writes.length, 1)
+  release()
+  await flush()
+  assert.equal(h.db.size, 1)
+  assert.equal([...h.db.values()][0].status, 'completed')
 })

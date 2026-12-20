@@ -16,6 +16,7 @@ import { bootLog } from '@/utils/bootLog'
 import { cheatTip } from '@/utils/tools'
 import { initPlaylistAutoSync } from '@/core/musicAccount/autoSync'
 import { initLyricFont } from '@/core/lyricFont'
+import { restoreDownloadTasks } from '@/core/download/store'
 
 let isFirstPush = true
 const handlePushedHomeScreen = async() => {
@@ -48,6 +49,7 @@ export default async() => {
   bootLog('Theme inited.')
   await initI18n(setting)
   bootLog('I18n inited.')
+  void restoreDownloadTasks()
 
   await initUserApi(setting)
   bootLog('User Api inited.')

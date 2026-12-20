@@ -284,6 +284,7 @@ declare global {
       'q-surface-tint': string
       'q-text-primary': string
       'q-text-secondary': string
+      'q-warning-text': string
       'q-accent': string
       'q-accent-text': string
       'q-lyric-sung': string

@@ -281,6 +281,7 @@ const state: InitState = {
     'q-surface-tint': theme['c-primary-alpha-800'],
     'q-text-primary': theme['c-850'],
     'q-text-secondary': theme['c-650'],
+    'q-warning-text': '#92400e',
     'q-accent': theme['c-primary'],
     'q-accent-text': theme['c-primary-dark-500'],
     'q-lyric-sung': theme['c-primary-dark-500'],

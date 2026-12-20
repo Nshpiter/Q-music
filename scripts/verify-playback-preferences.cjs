@@ -62,8 +62,33 @@ function selectionFixture(mode, hasCurrent = true, setTempList = async() => {}) 
   }
   deps[mobile ? '@/utils/musicSdk/bi' : '@renderer/utils/musicSdk/bi'] = { bilibiliClient: { videoContents: async() => { throw Error('unexpected Bilibili lookup') } } }
   deps[mobile ? '@/utils' : '@renderer/utils'] = { toNewMusicInfo: item => item }
-  return { api: load(file.selection, deps), events }
+  return { api: load(file.selection, deps), events, client: deps[mobile ? '@/utils/musicSdk/bi' : '@renderer/utils/musicSdk/bi'].bilibiliClient }
 }
+test('B 站分 P 元数据失败仍播放所选单曲；切到其他歌曲时取消旧查询', async() => {
+  const { api, events, client } = selectionFixture('replace')
+  const video = track('v', { source: 'bi' })
+  client.videoContents = async() => { throw Error('offline') }
+  await api.playFromPage('play-history', [video], 0)
+  assert.deepEqual(events, [['replace', 'play-history', 1], ['play', 'temp', 0]])
+  events.length = 0
+  let aborted = false
+  client.videoContents = (_, signal) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => { aborted = true; reject(Error('cancelled')) })
+  })
+  const first = api.playFromPage('search', [video], 0)
+  await new Promise(setImmediate)
+  await api.playFromPage('new', [track('new')], 0)
+  await first
+  assert.ok(aborted)
+  assert.deepEqual(events, [['replace', 'new', 1], ['play', 'temp', 0]])
+})
+test('B 站成功展开分 P 时以点选的分 P 为起点，保留完整队列', async() => {
+  const { api, events, client } = selectionFixture('add')
+  const parts = ['p1', 'p2', 'p3'].map(id => track(id, { source: 'bi', meta: { songId: id } }))
+  client.videoContents = async() => ({ parts })
+  await api.playFromPage('play-history', [parts[1]], 0)
+  assert.deepEqual(events, [['replace', 'play-history', 3], ['play', 'temp', 1]])
+})
 test('插入单曲保留当前队列，只播放选中歌曲', async() => {
   const { api, events } = selectionFixture('add')
   await api.playFromPage('search', [track('one'), track('two')], 1)
@@ -101,7 +126,7 @@ function localFixture() {
   const getLocalFilePath = async item => missing.has(item.meta.filePath) ? '' : item.meta.filePath
   const deps = mobile ? {
     'react-native-fs': { exists: async file => !missing.has(file) },
-    '@/core/download/store': { getDownloadTasks: () => [downloaded] },
+    '@/core/download/store': { getDownloadTasks: () => [downloaded], restoreDownloadTasks: async() => {} },
     '@/core/list': { getListMusics: async() => lists },
     '@/store/list/state': { defaultList: { id: 'default' }, loveList: { id: 'love' }, userList: [] },
     '@/utils/music': { getLocalFilePath }, '@/utils/localTrackMatch': matching,

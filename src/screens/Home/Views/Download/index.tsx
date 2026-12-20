@@ -14,11 +14,11 @@ import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle, toast } from '@/utils/tools'
 import { getDownloadTasks, subscribeDownloadTasks } from '@/core/download/store'
-import { deleteDownloadTask, retryDownload } from '@/core/download/worker'
+import { cancelDownload, deleteDownloadTask, retryDownload } from '@/core/download/worker'
+import { sizeFormate } from '@/utils'
 import { playDownloadTask, playAllDownloads } from '@/core/download/play'
 import type { DownloadTaskInfo } from '@/core/download/types'
 import { QUALITY_BADGE } from '@/config/constant'
-import { Q_UI } from '@/theme/ui'
 import { useMotion } from '@/utils/useMotion'
 import { useBackHandler } from '@/utils/hooks/useBackHandler'
 import { setNavActiveId } from '@/core/common'
@@ -65,58 +65,84 @@ const TaskItem = ({ task, busy, playing, playDisabled, onPlay, onDelete, onRetry
       case 'waiting':
         return t('download_status_waiting')
       case 'run':
-        return task.speed ? `${progress}% · ${task.speed}` : `${progress}%`
+        if (task.saving) return t('download_saving')
+        return [task.total > 0 ? `${progress}%` : sizeFormate(task.downloaded), task.speed].filter(Boolean).join(' · ')
       case 'error':
-        return task.statusText || t('download_status_error')
+        return task.reason ? t(task.reason) : task.statusText || t('download_status_error')
       case 'completed':
-        return t('download_status_completed')
+        return task.downloaded ? `${t('download_status_completed')} · ${sizeFormate(task.downloaded)}` : t('download_status_completed')
       default:
         return ''
     }
-  }, [task.status, progress, task.speed, task.statusText, t])
+  }, [task, progress, t])
+
+  const statusColor = task.status == 'error'
+    ? theme['q-warning-text']
+    : task.status == 'run' || (task.status == 'completed' && playing)
+      ? theme['q-accent-text']
+      : theme['q-text-secondary']
+  const statusBg = task.status == 'error'
+    ? (theme.isDark ? 'rgba(251, 191, 36, 0.14)' : 'rgba(180, 83, 9, 0.09)')
+    : task.status == 'run'
+      ? theme['q-surface-tint']
+      : task.status == 'completed'
+        ? (theme.isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(28, 30, 32, 0.045)')
+        : 'transparent'
 
   return (
-    <View style={[styles.item, { backgroundColor: playing ? theme['q-surface-tint'] : theme['q-surface-raised'], borderColor: playing ? theme['q-accent'] : theme['q-outline'] }]}>
+    <View style={[styles.item, {
+      backgroundColor: playing ? theme['q-surface-tint'] : theme['q-surface-raised'],
+      borderColor: playing ? theme['q-accent'] : theme['q-outline'],
+      borderWidth: playing ? 1 : StyleSheet.hairlineWidth,
+    }]}>
       {playing ? <View pointerEvents="none" style={[styles.playingRail, { backgroundColor: theme['q-accent'] }]} /> : null}
-      <View style={[styles.coverWrap, { backgroundColor: theme['q-surface-tint'] }]}>
+      <View style={[styles.coverWrap, { backgroundColor: theme['q-surface-base'], borderColor: theme['q-outline'] }]}>
         <TrackArtwork item={task.musicInfo} style={styles.cover} />
       </View>
       <View style={styles.itemInfo}>
         <View style={styles.titleLine}>
-          <Text numberOfLines={2} size={14} style={[styles.itemTitle, playing && styles.playingTitle]} color={playing ? theme['q-accent-text'] : theme['c-font']}>{task.musicInfo.name}</Text>
+          <Text numberOfLines={2} size={14} style={[styles.itemTitle, playing && styles.playingTitle]} color={playing ? theme['q-accent-text'] : theme['q-text-primary']}>{task.musicInfo.name}</Text>
           {playing ? <ActivePlayingWave size={12} color={theme['q-accent-text']} style={styles.inlineWave} /> : null}
         </View>
         <View style={styles.itemSub}>
           <SourceLogo source={task.musicInfo.source} size={13} />
-          <Text numberOfLines={1} size={11} style={styles.singerText} color={theme['q-text-secondary']}>{task.musicInfo.singer}</Text>
+          <Text numberOfLines={1} size={11.5} style={styles.singerText} color={theme['q-text-secondary']}>{task.musicInfo.singer}</Text>
           <Badge type={task.quality == 'flac' || task.quality == 'flac24bit' ? 'normal' : 'secondary'}>{QUALITY_BADGE[task.quality]}</Badge>
         </View>
         {
           task.status == 'run'
             ? (
-              <View accessibilityRole="progressbar" accessibilityLabel={t('download')} accessibilityValue={{ min: 0, max: 100, now: progress }} style={{ ...styles.progressTrack, backgroundColor: theme['q-outline'] }}>
+              <View accessibilityRole="progressbar" accessibilityLabel={t('download')} accessibilityValue={{ min: 0, max: 100, now: progress }} style={[styles.progressTrack, { backgroundColor: theme.isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(28, 30, 32, 0.08)' }]}>
                 <Animated.View style={[styles.progressFill, { width: progressAnim.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'], extrapolate: 'clamp' }), backgroundColor: theme['q-accent'] }]} />
               </View>
               )
             : null
         }
-        <Text size={11} color={task.status == 'error' ? theme['c-badge-tertiary'] : theme['q-text-secondary']} style={styles.status}>{busy ? t('loading') : statusText}</Text>
+        <View style={styles.statusRow}>
+          <View style={[styles.statusPill, { backgroundColor: statusBg, paddingHorizontal: statusBg == 'transparent' ? 0 : 7, paddingVertical: statusBg == 'transparent' ? 0 : 2 }]}>
+            {task.status == 'completed' && !busy ? <Icon accessible={false} name="check" rawSize={10} color={statusColor} /> : null}
+            {task.status == 'waiting' && !busy ? <Icon accessible={false} name="music_time" rawSize={10} color={statusColor} /> : null}
+            {task.status == 'run' && !busy ? <View style={[styles.statusDot, { backgroundColor: statusColor }]} /> : null}
+            {task.status == 'error' && !busy ? <Icon accessible={false} name="available_updates" rawSize={10} color={statusColor} /> : null}
+            <Text size={10.5} numberOfLines={2} color={statusColor} style={styles.statusText}>{busy ? t('loading') : statusText}</Text>
+          </View>
+        </View>
       </View>
       <View style={styles.itemActions}>
-        {task.status == 'completed' ? <IconButton size={40} iconSize={18} name={playing ? 'pause' : 'play'} accessibilityLabel={t(playing ? 'pause' : 'download_play_local')} selected={playing} variant="tonal" disabled={busy || playDisabled} onPress={() => { onPlay(task.id) }} /> : null}
+        {task.status == 'completed' ? <IconButton size={38} iconSize={17} radius={12} name={playing ? 'pause' : 'play'} accessibilityLabel={t(playing ? 'pause' : 'download_play_local')} selected={playing} variant="tonal" disabled={busy || playDisabled} onPress={() => { onPlay(task.id) }} /> : null}
         {
           task.status == 'error'
             ? (
-              <IconButton size={40} iconSize={18} name="available_updates" accessibilityLabel={t('download_retry')} disabled={busy} onPress={() => { onRetry(task.id) }} />
+              <IconButton size={38} iconSize={17} radius={12} name="available_updates" accessibilityLabel={t('download_retry')} variant="outlined" iconColor={theme['q-accent-text']} disabled={busy} onPress={() => { onRetry(task.id) }} />
               )
             : null
         }
         {
-          task.status != 'run'
-            ? (
-              <IconButton size={40} iconSize={18} name="close" accessibilityLabel={t('download_remove_record')} disabled={busy} onPress={() => { onDelete(task) }} />
+          task.status == 'run'
+            ? <IconButton size={38} iconSize={17} radius={12} name="close" accessibilityLabel={t('download_cancel')} disabled={busy || task.saving} onPress={() => { cancelDownload(task.id) }} />
+            : (
+              <IconButton size={38} iconSize={17} radius={12} name="close" accessibilityLabel={t('download_remove_record')} iconColor={theme['q-text-secondary']} disabled={busy} onPress={() => { onDelete(task) }} />
               )
-            : null
         }
       </View>
     </View>
@@ -139,6 +165,12 @@ export default () => {
   const pendingIds = useRef(new Set<string>())
   const [playingId, setPlayingId] = useState<string | null>(null)
   const playPending = useRef(false)
+  const retryPending = useRef(false)
+  const handleRetry = (id?: string) => {
+    if (retryPending.current) return
+    retryPending.current = true
+    void retryDownload(id).catch(() => { toast(t('download_selection_failed')) }).finally(() => { retryPending.current = false })
+  }
   const handlePlay = async(id: string) => {
     if (playPending.current || pendingIds.current.has(id)) return
     playPending.current = true
@@ -194,8 +226,14 @@ export default () => {
     <View style={{ ...styles.container, backgroundColor: theme['c-main-background'] }}>
       <View style={styles.content}>
         <DownloadLocationEntry />
-        <Button
-          disabled={!tasks.some(task => task.status == 'completed') || !!playingId}
+        {counts.error > 0 && (filter == 'error' || (filter == 'all' && !counts.completed)) ? (
+          <Button pressScale={0.97} onPress={() => { handleRetry() }} style={[styles.playAllBtn, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
+            <Icon accessible={false} name="available_updates" size={16} color={theme['q-accent-text']} />
+            <Text size={13} style={styles.playAllText} color={theme['q-accent-text']}>{t('download_retry_all')} · {counts.error}</Text>
+          </Button>
+        ) : counts.completed > 0 && (filter == 'all' || filter == 'completed') ? <Button
+          pressScale={0.97}
+          disabled={!!playingId}
           onPress={() => {
             if (playPending.current) return
             playPending.current = true; setPlayingId('all')
@@ -204,17 +242,20 @@ export default () => {
           style={[styles.playAllBtn, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}
         >
           <Icon accessible={false} name="play-outline" size={16} color={theme['q-accent-text']} />
-          <Text size={13} style={styles.playAllText} color={theme['q-accent-text']}>{t('play_all')} · {tasks.filter(task => task.status == 'completed').length}</Text>
-        </Button>
+          <Text size={13} style={styles.playAllText} color={theme['q-accent-text']}>{t('play_all')} · {counts.completed}</Text>
+        </Button> : null}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterBar} contentContainerStyle={styles.filters}>
-          {filters.map(key => (
-            <Button key={key} accessibilityRole="tab" accessibilityState={{ selected: key == filter }} style={[styles.filter, { borderColor: key == filter ? theme['q-accent'] : theme['q-outline'], backgroundColor: key == filter ? theme['q-surface-tint'] : theme['q-surface-raised'] }]} onPress={() => {
-              setFilter(key)
-              listRef.current?.scrollToOffset({ offset: 0, animated: false })
-            }}>
-              <Text size={13} color={key == filter ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(`download_filter_${key}`)} · {counts[key]}</Text>
-            </Button>
-          ))}
+          {filters.map(key => {
+            const active = key == filter
+            return (
+              <Button key={key} pressScale={0.96} hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }} accessibilityRole="tab" accessibilityState={{ selected: active }} style={[styles.filter, { borderColor: active ? theme['q-accent'] : theme['q-outline'], backgroundColor: active ? theme['q-surface-tint'] : theme['q-surface-raised'], borderWidth: active ? 1 : StyleSheet.hairlineWidth }]} onPress={() => {
+                setFilter(key)
+                listRef.current?.scrollToOffset({ offset: 0, animated: false })
+              }}>
+                <Text size={12.5} style={active ? styles.filterActiveText : styles.filterText} color={active ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(`download_filter_${key}`)} · {counts[key]}</Text>
+              </Button>
+            )
+          })}
         </ScrollView>
         <FlatList
           ref={listRef}
@@ -225,8 +266,8 @@ export default () => {
           keyExtractor={item => item.id}
           renderItem={({ item }) => (
             <TaskItem
-              task={item} busy={busyIds.includes(item.id)} playing={!!currentPath && item.filePath == currentPath}
-              playDisabled={playingId != null} onPlay={id => { void handlePlay(id) }} onDelete={handleDelete} onRetry={retryDownload}
+              task={item} busy={busyIds.includes(item.id)} playing={isPlay && !!currentPath && item.filePath == currentPath}
+              playDisabled={playingId != null} onPlay={id => { void handlePlay(id) }} onDelete={handleDelete} onRetry={handleRetry}
             />
           )}
           ListEmptyComponent={(
@@ -253,7 +294,7 @@ const styles = createStyle({
   playAllBtn: {
     minHeight: 44,
     borderRadius: 14,
-    marginHorizontal: 12,
+    marginHorizontal: 14,
     paddingHorizontal: 14,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
@@ -261,56 +302,59 @@ const styles = createStyle({
     gap: 6,
   },
   playAllText: {
-    fontWeight: '700',
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   filterBar: { flexGrow: 0, flexShrink: 0 },
-  filters: { paddingHorizontal: 12, paddingVertical: 8, gap: 8 },
-  filter: { minHeight: Q_UI.touchSize, paddingHorizontal: 14, justifyContent: 'center', borderRadius: Q_UI.radius.control, borderWidth: 1 },
+  filters: { paddingHorizontal: 14, paddingVertical: 10, gap: 8 },
+  filter: { minHeight: 38, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 999 },
+  filterText: { fontWeight: '500', fontVariant: ['tabular-nums'] },
+  filterActiveText: { fontWeight: '600', fontVariant: ['tabular-nums'] },
   list: {
     flex: 1,
   },
   listContent: {
-    paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingHorizontal: 14,
+    paddingTop: 4,
   },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 58,
-    paddingVertical: 9,
+    minHeight: 68,
+    paddingVertical: 11,
     paddingLeft: 12,
-    paddingRight: 6,
-    marginBottom: 8,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
+    paddingRight: 8,
+    marginBottom: 9,
+    borderRadius: 16,
     overflow: 'hidden',
   },
   playingRail: {
     position: 'absolute',
     left: 0,
-    top: 8,
-    bottom: 8,
-    width: 3,
+    top: 10,
+    bottom: 10,
+    width: 3.5,
     borderTopRightRadius: 3,
     borderBottomRightRadius: 3,
   },
   coverWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 9,
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
     flexShrink: 0,
   },
   cover: {
-    width: 40,
-    height: 40,
-    borderRadius: 9,
+    width: 44,
+    height: 44,
+    borderRadius: 10,
   },
   itemInfo: {
     flex: 1,
     flexShrink: 1,
     minWidth: 0,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
   },
   titleLine: {
     flexDirection: 'row',
@@ -340,20 +384,42 @@ const styles = createStyle({
   },
   progressTrack: {
     height: 4,
-    borderRadius: 2,
-    marginTop: 7,
-    marginBottom: 5,
+    borderRadius: 999,
+    marginTop: 8,
+    marginBottom: 4,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
-    borderRadius: 2,
+    borderRadius: 999,
   },
   itemActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 2,
   },
-  status: { marginTop: 4 },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 5,
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    maxWidth: '100%',
+    borderRadius: 999,
+  },
+  statusDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  statusText: {
+    flexShrink: 1,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+  },
   emptyList: { flexGrow: 1 },
   empty: {
     flex: 1,

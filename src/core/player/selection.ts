@@ -35,8 +35,10 @@ export const playSingle = async(musicInfo: LX.Music.MusicInfo, listId: string | 
 
 let revision = 0
 let pending = Promise.resolve()
+let partLookup: AbortController | undefined
 const select = async(action: (isCurrent: () => boolean) => Promise<void>) => {
   const current = ++revision
+  partLookup?.abort()
   pending = pending.catch(() => {}).then(async() => {
     if (current == revision) await action(() => current == revision)
   })
@@ -59,9 +61,13 @@ export const playFromPage = async(key: string, list: LX.Music.MusicInfo[], index
   let sequence = continuous
   // 多 P 使用完整播放上下文，不被“单曲插播”截成一首。
   if (musicInfo.source == 'bi' && !sequence) {
-    const contents = await bilibiliClient.videoContents(String(musicInfo.meta.songId))
+    // 分 P 只用于展开队列。元数据请求失败时仍可尝试单曲播放或已有缓存。
+    const lookup = new AbortController()
+    partLookup = lookup
+    const contents = await bilibiliClient.videoContents(String(musicInfo.meta.songId), lookup.signal).catch(() => null)
+    if (partLookup === lookup) partLookup = undefined
     if (!isCurrent()) return
-    if (contents.parts.length > 1) {
+    if (contents && contents.parts.length > 1) {
       tracks = contents.parts.map(item => toNewMusicInfo(item) as LX.Music.MusicInfoOnline)
       const selected = tracks.findIndex(item => String(item.meta.songId) == String(musicInfo.meta.songId))
       selectedIndex = selected < 0 ? 0 : selected

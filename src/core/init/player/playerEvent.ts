@@ -30,6 +30,7 @@ export default () => {
   let recoveryToken = playbackRecovery.token()
   let interrupted = false
   let currentResource: (() => boolean) | undefined
+  let bufferStarted: number | undefined
   let probeController: AbortController | null = null
   let probedStreamUrl = ''
 
@@ -139,9 +140,11 @@ export default () => {
     loadingTimeout = timer
   }
 
-  const handleLoadstart = (isCurrent?: () => boolean) => {
+  const handleLoadstart = (isCurrent?: () => boolean, resume = false) => {
     if (isCurrent) {
       if (!isCurrent()) return
+      // 只从提交新资源计到首次 Playing，不计恢复播放和中途重新缓冲。
+      bufferStarted = resume ? undefined : Date.now()
       endPlaybackRun()
       clearLoadingTimeout()
       interrupted = false
@@ -161,6 +164,11 @@ export default () => {
 
   const handlePlaying = () => {
     if (playbackRecovery.isCancelled() || (currentResource && !currentResource())) return
+    if (bufferStarted != null) {
+      const elapsed = Date.now() - bufferStarted
+      bufferStarted = undefined
+      setMusicInfo({ routeBufferMs: Math.max(0, elapsed) })
+    }
     interrupted = false
     setIsPlayPending(false)
     checkStablePlayback()
@@ -179,6 +187,7 @@ export default () => {
 
   const handlePause = (audioInterrupted: boolean) => {
     endPlaybackRun()
+    if (audioInterrupted || playbackRecovery.isCancelled()) bufferStarted = undefined
     if (audioInterrupted) {
       interrupted = true
       setIsPlayPending(false)
@@ -192,6 +201,7 @@ export default () => {
     failedStreams.clear()
     retryDeadline = 0
     currentResource = undefined
+    bufferStarted = undefined
     interrupted = false
     probedStreamUrl = ''
     cancelStreamProbe()
@@ -200,6 +210,7 @@ export default () => {
 
   const handleRetainedResource = (isCurrent: () => boolean) => {
     if (!isCurrent()) return
+    bufferStarted = undefined
     currentResource = isCurrent
     clearLoadingTimeout()
   }

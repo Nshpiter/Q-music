@@ -98,6 +98,8 @@ const setPlayerMusicInfo = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
     isFromCache: false,
     streamUrl: '',
     streamSpec: '',
+    routeLookupMs: null,
+    routeBufferMs: null,
     apiSourceId: '',
     apiSourceUrl: '',
   })

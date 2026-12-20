@@ -356,7 +356,9 @@ async function notificationCases() {
       getState: async () => nativeState,
       registerPlaybackService: callback => { factory = callback }, addEventListener: (key, callback) => events.set(key, callback),
     }, Event: eventNames, State: eventNames },
-    './utils': { isTempId: () => lx.playerTrackId === 'temp' }, './playList': { getCurrentTrackId: async () => currentTrackId, isExpectedTrack: id => id === 'real' }, '@/core/common': { exitApp: () => { exited++ } },
+    './utils': { isTempId: () => lx.playerTrackId === 'temp' },
+    './playList': { getCurrentTrackId: async () => currentTrackId, isExpectedTrack: id => id === 'real', isExpectedSelection: () => true, isExpectedEndTrack: () => false },
+    '@/core/common': { exitApp: () => { exited++ } },
     '@/core/player/player': { pause: async () => { paused++ } },
     '@/core/statusBarLyric': { syncStatusBarLyricPlayback: async () => { lyricSync.push('refresh') } },
   }, { global: { lx, app_event: new Proxy({}, { get: (_, key) => () => appEvents.push(key) }) }, console: { log() {} } })

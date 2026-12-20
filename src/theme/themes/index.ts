@@ -148,6 +148,7 @@ export const buildActiveThemeColors = (theme: LX.Theme): LX.ActiveTheme => {
     'q-surface-tint': colors['c-primary-alpha-900'],
     'q-text-primary': textPrimary,
     'q-text-secondary': textSecondary,
+    'q-warning-text': theme.isDark ? '#fbbf24' : '#92400e',
     'q-accent': accent,
     'q-accent-text': accentText,
     'q-lyric-sung': accentText,

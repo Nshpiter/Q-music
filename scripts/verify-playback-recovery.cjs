@@ -19,7 +19,7 @@ function load(file, dependencies = {}, globals = {}) {
 const flush = async() => { for (let i = 0; i < 60; i++) await Promise.resolve() }
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 
-function harness({ nativeEvents = false, configEvents = false, now = Date.now } = {}) {
+function harness({ nativeEvents = false, configEvents = false, now = Date.now, needsSharedFileAccess = async() => false, requestStoragePermission = async() => true } = {}) {
   const savedPlayInfo = []
   const timers = new Map()
   let timerId = 0
@@ -54,8 +54,10 @@ function harness({ nativeEvents = false, configEvents = false, now = Date.now } 
   const setting = { 'player.togglePlayMethod': 'listLoop', 'player.autoSkipOnError': true, 'player.playQuality': '128k' }
   const info = {
     getList: id => id ? playbackSession.list(id, tracks) : [], getSourceList: () => tracks, setPlayListId: id => { state.playInfo.playerListId = id },
-    setPlayMusicInfo: (listId, musicInfo, isTempPlay = false) => { state.playMusicInfo = { listId, musicInfo, isTempPlay }; state.musicInfo.id = musicInfo?.id; state.playInfo.playerPlayIndex = listId ? playbackSession.list(listId, tracks).indexOf(musicInfo) : -1; if (!musicInfo) state.playInfo.playerListId = null },
-    updatePlayIndex: () => { state.playInfo.playerPlayIndex = playbackSession.list('test', tracks).indexOf(state.playMusicInfo.musicInfo) },
+    setPlayMusicInfo: (listId, musicInfo, isTempPlay = false) => { state.playMusicInfo = { listId, musicInfo, isTempPlay }; state.musicInfo.id = musicInfo?.id; if (!isTempPlay) state.playInfo.playerPlayIndex = listId ? playbackSession.list(listId, tracks).indexOf(musicInfo) : -1; if (!musicInfo) state.playInfo.playerListId = null },
+    updatePlayIndex: () => {
+      if (!state.playMusicInfo.isTempPlay) state.playInfo.playerPlayIndex = playbackSession.list('test', tracks).indexOf(state.playMusicInfo.musicInfo)
+    },
     setMusicInfo: data => Object.assign(state.musicInfo, data),
   }
   // PC 用 shallowReactive 对象，保持对象身份。
@@ -75,15 +77,15 @@ function harness({ nativeEvents = false, configEvents = false, now = Date.now } 
     '@/utils/userApiFallback': load('src/utils/userApiFallback.ts'),
     '@/utils/musicRequest': load('src/utils/musicRequest.ts', { 'react-native-background-timer': { setTimeout, clearTimeout }, './message': { requestMsg: { cancelRequest: 'cancelled' } } }),
     '@/utils/data': { savePlayInfo: async info => { savedPlayInfo.push(info) } },
-    ...common, '@/store/player/action': { updatePlayIndex: (_, index) => { state.playInfo.playerPlayIndex = index } }, '@/plugins/player': plugins, '@/core/player/playStatus': { setStatusText: val => { status = val }, setIsPlayPending: val => { state.isPlayPending = val } },
+    ...common, '@/store/player/action': { updatePlayIndex: (_, index) => { state.playInfo.playerPlayIndex = index } }, '@/plugins/player': plugins, '@/core/player/playStatus': { setStatusText: val => { status = val }, setIsPlayPending: val => { state.isPlayPending = val }, setIsPlay: val => { state.isPlay = val } },
     '@/store/player/state': state, '@/store/setting/state': { setting }, '@/core/player/playInfo': info,
     '@/core/player/playedList': { clearPlayedList: noop, addPlayedList: noop, removePlayedList: noop },
     '@/core/player/tempPlayList': { clearTempPlayeList: () => { state.tempPlayList.splice(0) }, removeTempPlayList: index => state.tempPlayList.splice(index, 1) },
     '@/core/music': music, '@/core/music/online': { findMatchedTranslation: async() => '' },
     '@/utils/message': { requestMsg: { tooManyRequests: 'rate limited', cancelRequest: 'cancelled' } }, '@/utils/common': { getRandom: () => 2 },
     'react-native-background-timer': { setTimeout, clearTimeout },
-    '@/utils/tools': { debounceBackgroundTimer: fn => (...args) => setTimeout(() => fn(...args), 200), checkNotificationPermission: async() => {}, checkIgnoringBatteryOptimization: noop, requestStoragePermission: async() => true },
-    '@/utils/nativeModules/utils': { needsSharedFileAccess: async() => false }, '@/config/constant': { LIST_IDS: { LOVE: 'love' } },
+    '@/utils/tools': { debounceBackgroundTimer: fn => (...args) => setTimeout(() => fn(...args), 200), checkNotificationPermission: async() => {}, checkIgnoringBatteryOptimization: async() => {}, requestStoragePermission },
+    '@/utils/nativeModules/utils': { needsSharedFileAccess }, '@/config/constant': { LIST_IDS: { LOVE: 'love' } },
     '@/core/list': { addListMusics: noop, removeListMusics: noop, updateListMusics: async infos => { listUpdates.push(...infos) } }, '@/core/dislikeList': { addDislikeInfo: noop }, '@/core/common': { updateSetting: noop },
   } : {
     ...common, '@renderer/core/music/playbackReport': load('src/renderer/core/music/playbackReport.ts'), '@renderer/plugins/player': plugins,
@@ -100,7 +102,6 @@ function harness({ nativeEvents = false, configEvents = false, now = Date.now } 
     globals.global.state_event = { on: (event, fn) => { if (event === 'configUpdated') notifySettings = fn } }
     load('src/core/init/player/player.ts', {
       ...dep, '@/core/player/player': api, '@/core/player/recovery': recovery, '@/plugins/player/playList': {},
-      '@/core/player/playStatus': { ...dep['@/core/player/playStatus'], setIsPlay: value => { state.isPlay = value } },
     }, globals).default(setting)
   }
   if (nativeEvents) load('src/core/init/player/playerEvent.ts', {
@@ -114,12 +115,92 @@ function harness({ nativeEvents = false, configEvents = false, now = Date.now } 
     for (const [id, timer] of [...timers]) if (timer.delay === delay) { timers.delete(id); timer.fn() }
     await flush()
   }
-  return { api, app_event, evictions, music, plugins, state, tracks, resources, positions, listUpdates, timers, setting, playbackSession, savedPlayInfo, recovery: recovery.playbackRecovery, fire, status: () => status,
+  return { api, app_event, lx, evictions, music, plugins, state, tracks, resources, positions, listUpdates, timers, setting, playbackSession, savedPlayInfo, recovery: recovery.playbackRecovery, fire, status: () => status,
     request: fn => { request = fn }, filter: fn => { filter = fn },
     update: patch => { Object.assign(setting, patch); notifySettings(Object.keys(patch), patch) },
     start: async(index = 0) => { await api.playList('test', index); await fire(200); await flush() },
   }
 }
+
+test('初始化失败或超时只记当前尝试，不跳过整队；恢复封面和取消不计失败', async() => {
+  for (const mode of ['reject', 'timeout', 'restore', 'cancel']) {
+    const h = harness(), init = deferred(), failures = []
+    h.plugins.isInitialized = () => false
+    h.state.isPlay = true
+    h.plugins.initial = () => init.promise
+    h.app_event.on('playbackFailed', () => failures.push(h.state.musicInfo.id))
+    if (mode === 'restore') h.lx.restorePlayInfo = { time: 12 }
+    const started = h.start()
+    await flush()
+    if (mode === 'cancel') await h.api.pause()
+    if (mode === 'timeout') await h.fire(14000)
+    else init.reject(Error('setup failed'))
+    await started
+    await h.fire(5000)
+    assert.equal(h.state.isPlay, false)
+    assert.equal(h.state.isPlayPending, false)
+    assert.equal(h.state.musicInfo.id, 'one')
+    assert.deepEqual(failures, mode === 'reject' || mode === 'timeout' ? ['one'] : [])
+    if (mode !== 'cancel') assert.equal(h.status(), 'player__initialization_failed')
+    assert.equal(h.lx.restorePlayInfo, null)
+    h.request(async() => 'https://example.test/retry.mp3')
+    h.plugins.initial = async() => {}
+    h.api.play()
+    await flush()
+    await h.fire(200)
+    assert.deepEqual(h.resources, ['https://example.test/retry.mp3'])
+  }
+})
+
+test('切歌等待原生 stop 时暂停，旧状态事件被过滤后仍可再次点击播放新曲', async() => {
+  const h = harness({ nativeEvents: true, configEvents: true }), stopping = deferred()
+  h.request(async({ musicInfo }) => musicInfo.id)
+  await h.start()
+  h.app_event.playerPlaying()
+  h.app_event.play()
+  assert.equal(h.state.isPlay, true)
+  h.plugins.setStop = () => stopping.promise
+  h.plugins.isEmpty = () => true
+  h.plugins.setPause = async() => {}
+  const switching = h.api.playList('test', 1)
+  await flush()
+  h.api.togglePlay()
+  stopping.resolve()
+  await switching
+  await h.fire(200)
+  assert.equal(h.state.isPlay, false)
+  assert.equal(h.state.isPlayPending, false)
+  assert.deepEqual(h.resources, ['one'])
+  h.api.togglePlay()
+  await flush()
+  assert.deepEqual(h.resources, ['one', 'two'])
+})
+
+test('切换本地歌曲拒绝权限会停住旧歌，再次播放复查权限并装载正确曲目', async() => {
+  let paused = 0, requests = 0
+  const h = harness({
+    nativeEvents: true, configEvents: true, needsSharedFileAccess: async() => true,
+    requestStoragePermission: async() => ++requests > 1,
+  })
+  h.request(async({ musicInfo }) => musicInfo.id)
+  await h.start()
+  h.app_event.playerPlaying()
+  h.app_event.play()
+  h.plugins.setPause = async() => { paused++ }
+  h.plugins.isEmpty = () => true
+  Object.assign(h.tracks[1], { source: 'local', meta: { filePath: '/mock/song.mp3' } })
+  await h.start(1)
+  assert.equal(paused, 1)
+  assert.equal(h.state.isPlay, false)
+  assert.equal(h.state.isPlayPending, false)
+  assert.equal(h.status(), 'storage_all_files_unconfirmed')
+  assert.deepEqual(h.resources, ['one'])
+  h.api.togglePlay()
+  await flush()
+  await h.fire(200)
+  assert.equal(requests, 2)
+  assert.deepEqual(h.resources, ['one', 'two'])
+})
 
 test('取址时按播放键实际取消；迟到的成功结果不会再次播放', async() => {
   const h = harness(), result = deferred()
@@ -272,6 +353,22 @@ test('队列移除普通曲目不动源歌单，正在播放的前一项删除�
   assert.equal(h.state.musicInfo.id, 'three')
 })
 
+test('插播时删除前驱，预取和实际下一首一致，移除首项也不跳过新队首', async() => {
+  for (const [anchor, removed, expected] of [[0, 0, 'two'], [2, 2, 'four'], [2, 0, 'four'], [3, 3, 'one']]) {
+    const h = harness()
+    h.request(async() => 'https://example.test/audio.mp3')
+    await h.start(anchor)
+    h.state.tempPlayList.push({ listId: 'later', musicInfo: { ...h.tracks[0], id: 'inserted' }, isTempPlay: true })
+    await h.api.playNext()
+    assert.equal(h.state.playInfo.playerPlayIndex, anchor)
+    await h.api.removeQueueIndex(removed)
+    assert.equal(h.state.musicInfo.id, 'inserted')
+    assert.equal((await h.api.getNextPlayMusicInfo()).musicInfo.id, expected)
+    await h.api.playNext()
+    assert.equal(h.state.musicInfo.id, expected)
+  }
+})
+
 test('移除当前曲续播下一项；暂停时移除不会自动开始；最后一首移除停止', async() => {
   const h = harness()
   h.request(async() => 'https://example.test/audio.mp3')
@@ -344,6 +441,132 @@ test('整页追加保留当前曲与暂停状态，插播优先级及源歌单�
 })
 
 if (mobile) {
+  test('队列耗尽后立刻点新歌，旧 stop 和清空回调都不能跳过或清空新歌', async() => {
+    const h = harness(), gate = deferred()
+    h.request(async({ musicInfo }) => 'https://test/' + musicInfo.id)
+    await h.start()
+    h.filter(async() => ({ filteredList: [], playerIndex: 0 }))
+    let skips = 0
+    h.plugins.setStop = async(isCurrent = () => true) => {
+      await gate.promise
+      if (isCurrent()) skips++
+    }
+    const ending = h.api.playNext()
+    await flush()
+    const selected = h.api.playList('test', 2)
+    gate.resolve()
+    await Promise.all([ending, selected])
+    await h.fire(0)
+    await h.fire(200)
+    assert.equal(h.state.playMusicInfo.musicInfo?.id, 'three')
+    assert.equal(skips, 1)
+    assert.deepEqual(h.resources, ['https://test/one', 'https://test/three'])
+    await h.api.playNext()
+    await h.fire(0)
+    assert.equal(h.state.playMusicInfo.musicInfo, null)
+  })
+
+  test('安卓取址和首次缓冲分开计时，热切排除进度查询，保留资源不报告新缓冲', async() => {
+    let clock = 0
+    const h = harness({ nativeEvents: true, configEvents: true, now: () => clock })
+    const timing = () => [h.state.musicInfo.routeLookupMs, h.state.musicInfo.routeBufferMs]
+    h.request(async() => { clock += 125; return 'first' })
+    await h.start()
+    assert.deepEqual(timing(), [125, null])
+    clock += 13
+    h.app_event.playerLoadstart()
+    h.app_event.playerPause(false)
+    clock += 47
+    h.app_event.playerPlaying()
+    h.app_event.play()
+    assert.deepEqual(timing(), [125, 60])
+    clock += 100
+    h.app_event.playerWaiting()
+    h.app_event.playerPlaying()
+    assert.deepEqual(timing(), [125, 60])
+    h.request(async() => { clock += 22; throw Error('unavailable') })
+    h.api.setPlayQuality('320k')
+    await flush()
+    assert.deepEqual(timing(), [125, 60])
+    h.request(async() => { clock += 34; return 'second' })
+    h.plugins.getPosition = async() => { clock += 55; return 30 }
+    h.api.setPlayQuality('320k')
+    await flush()
+    clock += 69
+    h.app_event.playerPlaying()
+    assert.deepEqual(timing(), [34, 69])
+    h.api.setPlayQuality('flac')
+    await flush()
+    h.app_event.playerPlaying()
+    assert.deepEqual(h.resources, ['first', 'second'])
+    assert.deepEqual(timing(), [34, null])
+  })
+
+  test('安卓首次播放前被暂停或打断，恢复后不把暂停时间误算为缓冲', async() => {
+    for (const interrupted of [false, true]) {
+      let clock = 0
+      const h = harness({ nativeEvents: true, configEvents: true, now: () => clock })
+      h.request(async() => 'same')
+      await h.start()
+      if (!interrupted) await h.api.pause()
+      h.app_event.playerPause(interrupted)
+      clock += 30000
+      if (!interrupted) h.api.play()
+      await flush()
+      h.app_event.playerPlaying()
+      assert.equal(h.state.musicInfo.routeLookupMs, 0)
+      assert.equal(h.state.musicInfo.routeBufferMs, null)
+    }
+  })
+
+  test('稳定播放时切音质、切平台得到同一地址，只更新来源和音质，不重载也不丢失断流恢复', async() => {
+    const h = harness({ nativeEvents: true, configEvents: true })
+    const url = 'https://test/same'
+    h.request(async() => url)
+    await h.start()
+    h.app_event.playerPlaying()
+    h.app_event.play()
+    h.state.musicInfo.streamSpec = '320 kbps'
+    const track = h.state.playMusicInfo.musicInfo
+    const match = { ...track, source: 'kw', id: 'other', meta: {} }
+    h.music.getMusicPlayUrlInfo = async({ musicInfo }) => ({ url, quality: '320k', providerId: 'backup', resolvedSource: musicInfo.source })
+    h.api.setPlayQuality('flac')
+    await flush()
+    assert.deepEqual(h.resources, [url])
+    assert.equal(h.state.musicInfo.quality, '320k')
+    assert.equal(h.state.musicInfo.initialRequestedQuality, 'flac')
+    assert.equal(h.state.musicInfo.requestedQuality, null)
+    assert.equal(h.state.musicInfo.streamSpec, '320 kbps')
+    assert.equal(h.state.musicInfo.apiSourceId, 'backup')
+    h.api.setPlaybackSource(match)
+    await flush()
+    assert.deepEqual(h.resources, [url])
+    assert.equal(h.state.musicInfo.resolvedSource, 'kw')
+    assert.equal(track.meta.toggleMusicInfo, match)
+    assert.equal(h.listUpdates[0].musicInfo.meta.toggleMusicInfo, match)
+    assert.equal(h.state.isPlayPending, false)
+    assert.equal(h.state.isPlay, true)
+    assert.equal(h.status(), '')
+    h.music.getMusicPlayUrlInfo = async() => ({ url: 'https://test/fresh', quality: '320k' })
+    h.app_event.playerError()
+    await flush()
+    assert.deepEqual(h.resources, [url, 'https://test/fresh'])
+  })
+
+  test('缓冲中或暂停后换音质，地址相同也要实际发起播放', async() => {
+    const h = harness({ nativeEvents: true, configEvents: true })
+    h.request(async() => 'same')
+    await h.start()
+    h.api.setPlayQuality('320k')
+    await flush()
+    assert.deepEqual(h.resources, ['same', 'same'])
+    await h.api.pause()
+    h.api.setPlayQuality('flac')
+    h.api.play()
+    await flush()
+    assert.deepEqual(h.resources, ['same', 'same', 'same'])
+  })
+
   test('暂停切平台后继续播放从原进度换源，下一次切换失败时保留已成功的平台', async() => {
     const h = harness()
     h.request(async() => 'original')

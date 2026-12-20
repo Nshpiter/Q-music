@@ -207,13 +207,27 @@ const handlePlayMusic = async(tracks: LX.Player.Track[], time: number, isCurrent
 }
 let playPromise = Promise.resolve()
 let actionId = Math.random()
-let expectedTrackId: LX.Player.Track['id'] | undefined
-export const isExpectedTrack = (trackId: LX.Player.Track['id'] | undefined) => trackId != null && trackId === expectedTrackId
-export const cancelPlayMusic = () => { actionId = Math.random() }
+// 选歌会立刻替换 playMusicInfo；暂停恢复、热切保留原资源不会。即使重选同一首也不能接受旧事件。
+let expected: {
+  selection: typeof playerState.playMusicInfo
+  musicId: string
+  trackId: LX.Player.Track['id']
+  endId: LX.Player.Track['id']
+} | undefined
+export const isExpectedSelection = () => expected != null && expected.selection === playerState.playMusicInfo &&
+  expected.musicId === playerState.playMusicInfo.musicInfo?.id
+export const isExpectedTrack = (trackId: LX.Player.Track['id'] | undefined) =>
+  trackId != null && trackId === expected?.trackId && isExpectedSelection()
+export const isExpectedEndTrack = (trackId: LX.Player.Track['id'] | undefined) =>
+  trackId != null && trackId === expected?.endId && isExpectedSelection()
+export const cancelPlayMusic = (stopping = false) => {
+  actionId = Math.random()
+  if (stopping) expected = undefined
+}
 export const playMusic = (musicInfo: LX.Player.PlayMusic, url: string, time: number, shouldPlay: () => boolean = () => true) => {
   const id = actionId = Math.random()
   const tracks = buildTracks(musicInfo, url)
-  expectedTrackId = tracks[0].id
+  expected = { selection: playerState.playMusicInfo, musicId: musicInfo.id, trackId: tracks[0].id, endId: tracks[1].id }
   const isCurrent = () => id == actionId && shouldPlay()
   playPromise = playPromise.catch(() => {}).then(async() => {
     if (!isCurrent()) return

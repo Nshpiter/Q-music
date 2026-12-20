@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { ActivityIndicator, StyleSheet, View } from 'react-native'
 import { Icon } from '@/components/common/Icon'
 import SourceLogo from '@/components/SourceLogo'
 import Text from '@/components/common/Text'
@@ -27,9 +27,13 @@ export default ({ musicInfo, disabled, onBusy, onLogin }: {
   const { present, dialog } = useKugouVerification()
   const addKugouFavoriteSong = useMemo(() => createKugouFavoriteAction(present), [present])
   const [working, setWorking] = useState(false)
-  const [playlistId, setPlaylistId] = useState('')
+  // 空字符串是明确选择“我喜欢”；自建目标失效必须重新选择。
+  const [playlistId, setPlaylistId] = useState<string | null>('')
+  const [loadingTargets, setLoadingTargets] = useState(false)
+  const refreshing = useRef(false)
   const results = useRef(new Map<string, QQFavoriteResult | KugouFavoriteResult | undefined>())
   const [syncMessage, setSyncMessage] = useState<keyof Message>()
+  const syncRevision = useRef(0)
   const mounted = useRef(true)
   const running = useRef(false)
   useEffect(() => {
@@ -44,8 +48,18 @@ export default ({ musicInfo, disabled, onBusy, onLogin }: {
   const needsLogin = result?.status == 'login_required' || result?.status == 'verification_unsupported'
   const actionLabel: keyof Message = working ? `${prefix}_working` : result?.status == 'added' ? 'favorite_action_added' : needsLogin ? `${prefix}_login` : needsVerify ? 'kg_favorite_verify' : checking ? `${prefix}_check` : 'favorite_action_add'
   const buttonLabel: keyof Message = working ? 'favorite_action_working' : needsLogin ? 'favorite_action_login' : needsVerify ? 'favorite_action_verify' : checking ? 'favorite_action_check' : 'favorite_action_add'
+  const selectTarget = (id: string | null) => {
+    if (id == null) {
+      results.current.clear()
+      syncRevision.current++
+      setSyncMessage(undefined)
+    } else if (playlistId != null) results.current.set(playlistId, result)
+    setPlaylistId(id)
+    setResult(id == null ? undefined : results.current.get(id))
+  }
+  const submitDisabled = disabled || working || !supported || loadingTargets || playlistId == null
   const submit = async() => {
-    if (running.current || disabled || !supported || result?.status == 'added') return
+    if (running.current || refreshing.current || submitDisabled || result?.status == 'added') return
     if (needsLogin) { onLogin(provider); return }
     running.current = true
     setWorking(true)
@@ -56,13 +70,19 @@ export default ({ musicInfo, disabled, onBusy, onLogin }: {
         : provider == 'wy'
           ? addNeteaseFavoriteSong({ songId: String(musicInfo.meta.songId), playlistId: playlistId || undefined, action: checking ? 'check' : 'add' })
           : addQQFavoriteSong({ songMid: String(musicInfo.meta.songId), playlistId: playlistId || undefined, action: checking ? 'check' : 'add' }))
-      if (mounted.current) setResult(checking && next.status == 'unavailable' ? { ...next, status: 'unknown' } : next)
+      if (!mounted.current) return
+      if (next.status == 'account_changed') selectTarget(null)
+      setResult(checking && next.status == 'unavailable' ? { ...next, status: 'unknown' } : next)
       const qqResult = next as QQFavoriteResult
       if (provider == 'tx' && !playlistId && next.status == 'added' && qqResult.owner && qqResult.accountId) {
-        if (mounted.current) setSyncMessage('list_sync_favorite_pending')
+        const request = ++syncRevision.current
+        const updateSync = (value: keyof Message) => {
+          if (mounted.current && request == syncRevision.current) setSyncMessage(value)
+        }
+        updateSync('list_sync_favorite_pending')
         void syncQQFavorites(qqResult.owner, qqResult.accountId).then(sync => {
-          if (mounted.current) setSyncMessage(sync.failed ? 'list_sync_favorite_failed' : sync.total ? 'list_sync_favorite_done' : 'list_sync_favorite_unlinked')
-        }).catch(() => { if (mounted.current) setSyncMessage('list_sync_favorite_failed') })
+          updateSync(sync.failed ? 'list_sync_favorite_failed' : sync.total ? 'list_sync_favorite_done' : 'list_sync_favorite_unlinked')
+        }).catch(() => { updateSync('list_sync_favorite_failed') })
       }
     } catch { if (mounted.current) setResult({ status: 'unknown' }) } finally {
       running.current = false
@@ -70,30 +90,32 @@ export default ({ musicInfo, disabled, onBusy, onLogin }: {
     }
   }
   if (!['tx', 'wy', 'kg'].includes(musicInfo.source)) return null
-  return <View style={{ marginHorizontal: 16, marginBottom: 22 }}>
-    <Text size={11} color={theme['q-text-secondary']} style={{ marginBottom: 10, fontWeight: '600' }}>{t('favorite_platform_section')}</Text>
-    <View style={{ padding: 14, borderRadius: 16, backgroundColor: theme['q-surface-raised'], borderWidth: 0.5, borderColor: theme['q-outline'], gap: 12 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <SourceLogo source={provider} size={28} />
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text size={14} style={{ fontWeight: '600' }}>{t('favorite_destination_title')}</Text>
-          <Text size={11} color={theme['q-text-secondary']} style={{ lineHeight: 17 }}>{t('favorite_destination_hint')}</Text>
+  return <View style={{ marginHorizontal: 16, marginTop: 12, marginBottom: 8 }}>
+    <Text size={11.5} color={theme['q-text-secondary']} style={{ marginBottom: 8, paddingHorizontal: 2, fontWeight: '600', letterSpacing: 0.2 }}>{t('favorite_platform_section')}</Text>
+    <View style={{ padding: 14, borderRadius: 16, backgroundColor: theme['q-surface-raised'], borderWidth: StyleSheet.hairlineWidth, borderColor: theme['q-outline'], gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
+        <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: theme['q-surface-base'], borderWidth: StyleSheet.hairlineWidth, borderColor: theme['q-outline'], alignItems: 'center', justifyContent: 'center' }}>
+          <SourceLogo source={provider} size={22} />
         </View>
-      {result?.status == 'added' ? <View accessible accessibilityLabel={t(actionLabel)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <Icon accessible={false} name="check" rawSize={15} color={theme['q-accent-text']} /><Text size={12} color={theme['q-accent-text']}>{t('favorite_action_added')}</Text>
-      </View> : <Button accessibilityLabel={t(actionLabel)} accessibilityState={{ busy: working }} disabled={disabled || working || !supported} onPress={() => { void submit() }} style={{ minHeight: 44, maxWidth: 112, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderRadius: 12, backgroundColor: theme['q-surface-tint'] }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text size={14} color={theme['q-text-primary']} style={{ fontWeight: '600' }}>{t('favorite_destination_title')}</Text>
+          <Text size={11} color={theme['q-text-secondary']} style={{ lineHeight: 16 }}>{t('favorite_destination_hint')}</Text>
+        </View>
+      {result?.status == 'added' ? <View accessible accessibilityLabel={t(actionLabel)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 999, backgroundColor: theme['q-surface-tint'], borderWidth: StyleSheet.hairlineWidth, borderColor: theme['q-outline'] }}>
+        <Icon accessible={false} name="check" rawSize={13} color={theme['q-accent-text']} /><Text size={11.5} style={{ fontWeight: '600' }} color={theme['q-accent-text']}>{t('favorite_action_added')}</Text>
+      </View> : <Button pressScale={0.96} accessibilityLabel={t(actionLabel)} accessibilityState={{ busy: working }} disabled={submitDisabled} onPress={() => { void submit() }} style={{ minHeight: 38, maxWidth: 112, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 13, borderRadius: 11, backgroundColor: theme['q-surface-tint'], borderWidth: StyleSheet.hairlineWidth, borderColor: theme['q-outline'] }}>
         {working ? <ActivityIndicator size="small" color={theme['q-accent-text']} /> : null}
-        <Text size={12} color={theme['q-accent-text']} style={{ flexShrink: 1, textAlign: 'center' }}>{t(buttonLabel)}</Text>
+        <Text size={12} color={theme['q-accent-text']} style={{ flexShrink: 1, textAlign: 'center', fontWeight: '600' }}>{t(buttonLabel)}</Text>
       </Button>
       }
       </View>
-      <PlaylistDestination provider={provider} selected={playlistId} disabled={disabled || working} onLogin={() => { onLogin(provider) }} onSelect={id => {
-        results.current.set(playlistId, result)
-        setPlaylistId(id); setResult(results.current.get(id)); setSyncMessage(undefined)
+      <PlaylistDestination provider={provider} selected={playlistId} disabled={disabled || working} onLogin={() => { onLogin(provider) }} onSelect={selectTarget} loading={loadingTargets} onLoading={value => {
+        refreshing.current = value
+        setLoadingTargets(value)
       }} />
-      {result != null || !supported ? <View style={{ borderTopWidth: 0.5, borderTopColor: theme['q-outline'], paddingTop: 10 }}>
-        <Text size={12} accessibilityLiveRegion="polite" style={{ lineHeight: 18 }} color={theme['q-text-secondary']}>{t(result ? `${['added', 'unconfirmed', 'not_found'].includes(result.status) ? 'favorite_destination' : result.status.startsWith('verification_') ? 'kg_favorite' : prefix}_${result.status}` as keyof Message : `${prefix}_supported`)}{result?.code != null ? ` ${t(`${prefix}_error_code`, { code: result.code })}` : ''}</Text>
-        {syncMessage ? <Text size={11} accessibilityLiveRegion="polite" style={{ lineHeight: 17, marginTop: 6 }} color={theme['q-text-secondary']}>{t(syncMessage)}</Text> : null}
+      {result != null || !supported ? <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme['q-outline'], paddingTop: 10 }}>
+        <Text size={11.5} accessibilityLiveRegion="polite" style={{ lineHeight: 17 }} color={theme['q-text-secondary']}>{t(result ? `${['added', 'unconfirmed', 'not_found'].includes(result.status) ? 'favorite_destination' : result.status.startsWith('verification_') ? 'kg_favorite' : prefix}_${result.status}` as keyof Message : `${prefix}_supported`)}{result?.code != null ? ` ${t(`${prefix}_error_code`, { code: result.code })}` : ''}</Text>
+        {playlistId === '' && syncMessage ? <Text size={11} accessibilityLiveRegion="polite" style={{ lineHeight: 16, marginTop: 5 }} color={theme['q-text-secondary']}>{t(syncMessage)}</Text> : null}
       </View> : null}
     </View>
     {dialog}

@@ -2,15 +2,92 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const root = path.resolve(__dirname, '..')
 const mobile = fs.existsSync(path.join(root, 'src/core/player/session.ts'))
 const read = file => fs.readFileSync(path.join(root, file), 'utf8')
-const load = (file, dependencies = {}) => {
-  const context = { exports: {}, AbortController, URLSearchParams, require: name => { if (dependencies[name]) return dependencies[name]; throw new Error('Unexpected dependency: ' + name) } }
+const load = (file, dependencies = {}, globals = {}) => {
+  const context = { exports: {}, ...globals, AbortController, URLSearchParams, require: name => { if (dependencies[name]) return dependencies[name]; throw new Error('Unexpected dependency: ' + name) } }
   vm.runInNewContext(ts.transpileModule(read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context)
   return context.exports
 }
 const utils = mobile ? 'src/utils/' : 'src/common/utils/'
-const { PlayHistory } = load(utils + 'playHistory.ts')
+const { PlayHistory, historyRows, historyTime } = load(utils + 'playHistory.ts')
 const song = (id, source = 'wy') => ({ id, source, name: id, singer: 'Artist', meta: { albumName: 'Album' } })
 const plain = value => JSON.parse(JSON.stringify(value))
+
+test('久未听按播放次数和间隔挑选，剔除未播出与近期听过的跨平台同曲，保留不同版本', () => {
+  const now = 40 * 86400000
+  const make = (name, days, playCount, source) => ({ track: song(name, source), playedAt: now - days * 86400000, playCount })
+  const entries = [{ ...make('retry', 1, 1), failedAt: now }, { ...make('failed', 35, 20), failedAt: now }, make('new', 1, 1), make('old', 30, 4), make('new (Live)', 31, 2), make('NEW', 32, 10, 'tx'), make('retry', 35, 1, 'tx'), make('oldest', 36, 4)]
+  assert.deepEqual(plain(historyRows(entries, 'play_history_rediscover', now)).map(e => e.track.name), ['oldest', 'old', 'new (Live)'])
+  assert.equal(historyRows(Array.from({ length: 50 }, (_, i) => make(String(i), 31, 1)), 'play_history_rediscover', now).length, 30)
+})
+
+test('未播出按尝试时间持久化，不增加排行，重试成功恢复同一条记录', async() => {
+  let saved
+  const open = () => new PlayHistory(async() => saved, async snapshot => { saved = plain(snapshot) })
+  const history = open()
+  const a = song('a'), b = song('a', 'tx')
+  await history.record(a, 10)
+  await history.recordFailure(b, 20)
+  await history.recordFailure(b, 30)
+  const reloaded = open()
+  await reloaded.load()
+  const rows = view => plain(historyRows(reloaded.snapshot().entries, view))
+  assert.deepEqual(rows('play_history_recent').map(historyTime), [30, 10])
+  assert.deepEqual(rows('play_history_unplayed'), [{ track: b, playedAt: 0, failedAt: 30, playCount: 0 }])
+  assert.deepEqual(rows('play_history_rank').map(e => e.track), [a])
+  await reloaded.record(b, 40)
+  assert.deepEqual(rows('play_history_unplayed'), [])
+  await reloaded.recordFailure(a, 50)
+  assert.deepEqual(rows('play_history_rank').map(e => [e.track.source, e.playCount, e.playedAt]), [['tx', 1, 40], ['wy', 1, 10]])
+  await reloaded.setLimit(1)
+  assert.equal(saved.entries[0].failedAt, 50)
+  await reloaded.remove(a)
+  assert.equal(saved.entries.length, 0)
+  await reloaded.recordFailure(b, 60)
+  await reloaded.clear()
+  assert.equal(saved.entries.length, 0)
+})
+
+test('切歌、重复失败、暂停恢复与播放后断流不重复计数，下载项使用原歌曲', () => {
+  const events = new (require('node:events').EventEmitter)()
+  const calls = []
+  const playHistory = { record: async track => calls.push(['ok', track.id]), recordFailure: async track => calls.push(['fail', track.id]) }
+  const state = { musicInfo: { id: 'old' }, playMusicInfo: { musicInfo: song('a') } }
+  load('src/core/init/player/playHistory.ts', {
+    '@/core/playHistory': { playHistory },
+    '@/store/player/state': { default: state },
+  }, { global: { app_event: events } }).default()
+  events.emit('playbackFailed')
+  state.musicInfo.id = 'a'
+  events.emit('musicToggled')
+  events.emit('playerPause')
+  assert.deepEqual(calls, [])
+  events.emit('playbackFailed')
+  events.emit('playbackFailed')
+  events.emit('playerPlaying')
+  events.emit('playerPause')
+  events.emit('playerPlaying')
+  events.emit('playbackFailed')
+  state.playMusicInfo.musicInfo = { id: 'task', progress: 100, metadata: { musicInfo: song('b') } }
+  state.musicInfo.id = 'task'
+  events.emit('musicToggled')
+  events.emit('playbackFailed')
+  events.emit('musicToggled')
+  events.emit('playerPlaying')
+  assert.deepEqual(calls, [['fail', 'a'], ['ok', 'a'], ['fail', 'b'], ['ok', 'b']])
+})
+
+test('本地备份保留未播出，重复合并不会覆盖更新的重试结果', async() => {
+  const { parseLocalBackup } = load(utils + 'localBackup.ts', { './cloudSnapshot': {} })
+  const a = song('a')
+  const raw = JSON.stringify({ format: 'qmusic-local', createdAt: 8, version: 1, history: [{ track: a, playedAt: 0, playCount: 0, failedAt: 7 }] })
+  const backup = parseLocalBackup(raw, {})
+  const restored = new PlayHistory(async() => null, async() => {})
+  await restored.merge(backup.history)
+  assert.equal(restored.snapshot().entries[0].playCount, 0)
+  await restored.record(a, 9)
+  await restored.merge(backup.history)
+  assert.deepEqual(plain(restored.snapshot().entries), [{ track: a, playedAt: 9, playCount: 1 }])
+})
 
 test('持久历史串行写入、同曲更新到最近；删单条/清空不改歌曲数据；重启保留上限', async() => {
   let saved

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Animated, FlatList, Keyboard, StyleSheet, View } from 'react-native'
+import { Animated, FlatList, Keyboard, StyleSheet, useWindowDimensions, View } from 'react-native'
 import PageContent from '@/components/PageContent'
 import StatusBar from '@/components/common/StatusBar'
 import Text from '@/components/common/Text'
@@ -13,6 +13,7 @@ import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/Confirm
 import MusicAddModal, { type MusicAddModalType } from '@/components/MusicAddModal'
 import SongMenuSheet, { type SongMenuActionItem } from '@/components/SongMenuSheet'
 import { playHistory } from '@/core/playHistory'
+import { historyRows, historyTime, historyViews, type HistoryView } from '@/utils/playHistory'
 import { playFromPage, playAllFromPage } from '@/core/player/selection'
 import { addTempPlayList } from '@/core/player/tempPlayList'
 import { handleDislikeMusic, handleShare, handleShowMusicSourceDetail } from '@/components/OnlineList/listAction'
@@ -44,7 +45,11 @@ export default ({ componentId }: { componentId: string }) => {
   const { musicInfo: currentMusic } = usePlayMusicInfo()
   const isShowAlbumName = useSettingValue('list.isShowAlbumName')
   const [entries, setEntries] = useState(playHistory.snapshot().entries)
-  const [ranked, setRanked] = useState(false)
+  const [view, setView] = useState<HistoryView>('play_history_recent')
+  const ranked = view === 'play_history_rank'
+  const viewIndex = historyViews.indexOf(view)
+  const { width, fontScale } = useWindowDimensions()
+  const compact = width / Math.max(fontScale, 1) < 440
   const [query, setQuery] = useState<string | null>(null)
   const closeSearch = () => {
     Keyboard.dismiss()
@@ -85,21 +90,24 @@ export default ({ componentId }: { componentId: string }) => {
 
   useEffect(() => {
     segmentProgress.stopAnimation()
-    if (motion) Animated.spring(segmentProgress, { toValue: ranked ? 1 : 0, ...Q_UI.motion.settle, overshootClamping: true, useNativeDriver: true }).start()
-    else segmentProgress.setValue(ranked ? 1 : 0)
+    if (motion) Animated.spring(segmentProgress, { toValue: viewIndex, ...Q_UI.motion.settle, overshootClamping: true, useNativeDriver: true }).start()
+    else segmentProgress.setValue(viewIndex)
     return () => { segmentProgress.stopAnimation() }
-  }, [motion, ranked, segmentProgress])
+  }, [motion, viewIndex, segmentProgress])
 
   const orderedRows = useMemo(() => {
-    const list = ranked ? [...entries].sort((a, b) => b.playCount - a.playCount || b.playedAt - a.playedAt) : entries
+    const list = historyRows(entries, view)
     return list.map((entry, index) => ({ ...entry, rank: index + 1, key: `${entry.track.source}:${entry.track.id}` }))
-  }, [entries, ranked])
+  }, [entries, view])
 
   const rows = useMemo(() => filterTracks(orderedRows, query ?? '', row => row.track), [orderedRows, query])
   const listRef = useRef<FlatList<typeof rows[number]>>(null)
   const filtered = !!query?.trim()
   const maxPlayCount = orderedRows[0]?.playCount || 1
-  const thumbWidth = Math.max(0, (segmentWidth - 6) / 2)
+  const thumbWidth = Math.max(0, (segmentWidth - 6 - 2 * StyleSheet.hairlineWidth) / historyViews.length)
+  const playLabel = t(filtered ? 'play_history_play_results' : 'play_all')
+  const emptyLabel = !entries.length ? 'play_history_empty' : filtered ? 'play_history_search_empty'
+    : ranked ? 'play_history_rank_empty' : view === 'play_history_rediscover' ? 'play_history_rediscover_empty' : 'play_history_unplayed_empty'
 
   return <PageContent>
     <StatusBar />
@@ -118,18 +126,18 @@ export default ({ componentId }: { componentId: string }) => {
             setQuery(text)
             listRef.current?.scrollToOffset({ offset: 0, animated: false })
           }} accessibilityLabel={t('track_search_hint')} placeholder={t('track_search_hint')} returnKeyType="search" containerStyle={styles.searchInput} />
-          <View style={[styles.countBadge, styles.searchCountBadge, { backgroundColor: theme['q-surface-tint'] }]}>
+          <View style={[styles.countBadge, styles.searchCountBadge, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
             <Text size={11} style={styles.countBadgeText} color={theme['q-accent-text']}>{rows.length}</Text>
           </View>
         </> : <><View style={styles.titleWrap}>
           <Text size={20} style={styles.title} color={theme['q-text-primary']} numberOfLines={1}>{t('play_history_title')}</Text>
-          {entries.length > 0 ? <View style={[styles.countBadge, { backgroundColor: theme['q-surface-tint'] }]}>
+          {entries.length > 0 ? <View style={[styles.countBadge, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
             <Text size={11} style={styles.countBadgeText} color={theme['q-accent-text']}>{entries.length}</Text>
           </View> : null}
         </View>
         {entries.length > 0 && <IconButton name="search-2" accessibilityLabel={t('track_search_hint')} size={44} iconSize={20} iconColor={theme['q-text-secondary']} onPress={() => { setQuery('') }} />}
-        <Button disabled={!entries.length} onPress={() => confirmRef.current?.setVisible(true)} style={styles.clearBtn}>
-          <Text size={13} color={entries.length ? theme['q-text-secondary'] : theme['c-font-label']}>{t('play_history_clear')}</Text>
+        <Button pressScale={0.96} disabled={!entries.length} onPress={() => confirmRef.current?.setVisible(true)} style={styles.clearBtn}>
+          <Text size={13} style={styles.clearBtnText} color={entries.length ? theme['q-text-secondary'] : theme['c-font-label']}>{t('play_history_clear')}</Text>
         </Button></>}
       </View>
     </View>
@@ -139,41 +147,37 @@ export default ({ componentId }: { componentId: string }) => {
         <View
           accessibilityRole="tablist"
           onLayout={event => { setSegmentWidth(event.nativeEvent.layout.width) }}
-          style={[styles.segmented, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]}
+          style={[styles.segmented, { backgroundColor: theme.isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(28, 30, 32, 0.04)', borderColor: theme['q-outline'] }]}
         >
           {thumbWidth > 0 ? <Animated.View
             pointerEvents="none"
             style={[styles.segmentThumb, {
               width: thumbWidth,
               backgroundColor: theme['q-surface-tint'],
-              borderColor: theme['q-outline'],
-              transform: [{ translateX: segmentProgress.interpolate({ inputRange: [0, 1], outputRange: [3, 3 + thumbWidth] }) }],
+              borderColor: theme.isDark ? 'rgba(255, 255, 255, 0.14)' : theme['q-outline'],
+              transform: [{ translateX: Animated.add(3, Animated.multiply(segmentProgress, thumbWidth)) }],
             }]}
           /> : null}
-          <Button
+          {historyViews.map(key => <Button
+            key={key}
+            pressScale={0.97}
             accessibilityRole="tab"
-            accessibilityState={{ selected: !ranked }}
+            accessibilityState={{ selected: view === key }}
             style={styles.segmentBtn}
-            onPress={() => { setRanked(false) }}
+            onPress={() => { setView(key) }}
           >
-            <Text size={13} style={!ranked ? styles.segmentActiveText : undefined} color={!ranked ? theme['q-accent-text'] : theme['q-text-secondary']} numberOfLines={1}>{t('play_history_recent')}</Text>
-          </Button>
-          <Button
-            accessibilityRole="tab"
-            accessibilityState={{ selected: ranked }}
-            style={styles.segmentBtn}
-            onPress={() => { setRanked(true) }}
-          >
-            <Text size={13} style={ranked ? styles.segmentActiveText : undefined} color={ranked ? theme['q-accent-text'] : theme['q-text-secondary']} numberOfLines={1}>{t('play_history_rank')}</Text>
-          </Button>
+            <Text size={12.5} style={view === key ? styles.segmentActiveText : styles.segmentText} color={view === key ? theme['q-accent-text'] : theme['q-text-secondary']} numberOfLines={1} adjustsFontSizeToFit>{t(key)}</Text>
+          </Button>)}
         </View>
         <Button
+          pressScale={0.96}
           disabled={!rows.length}
-          style={[styles.playAll, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}
+          accessibilityLabel={playLabel}
+          style={[styles.playAll, compact && styles.compactPlayAll, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'], opacity: rows.length ? 1 : 0.45 }]}
           onPress={() => { run(playAllFromPage('play-history', rows.map(item => item.track))) }}
         >
           <Icon accessible={false} name="play-outline" size={16} color={theme['q-accent-text']} />
-          <Text size={13} style={styles.playAllText} color={theme['q-accent-text']} numberOfLines={1}>{t(filtered ? 'play_history_play_results' : 'play_all')}</Text>
+          {!compact && <Text size={13} style={styles.playAllText} color={theme['q-accent-text']} numberOfLines={1}>{playLabel}</Text>}
         </Button>
       </View> : null}
 
@@ -181,7 +185,7 @@ export default ({ componentId }: { componentId: string }) => {
         ref={listRef}
         data={rows}
         keyboardShouldPersistTaps="handled"
-        key={ranked ? 'ranked' : 'recent'}
+        key={view}
         keyExtractor={item => item.key}
         contentContainerStyle={[styles.listContent, !rows.length && styles.emptyContainer]}
         ListFooterComponent={DockSpacer}
@@ -189,10 +193,10 @@ export default ({ componentId }: { componentId: string }) => {
           <View style={[styles.emptyIconWrap, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
             <Icon name={filtered && entries.length ? 'search-2' : 'music_time'} size={28} color={theme['q-accent-text']} />
           </View>
-          <Text size={14} style={styles.emptyText} color={theme['q-text-secondary']}>{t(filtered && entries.length ? 'play_history_search_empty' : 'play_history_empty')}</Text>
+          <Text size={14} style={styles.emptyText} color={theme['q-text-secondary']}>{t(emptyLabel)}</Text>
         </View>}
         renderItem={({ item, index }) => {
-          const playing = !!currentMusic && !('progress' in currentMusic) && currentMusic.id == item.track.id && currentMusic.source == item.track.source
+          const playing = item.failedAt == null && !!currentMusic && !('progress' in currentMusic) && currentMusic.id == item.track.id && currentMusic.source == item.track.source
           const showMenu = () => { openMenu(item.track) }
           return <SongListRow
             item={item.track}
@@ -211,7 +215,16 @@ export default ({ componentId }: { componentId: string }) => {
                     <View style={[styles.meterFill, { width: `${Math.max(8, Math.round((item.playCount / maxPlayCount) * 100))}%`, backgroundColor: theme['q-accent'] }]} />
                   </View>
                 </View>
-              : <Text size={11} style={styles.timeText} numberOfLines={1} color={theme['q-text-secondary']}>{formatPlayedTime(item.playedAt)}</Text>}
+              : <View style={styles.timeColumn}>
+                  {item.failedAt != null && <View style={[styles.unplayedPill, {
+                    backgroundColor: theme.isDark ? 'rgba(251, 191, 36, 0.14)' : 'rgba(180, 83, 9, 0.09)',
+                    borderColor: theme.isDark ? 'rgba(251, 191, 36, 0.24)' : 'rgba(180, 83, 9, 0.18)',
+                  }]}>
+                    <Icon accessible={false} name="available_updates" rawSize={10} color={theme['q-warning-text']} />
+                    <Text size={10.5} style={styles.unplayedText} color={theme['q-warning-text']} numberOfLines={1}>{t('play_history_unplayed')}</Text>
+                  </View>}
+                  <Text size={11} style={styles.timeText} numberOfLines={1} color={theme['q-text-secondary']}>{formatPlayedTime(historyTime(item))}</Text>
+                </View>}
           </SongListRow>
         }}
       />
@@ -256,7 +269,7 @@ export default ({ componentId }: { componentId: string }) => {
         }
       }}
     />
-    <ConfirmAlert ref={confirmRef} text={t('play_history_clear_confirm')} onConfirm={() => { confirmRef.current?.setVisible(false); run(playHistory.clear()) }} />
+    <ConfirmAlert ref={confirmRef} text={t('play_history_clear_confirm')} onConfirm={() => { confirmRef.current?.setVisible(false); run(playHistory.clear().then(() => { setView('play_history_recent') })) }} />
   </PageContent>
 }
 
@@ -290,6 +303,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
   },
   searchInput: {
@@ -301,15 +315,18 @@ const styles = StyleSheet.create({
     marginRight: 4,
   },
   countBadgeText: {
-    fontWeight: '700',
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   clearBtn: {
-    minHeight: 44,
+    minHeight: 40,
     paddingHorizontal: 12,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  clearBtnText: {
+    fontWeight: '500',
   },
   contentWrap: {
     flex: 1,
@@ -321,9 +338,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 8,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 10,
   },
   segmented: {
     flex: 1,
@@ -331,7 +348,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 3,
-    borderRadius: Q_UI.radius.control,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
   },
   segmentThumb: {
@@ -339,16 +356,19 @@ const styles = StyleSheet.create({
     left: 0,
     top: 3,
     bottom: 3,
-    borderRadius: Q_UI.radius.control - 3,
+    borderRadius: 11,
     borderWidth: StyleSheet.hairlineWidth,
   },
   segmentBtn: {
     flex: 1,
     minHeight: 38,
-    borderRadius: Q_UI.radius.control - 3,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: 4,
+  },
+  segmentText: {
+    fontWeight: '500',
   },
   segmentActiveText: {
     fontWeight: '700',
@@ -356,14 +376,19 @@ const styles = StyleSheet.create({
   playAll: {
     minHeight: 44,
     paddingHorizontal: 14,
-    borderRadius: Q_UI.radius.control,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
+  compactPlayAll: {
+    width: 44,
+    paddingHorizontal: 0,
+    justifyContent: 'center',
+  },
   playAllText: {
-    fontWeight: '700',
+    fontWeight: '600',
   },
   listContent: {
     paddingTop: 4,
@@ -376,23 +401,23 @@ const styles = StyleSheet.create({
   empty: {
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 32,
+    padding: 36,
     gap: 14,
   },
   emptyIconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: 20,
+    width: 64,
+    height: 64,
+    borderRadius: 22,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
   emptyText: {
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 21,
   },
   rankRight: {
-    width: 68,
+    width: 72,
     alignItems: 'flex-end',
     gap: 5,
     flexShrink: 0,
@@ -403,16 +428,33 @@ const styles = StyleSheet.create({
   meterTrack: {
     width: '100%',
     height: 4,
-    borderRadius: 2,
+    borderRadius: 999,
     overflow: 'hidden',
   },
   meterFill: {
     height: '100%',
-    borderRadius: 2,
+    borderRadius: 999,
+  },
+  timeColumn: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: 4,
+    maxWidth: '42%',
+    flexShrink: 0,
+  },
+  unplayedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  unplayedText: {
+    fontWeight: '600',
   },
   timeText: {
     fontVariant: ['tabular-nums'],
-    maxWidth: '40%',
-    flexShrink: 0,
   },
 })

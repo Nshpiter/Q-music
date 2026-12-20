@@ -1,11 +1,13 @@
 import RNFS from 'react-native-fs'
-import { getDownloadTasks } from '@/core/download/store'
+import { getDownloadTasks, restoreDownloadTasks } from '@/core/download/store'
 import { getListMusics } from '@/core/list'
 import listState from '@/store/list/state'
 import { getLocalFilePath } from '@/utils/music'
 import { isSameLocalRecording, isSamePlatformTrack } from '@/utils/localTrackMatch'
 
 export const findLocalPlayback = async(music: LX.Music.MusicInfoOnline, quality: LX.Quality, signal?: AbortSignal) => {
+  if (signal?.aborted) return null
+  await restoreDownloadTasks()
   if (signal?.aborted) return null
   const tasks = getDownloadTasks().filter(task => task.status == 'completed' && task.filePath && isSamePlatformTrack(music, task.musicInfo))
   tasks.sort((a, b) => Number(b.quality == quality) - Number(a.quality == quality))
