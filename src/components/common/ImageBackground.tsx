@@ -13,9 +13,9 @@ import { forwardRef } from 'react'
 import {
   View,
   StyleSheet,
-  Image,
 } from 'react-native'
 import type { ImageBackgroundProps as _ImageBackgroundProps } from 'react-native'
+import RetryImage from './RetryImage'
 
 
 /**
@@ -67,7 +67,7 @@ export default forwardRef<View, ImageBackgroundProps>(({
       style={style}>
       {
         source == null ? null : (
-          <Image
+          <RetryImage
             {...props}
             source={source}
             importantForAccessibility={importantForAccessibility}
@@ -94,7 +94,3 @@ export default forwardRef<View, ImageBackgroundProps>(({
     </View>
   )
 })
-
-export const prefetch = async(url: string) => {
-  return Image.prefetch(url)
-}

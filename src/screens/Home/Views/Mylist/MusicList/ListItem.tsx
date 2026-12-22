@@ -3,9 +3,10 @@ import type { RowInfo } from '@/utils/tools'
 import type { BtnType } from '@/components/common/Button'
 import SongListRow from '@/components/SongListRow'
 
-export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPress, selectedList, isMultiSelectMode, rowInfo, isShowAlbumName, isShowInterval }: {
+export default memo(({ item, index, displayIndex, activeIndex, onPress, onShowMenu, onLongPress, selectedList, isMultiSelectMode, rowInfo, isShowAlbumName, isShowInterval }: {
   item: LX.Music.MusicInfo
   index: number
+  displayIndex?: number
   activeIndex: number
   onPress: (item: LX.Music.MusicInfo, index: number) => void
   onLongPress: (item: LX.Music.MusicInfo, index: number) => void
@@ -27,7 +28,7 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
 
   return <SongListRow
     item={item}
-    ordinal={index + 1}
+    ordinal={(displayIndex ?? index) + 1}
     width={rowInfo.rowWidth}
     active={activeIndex == index}
     isSelected={selectedList.includes(item)}
@@ -43,6 +44,7 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
 }, (prevProps, nextProps) => {
   return !!(prevProps.item === nextProps.item &&
     prevProps.index === nextProps.index &&
+    prevProps.displayIndex === nextProps.displayIndex &&
     prevProps.rowInfo.rowWidth === nextProps.rowInfo.rowWidth &&
     prevProps.isShowAlbumName === nextProps.isShowAlbumName &&
     prevProps.isShowInterval === nextProps.isShowInterval &&

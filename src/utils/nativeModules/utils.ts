@@ -5,6 +5,7 @@ const { UtilsModule } = NativeModules
 
 export const exitApp = UtilsModule.exitApp
 export const pickDocuments = UtilsModule.pickDocuments as () => Promise<string[]>
+export const getSongInitials = async(chars: string): Promise<string> => UtilsModule.getSongInitials(chars)
 
 interface AudioHeader {
   bytes: number[]

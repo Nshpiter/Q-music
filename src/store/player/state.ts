@@ -25,9 +25,6 @@ export interface InitState {
   playedList: LX.Player.PlayMusicInfo[]
   tempPlayList: LX.Player.PlayMusicInfo[]
 
-  loadErrorPicUrl: string
-
-
   progress: {
     nowPlayTime: number
     maxPlayTime: number
@@ -83,7 +80,6 @@ const state: InitState = {
   volume: 1,
   playRate: 1,
   statusText: '',
-  loadErrorPicUrl: '',
 
   playedList: [],
   tempPlayList: [],

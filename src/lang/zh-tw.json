@@ -1113,6 +1113,8 @@
   "library_playlist_count": "{count} 個歌單",
   "library_import_account": "從帳號匯入",
   "library_import_link": "從連結匯入",
+  "list_song_index": "按歌名首字母瀏覽",
+  "list_index_close": "恢復歌單原順序",
   "library_track_count": "{count} 首",
   "library_back": "返回歌單",
   "discovery_collections": "發現更多歌單",

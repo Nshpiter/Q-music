@@ -78,6 +78,7 @@ export default ({ onBack }: { onBack?: () => void }) => {
     }, position)
   }, [])
   const handleShowSearch = useCallback(() => {
+    listRef.current?.closeIndex()
     isShowSearchBarModeBar.current = true
     if (isShowMultipleModeBar.current) {
       multipleModeBarRef.current?.setVisibleBar(false)
@@ -103,6 +104,7 @@ export default ({ onBack }: { onBack?: () => void }) => {
       hancelExitSelect()
       return true
     }
+    if (listRef.current?.closeIndex()) return true
     if (onBack) { onBack(); return true }
     return false
   }, [handleExitSearch, hancelExitSelect, onBack]))
@@ -144,7 +146,7 @@ export default ({ onBack }: { onBack?: () => void }) => {
       <View style={{ zIndex: 2 }}>
         <ActiveList
           ref={activeListRef}
-          onBack={onBack}
+          onBack={onBack && (() => { if (!listRef.current?.closeIndex()) onBack() })}
           onShowSync={() => { playlistSyncRef.current?.show() }}
           onShowImport={() => { externalImportModalRef.current?.show(listState.activeListId) }}
           onShowSearchBar={handleShowSearch}

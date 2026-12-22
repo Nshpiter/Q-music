@@ -445,6 +445,37 @@ export const setPlaybackSource = (selected: LX.Music.MusicInfoOnline | null, res
   })
 }
 
+const loadTrackArtwork = async(selection: typeof playerState.playMusicInfo, retry = true) => {
+  const { musicInfo, listId } = selection
+  if (!musicInfo || selection !== playerState.playMusicInfo) return
+  const previous = playerState.musicInfo.pic
+  const url = await getPicPath({ musicInfo, listId }).catch(() => null)
+  // 恢复播放和重新点播同一首歌也会产生不同的选择，旧请求不能覆盖新封面。
+  if (selection !== playerState.playMusicInfo || previous !== playerState.musicInfo.pic) return
+  if (!url) {
+    if (retry && !previous && !('progress' in musicInfo) && musicInfo.source != 'local') {
+      setTimeout(() => {
+        if (!playerState.musicInfo.pic) void loadTrackArtwork(selection, false)
+      }, 1000)
+    }
+    return
+  }
+  if (url === previous) return
+  setMusicInfo({ pic: url })
+  global.app_event.picUpdated()
+}
+
+const loadTrackLyrics = async(selection: typeof playerState.playMusicInfo) => {
+  const { musicInfo } = selection
+  if (!musicInfo) return
+  try {
+    const lyrics = await getLyricInfo({ musicInfo })
+    if (selection === playerState.playMusicInfo) applyLyricInfo(musicInfo, lyrics)
+  } catch {
+    if (selection === playerState.playMusicInfo) setStatusText(global.i18n.t('lyric__load_error'))
+  }
+}
+
 // 恢复上次播放的状态
 const handleRestorePlay = async(restorePlayInfo: LX.Player.SavedPlayInfo) => {
   const musicInfo = playerState.playMusicInfo.musicInfo
@@ -458,24 +489,8 @@ const handleRestorePlay = async(restorePlayInfo: LX.Player.SavedPlayInfo) => {
 
   void initTrackInfo(musicInfo, playerState.musicInfo)
 
-  void getPicPath({ musicInfo, listId: playMusicInfo.listId }).then((url: string) => {
-    if (
-      musicInfo.id != playMusicInfo.musicInfo?.id ||
-      playerState.musicInfo.pic == url ||
-      playerState.loadErrorPicUrl == url
-    ) return
-    setMusicInfo({ pic: url })
-    global.app_event.picUpdated()
-  })
-
-  void getLyricInfo({ musicInfo }).then((lyricInfo) => {
-    if (musicInfo.id != playMusicInfo.musicInfo?.id) return
-    applyLyricInfo(musicInfo, lyricInfo)
-  }).catch((err) => {
-    console.log(err)
-    if (musicInfo.id != playMusicInfo.musicInfo?.id) return
-    setStatusText(global.i18n.t('lyric__load_error'))
-  })
+  void loadTrackArtwork(playMusicInfo)
+  void loadTrackLyrics(playMusicInfo)
 
   if (settingState.setting['player.togglePlayMethod'] == 'random' && !playMusicInfo.isTempPlay) addPlayedList(playMusicInfo as LX.Player.PlayMusicInfo)
 }
@@ -485,23 +500,8 @@ const debouncePlay = debounceBackgroundTimer((musicInfo: LX.Player.PlayMusic, re
   if (request != playRequest || playbackRecovery.isCancelled()) return
   setMusicUrl(musicInfo)
 
-  void getPicPath({ musicInfo, listId: playerState.playMusicInfo.listId }).then((url: string) => {
-    if (
-      musicInfo.id != playerState.playMusicInfo.musicInfo?.id ||
-      playerState.musicInfo.pic == url ||
-      playerState.loadErrorPicUrl == url) return
-    setMusicInfo({ pic: url })
-    global.app_event.picUpdated()
-  })
-
-  void getLyricInfo({ musicInfo }).then((lyricInfo) => {
-    if (musicInfo.id != playerState.playMusicInfo.musicInfo?.id) return
-    applyLyricInfo(musicInfo, lyricInfo)
-  }).catch((err) => {
-    console.log(err)
-    if (musicInfo.id != playerState.playMusicInfo.musicInfo?.id) return
-    setStatusText(global.i18n.t('lyric__load_error'))
-  })
+  void loadTrackArtwork(playerState.playMusicInfo)
+  void loadTrackLyrics(playerState.playMusicInfo)
 }, 200)
 
 // 处理音乐播放

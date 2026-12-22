@@ -1113,6 +1113,8 @@
   "library_playlist_count": "Playlists ({count})",
   "library_import_account": "From account",
   "library_import_link": "From link",
+  "list_song_index": "Browse by title",
+  "list_index_close": "Restore playlist order",
   "library_track_count": "{count} tracks",
   "library_back": "Back to playlists",
   "discovery_collections": "More to discover",

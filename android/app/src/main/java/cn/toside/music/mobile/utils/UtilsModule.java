@@ -13,6 +13,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.icu.text.AlphabeticIndex;
 import android.media.MediaScannerConnection;
 import com.facebook.drawee.backends.pipeline.Fresco;
 import com.google.zxing.BarcodeFormat;
@@ -69,6 +70,27 @@ public class UtilsModule extends ReactContextBaseJavaModule {
   private int activeProbeId;
   private static final int PICK_DOCUMENTS = 0x514D;
   private Promise documentPicker;
+  private AlphabeticIndex.ImmutableIndex<Void> songInitialIndex;
+
+  @ReactMethod
+  public void getSongInitials(String chars, Promise promise) {
+    try {
+      if (songInitialIndex == null) {
+        songInitialIndex = new AlphabeticIndex<Void>(Locale.SIMPLIFIED_CHINESE).buildImmutableIndex();
+      }
+      // JS 只传去重后的 BMP 汉字，返回的每个字母与原字符一一对应。
+      StringBuilder initials = new StringBuilder(chars.length());
+      for (int i = 0; i < chars.length(); i++) {
+        int bucket = songInitialIndex.getBucketIndex(chars.substring(i, i + 1));
+        String label = songInitialIndex.getBucket(bucket).getLabel();
+        char initial = label.length() == 1 ? label.charAt(0) : '#';
+        initials.append(initial >= 'A' && initial <= 'Z' ? initial : '#');
+      }
+      promise.resolve(initials.toString());
+    } catch (RuntimeException error) {
+      promise.reject("SONG_INITIALS", error);
+    }
+  }
 
   @ReactMethod
   public void pickDocuments(Promise promise) {

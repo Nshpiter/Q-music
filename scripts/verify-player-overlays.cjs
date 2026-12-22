@@ -240,6 +240,142 @@ test('定时器等当前歌曲播完时保留活动按钮并朗读等待状态�
   assert.equal(button().props.accessibilityLabel, 'timeout_exit_tip_off')
 })
 
+const songInitials = loadTracks('src/utils/songInitials.ts')
+test('歌单索引只查去重后的汉字，数字符号归 #，同组保持原有顺序', async () => {
+  const tracks = [' 夜曲', '7', 'blue', '夜空', 'Ａir', '晴天', '?', 'Été', '遠方'].map(name => ({ name }))
+  const requests = []
+  const sorted = await songInitials.buildSongIndex(tracks, async chars => { requests.push(chars); return 'YQY' })
+  assert.deepEqual(requests, ['夜晴遠'])
+  assert.deepEqual(Array.from(sorted.groups, g => [g.letter, g.start]), [['#', 0], ['A', 2], ['B', 3], ['E', 4], ['Q', 5], ['Y', 6]])
+  assert.deepEqual(Array.from(sorted.positions), [1, 6, 4, 2, 7, 5, 0, 3, 8])
+  assert.equal(tracks[0].name, ' 夜曲')
+  assert.ok(sorted.tracks.every((song, i) => tracks[sorted.positions[i]] === song))
+  const large = Array.from({ length: 5000 }, (_, i) => ({ name: i % 2 ? 'z' : 'a' }))
+  const english = await songInitials.buildSongIndex(large, () => assert.fail('no native lookup for Latin titles'))
+  assert.equal(english.groups[1].start, 2500)
+  assert.equal(english.positions[4999], 4999)
+})
+
+test('补写封面和时长时字母浏览保留分组并更新歌曲，改名和调整顺序时丢弃旧下标', async () => {
+  let lookups = 0
+  const h = harness('src/screens/Home/Views/Mylist/MusicList/SongIndex.tsx', {
+    'react-native': { StyleSheet: { create: s => s }, requireNativeComponent: name => name },
+    '@/utils/nativeModules/utils': { getSongInitials: async () => { lookups++; return 'Y' } },
+    '@/utils/songInitials': songInitials, '@/components/common/DockInset': {},
+    '@/components/common/Button': 'Button', '@/components/common/Icon': {}, '@/store/theme/hook': {},
+  })
+  const tracks = Array.from({ length: 32 }, (_, i) => ({ id: String(i), name: i % 2 ? '夜曲' : 'Z', source: 'wy' }))
+  const render = list => h.render(list, 'useSongIndex')
+  assert.equal(render(tracks), undefined)
+  await new Promise(resolve => setImmediate(resolve))
+  const original = render(tracks)
+  const updated = [...tracks]
+  updated[1] = { ...tracks[1], interval: '04:20', meta: { picUrl: 'cover' } }
+  const next = render(updated)
+  assert.equal(next.groups, original.groups)
+  assert.equal(next.positions, original.positions)
+  assert.equal(next.tracks[0], updated[1])
+  assert.equal(lookups, 1)
+  assert.equal(render([...updated].reverse()), undefined)
+  await new Promise(resolve => setImmediate(resolve))
+  const renamed = [...updated].reverse()
+  renamed[0] = { ...renamed[0], name: 'A' }
+  assert.equal(render(renamed), undefined)
+})
+
+test('字母栏按帧合并跳转，反向快划松手立即到最后一组，关闭后不回跳', async () => {
+  const frames = new Map()
+  let frameId = 0
+  const sorted = await songInitials.buildSongIndex(Array.from({ length: 2700 }, (_, i) => ({ name: '#ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i % 27] + i })))
+  const h = harness('src/screens/Home/Views/Mylist/MusicList/SongIndex.tsx', {
+    'react-native': { View: 'View', StyleSheet: { create: s => s }, requireNativeComponent: name => name },
+    '@/utils/nativeModules/utils': {}, '@/utils/songInitials': songInitials, '@/components/common/DockInset': { useDockInset: () => 68 },
+    '@/components/common/Button': 'Button', '@/components/common/Icon': { Icon: 'Icon' }, '@/store/theme/hook': { useTheme: () => ({}) },
+  }, {
+    global: { i18n: { t: key => key } },
+    requestAnimationFrame: cb => { frames.set(++frameId, cb); return frameId },
+    cancelAnimationFrame: id => frames.delete(id),
+  })
+  const jumps = []
+  const render = () => h.render({ groups: sorted.groups, onJump: group => jumps.push(sorted.groups[group].start) }).props.children.props
+  const rail = render()
+  assert.equal(rail.letters, '#ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+  const change = (index, finished = false) => rail.onIndexChange({ nativeEvent: { index, finished } })
+  for (let i = 0; i <= 26; i++) change(i)
+  assert.equal(frames.size, 1)
+  const flush = frames.get(frameId)
+  frames.delete(frameId)
+  flush()
+  assert.deepEqual(jumps, [2600])
+  for (let i = 25; i >= 6; i--) change(i)
+  change(5, true)
+  assert.equal(frames.size, 0)
+  assert.deepEqual(jumps, [2600, 500])
+  assert.equal(render().accessibilityValue.text, 'E')
+  change(7)
+  h.ref.current.highlight(-1)
+  assert.equal(frames.size, 0)
+  change(27, true)
+  change(0, true)
+  render().onAccessibilityAction({ nativeEvent: { actionName: 'increment' } })
+  assert.deepEqual(jumps, [2600, 500, 0, 100])
+  change(13)
+  h.render({ groups: sorted.groups.slice(1), onJump: () => assert.fail('old gesture survived a playlist change') })
+  assert.equal(frames.size, 0)
+})
+
+test('字母浏览只改变显示顺序，点播与长按使用原下标，不覆盖原歌单位置', async () => {
+  const tracks = ['Z', 'A', 'B'].map(name => ({ id: name, name }))
+  const sorted = await songInitials.buildSongIndex(tracks)
+  const plays = [], offsets = [], saves = []
+  const events = { on() {}, off() {} }
+  const h = harness('src/screens/Home/Views/Mylist/MusicList/List.tsx', {
+    'react-native': { FlatList: 'FlatList', View: 'View' },
+    './EmptyList': 'EmptyList', '@/components/common/ListSkeleton': 'Skeleton', './ListItem': 'ListItem',
+    './SongIndex': { __esModule: true, default: 'SongIndex', IndexHeading: 'IndexHeading', useSongIndex: list => list.length ? sorted : null },
+    '@/core/player/selection': { playFromList: (id, index) => plays.push([id, index]) },
+    '@/store/list/state': { activeListId: 'love' }, '@/store/player/state': {},
+    '@/utils/data': { getListPosition: async () => 36, saveListPosition: (_, y) => saves.push(y) },
+    '@/core/list': { getListMusics: async () => tracks },
+    '@/utils/hooks/useAdaptiveLayout': () => ({ songRowHeight: 60 }),
+    '@/utils/tools': { createStyle: s => s, getRowInfo: () => ({ rowNum: 1 }) },
+    '@/store/player/hook': { usePlayInfo: () => ({ playIndex: 0 }), usePlayMusicInfo: () => ({ listId: 'love' }) },
+    '@/store/list/hook': { useActiveListId: () => 'love' }, '@/store/setting/hook': { useSettingValue: () => true },
+    '@/components/common/DockInset': { useDockInset: () => 70 },
+  }, { global: { lx: { homePagerIdle: true }, state_event: events, app_event: events }, requestAnimationFrame: cb => cb() })
+  const render = () => nodes(h.render({ onSelectAll() {}, onMuiltSelectMode() {} }))
+  render().find(n => n.type === 'FlatList').props.ref.current = { scrollToOffset: e => offsets.push(e.offset) }
+  await new Promise(resolve => setImmediate(resolve))
+  const rail = render().find(n => n.type === 'SongIndex').props
+  let highlighted = -1
+  rail.ref.current = { highlight: group => { highlighted = group } }
+  const jump = () => rail.onJump(2)
+  const list = () => render().find(n => n.type === 'FlatList').props
+  jump()
+  assert.equal(offsets.at(-1), 120)
+  const grouped = list()
+  assert.equal(grouped.data[2], tracks[0])
+  const row = grouped.renderItem({ item: grouped.data[2], index: 2 }).props
+  assert.equal(row.index, 0)
+  assert.equal(row.displayIndex, 2)
+  row.onPress(row.item, row.index)
+  assert.deepEqual(plays, [['love', 0]])
+  grouped.onScroll({ nativeEvent: { contentOffset: { y: 120 } } })
+  grouped.onScrollBeginDrag()
+  grouped.onScroll({ nativeEvent: { contentOffset: { y: 60 } } })
+  assert.equal(highlighted, 1)
+  assert.deepEqual(saves, [])
+  assert.equal(h.ref.current.closeIndex(), true)
+  assert.equal(highlighted, -1)
+  assert.equal(offsets.at(-1), 36)
+  assert.equal(list().data[0], tracks[0])
+  assert.equal(h.ref.current.closeIndex(), false)
+  jump()
+  row.onLongPress(row.item, row.index)
+  assert.equal(offsets.at(-1), 0)
+  assert.equal(list().data[0], tracks[0])
+})
+
 function songRowHarness() {
   return harness('src/components/SongListRow.tsx', {
     '@/components/common/Button': 'Button', '@/components/common/Text': 'Text', '@/components/common/Icon': { Icon: 'Icon' },

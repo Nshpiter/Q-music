@@ -3,10 +3,15 @@ import { useEffect, useState } from 'react'
 import state, { type InitState } from './state'
 
 export const usePlayerMusicInfo = () => {
-  const [value, update] = useState(state.musicInfo)
+  const [value, update] = useState(() => ({ ...state.musicInfo }))
 
   useEffect(() => {
     global.state_event.on('playerMusicInfoChanged', update)
+    // 打开播放页时，封面或歌词可能在首次渲染和订阅之间已经返回。
+    update(prev => {
+      const keys = Object.keys(prev) as Array<keyof LX.Player.MusicInfo>
+      return keys.some(key => prev[key] !== state.musicInfo[key]) ? { ...state.musicInfo } : prev
+    })
     return () => {
       global.state_event.off('playerMusicInfoChanged', update)
     }

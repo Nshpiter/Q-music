@@ -5,8 +5,6 @@ import commonState from '@/store/common/state'
 import playerState from '@/store/player/state'
 import { LIST_IDS, NAV_SHEAR_NATIVE_IDS } from '@/config/constant'
 import Image from '@/components/common/Image'
-import { useCallback } from 'react'
-import { setLoadErrorPicUrl, setMusicInfo } from '@/core/player/playInfo'
 import { useTheme } from '@/store/theme/hook'
 import Button from '@/components/common/Button'
 import { useTrackChangeAnimation } from '@/components/player/useTrackChangeAnimation'
@@ -55,13 +53,6 @@ export default ({ isHome, onOpenDetail }: { isHome: boolean, onOpenDetail?: () =
     global.app_event.jumpListPosition()
   }
 
-  const handleError = useCallback((url: string | number) => {
-    setLoadErrorPicUrl(url as string)
-    setMusicInfo({
-      pic: null,
-    })
-  }, [])
-
   return (
     <Button
       ripple={null}
@@ -82,7 +73,6 @@ export default ({ isHome, onOpenDetail }: { isHome: boolean, onOpenDetail?: () =
             height: size,
             borderColor: theme.isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.72)',
           }}
-          onError={handleError}
         />
       </Animated.View>
     </Button>
