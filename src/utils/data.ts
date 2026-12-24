@@ -1,4 +1,4 @@
-import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple, saveUserApiData } from '@/plugins/storage'
+import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple, saveUserApiData, writeAtomicData } from '@/plugins/storage'
 import { DEFAULT_SETTING, LIST_IDS, NAV_MENUS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
 import { throttle } from './common'
 import { normalizeUserApiUrl, parseUserApiScriptMeta, validateUserApiScriptSyntax } from './userApiImport'
@@ -15,6 +15,7 @@ const userListKey = storageDataPrefix.userList
 const viewPrevStateKey = storageDataPrefix.viewPrevState
 const listScrollPositionKey = storageDataPrefix.listScrollPosition
 const listUpdateInfoKey = storageDataPrefix.listUpdateInfo
+const accountFavoriteAlbumsKey = storageDataPrefix.accountFavoriteAlbums
 const ignoreVersionKey = storageDataPrefix.ignoreVersion
 const ignoreVersionFailTipTimeKey = storageDataPrefix.ignoreVersionFailTipTimeKey
 const searchSettingKey = storageDataPrefix.searchSetting
@@ -646,4 +647,50 @@ export const setUserApiAllowShowUpdateAlert = async(id: string, enable: boolean)
   if (!targetApi) return
   targetApi.allowShowUpdateAlert = enable
   await saveData(userApiPrefix, userApis)
+}
+
+export interface PersistedFavoriteAlbum {
+  key: string
+  provider: 'tx'
+  accountId: string
+  albumId: string
+  name: string
+  singer: string
+  pic: string
+  count: number
+  date: string
+}
+
+export interface PersistedFavoriteAlbumBucket {
+  provider: 'tx'
+  accountId: string
+  updatedAt: number
+  albums: PersistedFavoriteAlbum[]
+}
+
+export type PersistedFavoriteAlbumStore = Record<string, PersistedFavoriteAlbumBucket>
+
+let pendingFavoriteAlbumsWrite = Promise.resolve()
+
+export const getAccountFavoriteAlbumsStore = async(): Promise<PersistedFavoriteAlbumStore> => {
+  const raw = await getData<PersistedFavoriteAlbumStore>(accountFavoriteAlbumsKey)
+  if (!raw || typeof raw != 'object' || Array.isArray(raw)) return {}
+  return raw
+}
+
+export const saveAccountFavoriteAlbumsBucket = async(
+  bucketKey: string,
+  bucket: PersistedFavoriteAlbumBucket,
+): Promise<PersistedFavoriteAlbumStore> => {
+  const task = pendingFavoriteAlbumsWrite.then(async() => {
+    const current = await getAccountFavoriteAlbumsStore()
+    const next: PersistedFavoriteAlbumStore = {
+      ...current,
+      [bucketKey]: bucket,
+    }
+    await writeAtomicData([[accountFavoriteAlbumsKey, next]])
+    return next
+  })
+  pendingFavoriteAlbumsWrite = task.then(() => undefined, () => undefined)
+  return task
 }

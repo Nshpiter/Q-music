@@ -96,3 +96,127 @@ export const getQQAccountCatalog = async(uin: string, encryptedUin: string, call
   if (!created.length && !favorite.length && warnings.length) fail()
   return { created, favorite, warnings }
 }
+
+const VALID_ALBUM_ID = /^[a-z\d]+$/i
+
+const resolveQQAlbumId = (row: Row): string => {
+  const mid = String(row.mid ?? row.albummid ?? row.albumMid ?? row.albumMID ?? '').trim()
+  if (mid && VALID_ALBUM_ID.test(mid)) return mid
+  const numeric = String(row.id ?? row.albumid ?? row.albumId ?? row.albumID ?? '').trim()
+  if (/^[1-9]\d*$/.test(numeric)) return numeric
+  return ''
+}
+
+const normalizeCoverUrl = (value: unknown): string => {
+  const url = String(value ?? '').trim()
+  if (!url) return ''
+  if (url.startsWith('//')) return `https:${url}`
+  if (/^http:\/\//i.test(url)) return url.replace(/^http:\/\//i, 'https://')
+  return /^https:\/\//i.test(url) ? url : ''
+}
+
+const normalizeAlbumDate = (row: Row): string => {
+  const text = row.time_public ?? row.publish_date ?? row.publishDate
+  if (typeof text == 'string' && text.trim()) return text.trim()
+  const pubtime = row.pubtime
+  if (typeof pubtime == 'string' && pubtime.trim() && !/^\d+$/.test(pubtime.trim())) return pubtime.trim()
+  const timestamp = Number(pubtime)
+  if (Number.isFinite(timestamp) && timestamp > 0) {
+    const ms = timestamp > 1e12 ? timestamp : timestamp * 1000
+    const date = new Date(ms)
+    if (!Number.isNaN(date.getTime())) return date.toISOString().slice(0, 10)
+  }
+  return ''
+}
+
+const normalizeAlbumSinger = (row: Row): string => {
+  const list = Array.isArray(row.v_singer)
+    ? row.v_singer
+    : Array.isArray(row.singers)
+      ? row.singers
+      : Array.isArray(row.singer)
+        ? row.singer
+        : null
+  if (list) {
+    const names = list
+      .map((item: Row) => String(item?.name ?? item?.singerName ?? item?.singer_name ?? item?.title ?? '').trim())
+      .filter(Boolean)
+    if (names.length) return [...new Set(names)].join('、')
+  }
+  return String(row.singername ?? row.singerName ?? row.singer_name ?? (typeof row.singer == 'string' ? row.singer : '') ?? '').trim()
+}
+
+export interface NormalizedQQFavoriteAlbum {
+  albumId: string
+  name: string
+  singer: string
+  pic: string
+  count: number
+  date: string
+}
+
+export const normalizeQQFavoriteAlbum = (row: Row): NormalizedQQFavoriteAlbum | null => {
+  const albumId = resolveQQAlbumId(row)
+  const name = String(row.name ?? row.albumname ?? row.albumName ?? row.title ?? '').trim()
+  if (!albumId || !name) return null
+  const picMid = String(row.pmid ?? row.mid ?? row.albummid ?? row.albumMid ?? row.albumMID ?? '').trim()
+  const directPic = normalizeCoverUrl(row.pic ?? row.picUrl ?? row.pic_url ?? row.logo)
+  const pic = directPic || (picMid && VALID_ALBUM_ID.test(picMid) ? `https://y.gtimg.cn/music/photo_new/T002R500x500M000${picMid}.jpg` : '')
+  const rawCount = Number(row.songnum ?? row.song_num ?? row.songNum ?? row.songcount ?? 0)
+  const count = Number.isSafeInteger(rawCount) && rawCount > 0 ? rawCount : 0
+  return {
+    albumId,
+    name,
+    singer: normalizeAlbumSinger(row),
+    pic,
+    count,
+    date: normalizeAlbumDate(row),
+  }
+}
+
+// 收藏专辑目录与收藏歌单共用同源授权：优先读取音乐资产接口，不可用时从零回退到官网收藏接口。
+export const getQQFavoriteAlbumsCatalog = async(
+  encryptedUin: string,
+  call: Call,
+  readFavoriteWebPage?: (offset: number) => Promise<Row>,
+): Promise<NormalizedQQFavoriteAlbum[]> => {
+  const collectAlbums = async(readPage: (offset: number) => Promise<Row>) => {
+    const collected: NormalizedQQFavoriteAlbum[] = []
+    const seenIds = new Set<string>()
+    let expectedTotal: number | undefined
+    for (let page = 0; page < 100; page++) {
+      const data = await readPage(collected.length)
+      if (data.total != null) {
+        const total = Number(data.total)
+        if (!Number.isSafeInteger(total) || total < 0 || (expectedTotal != null && expectedTotal != total)) fail('incomplete')
+        expectedTotal = total
+      }
+      // 只有平台明确声明空列表时，才允许省略数组。
+      const rows = data.v_list ?? data.albumlist ?? data.v_album ?? (!more(data.hasmore) && (Number(data.total) === 0 || Number(data.number) === 0) ? [] : undefined)
+      if (!Array.isArray(rows)) fail()
+      for (const row of rows as Row[]) {
+        const album = normalizeQQFavoriteAlbum(row)
+        if (!album || seenIds.has(album.albumId)) return fail('incomplete')
+        seenIds.add(album.albumId)
+        collected.push(album)
+      }
+      if (expectedTotal != null && collected.length > expectedTotal) fail('incomplete')
+      if (!more(data.hasmore)) {
+        if (expectedTotal != null && collected.length != expectedTotal) fail('incomplete')
+        return collected
+      }
+      if (!rows.length || page == 99) fail('incomplete')
+    }
+    return fail('incomplete')
+  }
+
+  if (encryptedUin) {
+    try {
+      return await collectAlbums(async offset => call('favoriteAlbums', 'music.musicasset.AlbumFavRead', 'CgiGetAlbumFavInfo', { euin: encryptedUin, offset, size: 100 }))
+    } catch (error) {
+      if (!readFavoriteWebPage || !recoverable(error)) throw error
+    }
+  }
+  if (readFavoriteWebPage) return collectAlbums(readFavoriteWebPage)
+  return fail()
+}
