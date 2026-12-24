@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ActivityIndicator, FlatList, ScrollView, StyleSheet, View } from 'react-native'
 import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
 import Image from '@/components/common/Image'
@@ -7,13 +7,24 @@ import KugouVerifyButton from '@/components/KugouVerifyButton'
 import { Icon } from '@/components/common/Icon'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
+import { setNavActiveId } from '@/core/common'
 import { confirmDialog } from '@/utils/tools'
 import { openPlaylistInTab } from '@/screens/Home/Views/Mylist/openPlaylist'
 import { getAccountPlaylists, openPlaylistSession, type AccountPlaylist, type PlaylistSession } from '@/core/musicAccount/playlists'
 import { findAccountList, syncAccountPlaylist } from '@/core/musicAccount/playlistSync'
+import { getQQSyncIdentity } from '@/core/musicAccount/qqCredentials'
+import {
+  getQQFavoriteAlbums,
+  getQQFavoriteAlbumsState,
+  hydrateQQFavoriteAlbums,
+  importQQFavoriteAlbums,
+  subscribeQQFavoriteAlbums,
+  type AccountFavoriteAlbum,
+} from '@/core/musicAccount/favoriteAlbums'
 import type { MusicAccountProvider } from '@/core/musicAccount'
 
 const isLoginError = (reason: unknown) => reason instanceof Error && ['login_required', 'account_changed'].includes(reason.message)
+type FilterKind = 'all' | 'created' | 'favorite' | 'albums'
 
 export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
   provider: MusicAccountProvider
@@ -23,19 +34,27 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
 }) => {
   const theme = useTheme()
   const t = useI18n()
+  const favoriteAlbumState = useSyncExternalStore(subscribeQQFavoriteAlbums, getQQFavoriteAlbumsState)
   const [lists, setLists] = useState<AccountPlaylist[]>([])
+  const [albums, setAlbums] = useState<AccountFavoriteAlbum[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [filter, setFilter] = useState<'all' | 'created' | 'favorite'>('all')
+  const [selectedAlbums, setSelectedAlbums] = useState<Set<string>>(new Set())
+  const [filter, setFilter] = useState<FilterKind>('all')
   const [loading, setLoading] = useState(true)
+  const [albumsLoading, setAlbumsLoading] = useState(false)
   const [syncing, setBusy] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const busy = syncing || verifying
   const [error, setError] = useState('')
+  const [albumsError, setAlbumsError] = useState('')
   // 「重新登录」会清除当前登录态，只在确实掉登录或换号时提供。
   const [needsLogin, setNeedsLogin] = useState(false)
+  const [albumsNeedsLogin, setAlbumsNeedsLogin] = useState(false)
   const [message, setMessage] = useState('')
   const [partial, setPartial] = useState(false)
   const [lastListId, setLastListId] = useState('')
+  const [importedAlbumsReady, setImportedAlbumsReady] = useState(false)
+  const [activeAccountId, setActiveAccountId] = useState('')
   const session = useRef<PlaylistSession>()
   const request = useRef<AbortController>()
   const running = useRef(false)
@@ -51,32 +70,69 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
     setError(errorText(reason))
     setNeedsLogin(isLoginError(reason))
   }, [errorText])
+  const showAlbumsError = useCallback((reason: unknown) => {
+    setAlbumsError(errorText(reason))
+    setAlbumsNeedsLogin(isLoginError(reason))
+  }, [errorText])
 
   const load = useCallback(async() => {
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
     setLoading(true)
+    setAlbumsLoading(provider == 'tx')
     setError('')
+    setAlbumsError('')
     setNeedsLogin(false)
+    setAlbumsNeedsLogin(false)
     setMessage('')
     setPartial(false)
     setLists([])
+    setAlbums([])
     session.current = undefined
+    setActiveAccountId('')
     setSelected(new Set())
+    setSelectedAlbums(new Set())
     try {
       const account = await openPlaylistSession(provider, controller.signal)
-      const playlists = await getAccountPlaylists(account, controller.signal)
       if (controller.signal.aborted || !mounted.current) return
       session.current = account
-      setLists(playlists)
-      setPartial(!!account.catalogPartial)
+      if (provider == 'tx') {
+        setActiveAccountId(getQQSyncIdentity(account.cookies))
+        void hydrateQQFavoriteAlbums()
+      }
+      const playlistTask = getAccountPlaylists(account, controller.signal)
+      const albumTask = provider == 'tx' ? getQQFavoriteAlbums(account, controller.signal) : null
+      const [playlistResult, albumResult] = await Promise.allSettled([
+        playlistTask,
+        albumTask ?? Promise.resolve<AccountFavoriteAlbum[]>([]),
+      ])
+      if (controller.signal.aborted || !mounted.current) return
+      if (playlistResult.status == 'fulfilled') {
+        setLists(playlistResult.value)
+        setPartial(!!account.catalogPartial)
+      } else {
+        showError(playlistResult.reason)
+      }
+      if (provider == 'tx') {
+        if (albumResult.status == 'fulfilled') {
+          setAlbums(albumResult.value)
+        } else {
+          showAlbumsError(albumResult.reason)
+        }
+      }
     } catch (reason) {
-      if (!controller.signal.aborted && mounted.current) showError(reason)
+      if (!controller.signal.aborted && mounted.current) {
+        showError(reason)
+        if (provider == 'tx') showAlbumsError(reason)
+      }
     } finally {
-      if (!controller.signal.aborted && mounted.current) setLoading(false)
+      if (!controller.signal.aborted && mounted.current) {
+        setLoading(false)
+        setAlbumsLoading(false)
+      }
     }
-  }, [provider, showError])
+  }, [provider, showAlbumsError, showError])
 
   useEffect(() => {
     mounted.current = true
@@ -84,9 +140,15 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
     return () => { mounted.current = false; request.current?.abort() }
   }, [load])
 
+  const importedAlbumIds = useMemo(() => {
+    if (provider != 'tx' || !activeAccountId || favoriteAlbumState.accountId != activeAccountId) return new Set<string>()
+    return new Set(favoriteAlbumState.albums.map(item => item.albumId))
+  }, [activeAccountId, favoriteAlbumState.accountId, favoriteAlbumState.albums, provider])
+
   const sync = async() => {
     const account = session.current
-    if (!account || running.current || busy || !selected.size) return
+    const totalSelected = selected.size + selectedAlbums.size
+    if (!account || running.current || busy || !totalSelected) return
     running.current = true
     setBusy(true)
     onBusyChange(true)
@@ -94,12 +156,15 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
     request.current = controller
     try {
       const targets = lists.filter(item => selected.has(item.id))
+      const albumTargets = provider == 'tx' ? albums.filter(item => selectedAlbums.has(item.albumId)) : []
       if (targets.some(item => findAccountList(account, item.id))) {
         const confirmed = await confirmDialog({ message: t('account_lists_replace_confirm') })
         if (!confirmed || !mounted.current) return
       }
       setError('')
       setNeedsLogin(false)
+      setAlbumsError('')
+      setAlbumsNeedsLogin(false)
       let success = 0
       let failed = 0
       let failure: unknown = null
@@ -121,19 +186,78 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
           if (reason instanceof Error && ['verification_required', 'login_required', 'account_changed'].includes(reason.message)) break
         }
       }
+      let albumsImported = 0
+      if (albumTargets.length && !controller.signal.aborted && mounted.current && !(failure instanceof Error && ['verification_required', 'login_required', 'account_changed'].includes(failure.message))) {
+        try {
+          const result = await importQQFavoriteAlbums(account, albumTargets)
+          albumsImported = result.count
+          if (mounted.current) {
+            setImportedAlbumsReady(true)
+            setSelectedAlbums(new Set())
+          }
+        } catch (reason) {
+          if (!controller.signal.aborted) {
+            failure = reason
+            showAlbumsError(reason)
+          }
+        }
+      }
       if (mounted.current) {
-        setMessage(t('account_lists_result', { success, failed }))
-        if (failure) showError(failure)
+        if (targets.length && albumsImported > 0) {
+          setMessage(`${t('account_lists_result', { success, failed })} ${t('account_lists_albums_result', { count: albumsImported })}`)
+        } else if (albumsImported > 0) {
+          setMessage(t('account_lists_albums_result', { count: albumsImported }))
+        } else if (targets.length) {
+          setMessage(t('account_lists_result', { success, failed }))
+        }
+        if (failure && filter != 'albums') showError(failure)
       }
     } catch (reason) {
-      if (mounted.current && !controller.signal.aborted) showError(reason)
+      if (mounted.current && !controller.signal.aborted) {
+        if (filter == 'albums') showAlbumsError(reason)
+        else showError(reason)
+      }
     } finally {
       running.current = false
       if (mounted.current) { setBusy(false); onBusyChange(false) }
     }
   }
+
+  const filterKinds: readonly FilterKind[] = provider == 'tx' ? ['all', 'created', 'favorite', 'albums'] : ['all', 'created', 'favorite']
+  const isAlbumTab = provider == 'tx' && filter == 'albums'
   const visible = lists.filter(item => filter == 'all' || item.kind == filter)
-  const allSelected = visible.length > 0 && visible.every(item => selected.has(item.id))
+  const allSelected = isAlbumTab
+    ? albums.length > 0 && albums.every(item => selectedAlbums.has(item.albumId))
+    : visible.length > 0 && visible.every(item => selected.has(item.id))
+  const totalSelected = selected.size + selectedAlbums.size
+  const activeLoading = isAlbumTab ? albumsLoading : loading
+  const activeError = isAlbumTab ? albumsError : error
+  const activeNeedsLogin = isAlbumTab ? albumsNeedsLogin : needsLogin
+  const canSelectAll = isAlbumTab
+    ? !busy && !albumsLoading && !albumsError && albums.length > 0
+    : !busy && !loading && !error && visible.length > 0
+
+  const toggleSelectAll = () => {
+    if (isAlbumTab) {
+      setSelectedAlbums(current => {
+        const next = new Set(current)
+        albums.forEach(item => {
+          if (allSelected) next.delete(item.albumId)
+          else next.add(item.albumId)
+        })
+        return next
+      })
+      return
+    }
+    setSelected(current => {
+      const next = new Set(current)
+      visible.forEach(item => {
+        if (allSelected) next.delete(item.id)
+        else next.add(item.id)
+      })
+      return next
+    })
+  }
 
   return <View style={styles.container}>
     <View style={styles.heading}>
@@ -141,46 +265,99 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
         <Text size={23} style={styles.title}>{t('account_lists_title')}</Text>
         <Text size={12} color={theme['q-text-secondary']} style={styles.subtitle}>{t(provider == 'tx' ? 'list_sync_import_tip' : 'account_lists_tip')}</Text>
       </View>
-      <Button disabled={busy || loading} accessibilityLabel={t('account_lists_refresh')} onPress={() => { void load() }} style={styles.iconButton}>
+      <Button disabled={busy || loading || albumsLoading} accessibilityLabel={t('account_lists_refresh')} onPress={() => { void load() }} style={styles.iconButton}>
         <Icon name="available_updates" size={20} color={theme['q-accent-text']} />
       </Button>
     </View>
     <View style={styles.filters}>
-      {(['all', 'created', 'favorite'] as const).map(kind => <Button key={kind} disabled={busy} accessibilityRole="tab" accessibilityState={{ selected: filter == kind }} onPress={() => { setFilter(kind) }} style={[styles.chip, { backgroundColor: filter == kind ? theme['q-surface-tint'] : 'transparent' }]}>
-        <Text size={12} color={filter == kind ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(`account_lists_${kind}`)}</Text>
-      </Button>)}
-      <Button disabled={busy || loading || !!error || !visible.length} style={styles.selectAll} onPress={() => { setSelected(current => { const next = new Set(current); visible.forEach(item => { if (allSelected) next.delete(item.id); else next.add(item.id) }); return next }) }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={styles.filterChips}>
+        {filterKinds.map(kind => <Button key={kind} disabled={busy} accessibilityRole="tab" accessibilityState={{ selected: filter == kind }} onPress={() => { setFilter(kind) }} style={[styles.chip, { backgroundColor: filter == kind ? theme['q-surface-tint'] : 'transparent' }]}>
+          <Text size={12} color={filter == kind ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(`account_lists_${kind}`)}</Text>
+        </Button>)}
+      </ScrollView>
+      <Button disabled={!canSelectAll} style={styles.selectAll} onPress={toggleSelectAll}>
         <Text size={12} color={theme['q-accent-text']}>{t(allSelected ? 'account_lists_deselect' : 'account_lists_select_all')}</Text>
       </Button>
     </View>
-    {loading ? <View style={styles.empty}><ActivityIndicator color={theme['q-accent']} /><Text size={13} style={styles.subtitle}>{t('account_lists_loading')}</Text></View> : <FlatList
-      data={visible}
-      keyExtractor={item => item.id}
-      extraData={{ selected, busy, lastListId }}
-      contentContainerStyle={styles.list}
-      ListEmptyComponent={<View style={styles.empty}><Icon name="album" size={36} color={theme['q-text-secondary']} /><Text size={13} style={styles.emptyText}>{error ? t('account_lists_unavailable') : t('account_lists_empty')}</Text></View>}
-      renderItem={({ item }) => {
-        const checked = selected.has(item.id)
-        const imported = session.current && findAccountList(session.current, item.id)
-        return <Button disabled={busy} ripple={null} accessibilityRole="checkbox" accessibilityState={{ checked }} accessibilityLabel={`${item.name}，${item.count}`} onPress={() => { setSelected(current => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next }) }} style={[styles.row, { backgroundColor: checked ? theme['q-surface-tint'] : theme['q-surface-raised'], borderColor: checked ? theme['q-accent'] : theme['q-outline'] }]}>
-          <Image url={item.cover} style={styles.cover} />
-          <View style={styles.copy}>
-            <Text size={14} numberOfLines={2} style={styles.rowTitle}>{item.name}</Text>
-            <Text size={11} color={theme['q-text-secondary']} style={styles.subtitle}>{t(`account_lists_${item.kind}`)} · {t('account_lists_count', { count: item.count })}{imported ? ` · ${t('account_lists_imported')}` : ''}</Text>
-          </View>
-          <View style={[styles.checkbox, { backgroundColor: checked ? theme['q-accent'] : 'transparent', borderColor: checked ? theme['q-accent'] : theme['q-outline'] }]}>{checked ? <Icon name="check" size={14} color={theme['q-on-accent']} /> : null}</View>
-        </Button>
-      }}
-    />}
+    {activeLoading ? (
+      <View style={styles.empty}>
+        <ActivityIndicator color={theme['q-accent']} />
+        <Text size={13} style={styles.subtitle}>{t(isAlbumTab ? 'account_lists_albums_loading' : 'account_lists_loading')}</Text>
+      </View>
+    ) : isAlbumTab ? (
+      <FlatList
+        data={albums}
+        keyExtractor={item => item.key}
+        extraData={{ selectedAlbums, busy, importedAlbumIds }}
+        contentContainerStyle={styles.list}
+        ListEmptyComponent={<View style={styles.empty}><Icon name="album" size={36} color={theme['q-text-secondary']} /><Text size={13} style={styles.emptyText}>{albumsError ? t('account_lists_unavailable') : t('account_lists_albums_empty')}</Text></View>}
+        renderItem={({ item }) => {
+          const checked = selectedAlbums.has(item.albumId)
+          const imported = importedAlbumIds.has(item.albumId)
+          const meta = [
+            item.singer,
+            item.count > 0 ? t('album_track_count', { count: item.count }) : '',
+            imported ? t('account_lists_imported') : '',
+          ].filter(Boolean).join(' · ')
+          return <Button
+            disabled={busy}
+            ripple={null}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked }}
+            accessibilityLabel={[item.name, item.singer].filter(Boolean).join('，')}
+            onPress={() => {
+              setSelectedAlbums(current => {
+                const next = new Set(current)
+                if (next.has(item.albumId)) next.delete(item.albumId)
+                else next.add(item.albumId)
+                return next
+              })
+            }}
+            style={[styles.row, { backgroundColor: checked ? theme['q-surface-tint'] : theme['q-surface-raised'], borderColor: checked ? theme['q-accent'] : theme['q-outline'] }]}
+          >
+            <Image url={item.pic} style={styles.cover} />
+            <View style={styles.copy}>
+              <Text size={14} numberOfLines={2} style={styles.rowTitle}>{item.name}</Text>
+              {meta ? <Text size={11} color={theme['q-text-secondary']} style={styles.subtitle} numberOfLines={1}>{meta}</Text> : null}
+            </View>
+            <View style={[styles.checkbox, { backgroundColor: checked ? theme['q-accent'] : 'transparent', borderColor: checked ? theme['q-accent'] : theme['q-outline'] }]}>{checked ? <Icon name="check" size={14} color={theme['q-on-accent']} /> : null}</View>
+          </Button>
+        }}
+      />
+    ) : (
+      <FlatList
+        data={visible}
+        keyExtractor={item => item.id}
+        extraData={{ selected, busy, lastListId }}
+        contentContainerStyle={styles.list}
+        ListEmptyComponent={<View style={styles.empty}><Icon name="album" size={36} color={theme['q-text-secondary']} /><Text size={13} style={styles.emptyText}>{error ? t('account_lists_unavailable') : t('account_lists_empty')}</Text></View>}
+        renderItem={({ item }) => {
+          const checked = selected.has(item.id)
+          const imported = session.current && findAccountList(session.current, item.id)
+          return <Button disabled={busy} ripple={null} accessibilityRole="checkbox" accessibilityState={{ checked }} accessibilityLabel={`${item.name}，${item.count}`} onPress={() => { setSelected(current => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next }) }} style={[styles.row, { backgroundColor: checked ? theme['q-surface-tint'] : theme['q-surface-raised'], borderColor: checked ? theme['q-accent'] : theme['q-outline'] }]}>
+            <Image url={item.cover} style={styles.cover} />
+            <View style={styles.copy}>
+              <Text size={14} numberOfLines={2} style={styles.rowTitle}>{item.name}</Text>
+              <Text size={11} color={theme['q-text-secondary']} style={styles.subtitle}>{t(`account_lists_${item.kind}`)} · {t('account_lists_count', { count: item.count })}{imported ? ` · ${t('account_lists_imported')}` : ''}</Text>
+            </View>
+            <View style={[styles.checkbox, { backgroundColor: checked ? theme['q-accent'] : 'transparent', borderColor: checked ? theme['q-accent'] : theme['q-outline'] }]}>{checked ? <Icon name="check" size={14} color={theme['q-on-accent']} /> : null}</View>
+          </Button>
+        }}
+      />
+    )}
     <View style={[styles.footer, { borderColor: theme['q-outline'], backgroundColor: theme['c-main-background'] }]}>
       {provider == 'kg' ? <KugouVerifyButton disabled={busy || loading} onBusy={value => { setVerifying(value); onBusyChange(value) }} onVerified={() => { void load() }} /> : null}
-      {partial && !error ? <View><Text accessibilityLiveRegion="polite" size={12} color={theme['q-text-secondary']} style={styles.feedback}>{t('account_lists_partial')}</Text><Button disabled={busy || loading} onPress={() => { void load() }} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button></View> : null}
+      {!isAlbumTab && partial && !error ? <View><Text accessibilityLiveRegion="polite" size={12} color={theme['q-text-secondary']} style={styles.feedback}>{t('account_lists_partial')}</Text><Button disabled={busy || loading} onPress={() => { void load() }} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button></View> : null}
       {message ? <Text accessibilityLiveRegion="polite" size={12} style={styles.feedback}>{message}</Text> : null}
-      {error ? <View><Text accessibilityLiveRegion="polite" size={12} color={theme['q-text-secondary']} style={styles.feedback}>{error}</Text><View style={styles.actions}><Button disabled={busy} onPress={() => { void load() }} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button>{needsLogin ? <Button disabled={busy} onPress={onLogin} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('account_lists_relogin')}</Text></Button> : null}</View></View> : null}
+      {activeError ? <View><Text accessibilityLiveRegion="polite" size={12} color={theme['q-text-secondary']} style={styles.feedback}>{activeError}</Text><View style={styles.actions}><Button disabled={busy} onPress={() => { void load() }} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button>{activeNeedsLogin ? <Button disabled={busy} onPress={onLogin} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('account_lists_relogin')}</Text></Button> : null}</View></View> : null}
       <View style={styles.actions}>
-        {lastListId ? <Button disabled={busy} style={styles.library} onPress={() => { openPlaylistInTab(lastListId); onOpenLibrary() }}><Text size={13} color={theme['q-accent-text']}>{t('account_lists_view')}</Text></Button> : null}
-        <Button disabled={busy || loading || !selected.size} onPress={() => { void sync() }} style={[styles.submit, { backgroundColor: theme['q-accent'] }]}>
-          {busy ? <ActivityIndicator size="small" color={theme['q-on-accent']} /> : null}<Text size={14} color={theme['q-on-accent']} style={styles.rowTitle}>{t(busy ? 'account_lists_syncing' : 'account_lists_submit', { count: selected.size })}</Text>
+        {lastListId || importedAlbumsReady ? <Button disabled={busy} style={styles.library} onPress={() => {
+          if (lastListId && !isAlbumTab) openPlaylistInTab(lastListId)
+          else setNavActiveId('nav_songlist')
+          onOpenLibrary()
+        }}><Text size={13} color={theme['q-accent-text']}>{t('account_lists_view')}</Text></Button> : null}
+        <Button disabled={busy || activeLoading || !totalSelected} onPress={() => { void sync() }} style={[styles.submit, { backgroundColor: theme['q-accent'] }]}>
+          {busy ? <ActivityIndicator size="small" color={theme['q-on-accent']} /> : null}<Text size={14} color={theme['q-on-accent']} style={styles.rowTitle}>{t(busy ? 'account_lists_syncing' : 'account_lists_submit', { count: totalSelected })}</Text>
         </Button>
       </View>
     </View>
@@ -194,9 +371,11 @@ const styles = StyleSheet.create({
   title: { fontWeight: '700' },
   subtitle: { marginTop: 5, lineHeight: 18 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
-  filters: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 12, gap: 2 },
+  filters: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 12, gap: 4 },
+  filterScroll: { flex: 1, minWidth: 0 },
+  filterChips: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   chip: { minHeight: 40, paddingHorizontal: 12, borderRadius: 20, justifyContent: 'center' },
-  selectAll: { marginLeft: 'auto', minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' },
+  selectAll: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' },
   list: { paddingHorizontal: 16, paddingBottom: 16, flexGrow: 1 },
   row: { flexDirection: 'row', alignItems: 'center', padding: 12, gap: 12, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, marginBottom: 10, overflow: 'hidden' },
   rowTitle: { fontWeight: '600' },

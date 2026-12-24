@@ -113,10 +113,11 @@ const ListItem = memo(({ catalog, item, index, activeId, onPress, onShowMenu, so
 })
 
 
-export default ({ onShowMenu, sorting = false, catalog = false, category, header, actions, onSelect }: {
+export default ({ onShowMenu, sorting = false, catalog = false, category, header, topSection, actions, onSelect }: {
   catalog?: boolean
   category?: string
   header?: React.ReactElement
+  topSection?: React.ReactElement
   actions?: React.ReactElement
   onSelect?: (id: string) => void
   sorting?: boolean
@@ -208,11 +209,12 @@ export default ({ onShowMenu, sorting = false, catalog = false, category, header
       data={data}
       ListHeaderComponent={catalog ? <>
         {header}
+        {topSection}
         {data.length > 0 && <View style={styles.groupHeading}>
           <Text size={13} style={styles.groupCount} color={theme['q-text-secondary']}>{t('library_playlist_count', { count: data.length })}</Text>
           {actions}
         </View>}
-      </> : undefined}
+      </> : topSection}
       ListEmptyComponent={<View style={styles.empty}>
         <View style={[styles.emptyIcon, { backgroundColor: theme['q-surface-tint'] }]}>
           <Icon accessible={false} name="album" rawSize={29} color={theme['q-accent-text']} />
@@ -229,7 +231,7 @@ export default ({ onShowMenu, sorting = false, catalog = false, category, header
       renderItem={renderItem}
       keyExtractor={getkey}
       // extraData={activeIndex}
-      getItemLayout={catalog ? undefined : getItemLayout}
+      getItemLayout={catalog || topSection ? undefined : getItemLayout}
     />
   )
 }

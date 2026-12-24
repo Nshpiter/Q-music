@@ -22,6 +22,8 @@ import ListMenu, { type ListMenuType } from './ListMenu'
 import ListNameEdit, { type ListNameEditType } from './ListNameEdit'
 import List from './List'
 import GroupTabs from './GroupTabs'
+import FavoriteAlbumsSection from './FavoriteAlbumsSection'
+import type { Album } from '@/core/search/albums'
 import ListImportExport, { type ListImportExportType } from './ListImportExport'
 import { handleRemove, handleSync } from './listAction'
 import ListMusicSort, { type ListMusicSortType } from './ListMusicSort'
@@ -31,7 +33,7 @@ import DuplicateMusic, { type DuplicateMusicType } from './DuplicateMusic'
 // 记住歌单页上次选中的分组：切换外观会重建页面树，组件局部状态会被重置回默认分组。
 let lastCategory: string | null = null
 
-export default ({ embedded = false, catalog = false, onSelect }: { embedded?: boolean, catalog?: boolean, onSelect?: (id: string) => void }) => {
+export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum }: { embedded?: boolean, catalog?: boolean, onSelect?: (id: string) => void, onOpenAlbum?: (album: Album) => void }) => {
   const theme = useTheme()
   const t = useI18n()
   const allLists = useMyList()
@@ -121,6 +123,15 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
 
   const catalogHeader = catalog ? (
     <GroupTabs groups={platformGroups} active={activeGroup} onChange={setCategory} onAdd={() => { setSourceSheetVisible(true) }} />
+  ) : undefined
+
+  const favoriteAlbumsSection = onOpenAlbum && !sorting ? (
+    <FavoriteAlbumsSection
+      visible={catalog ? activeGroup == 'all' || activeGroup == 'tx' : embedded}
+      showWhenEmpty={catalog && activeGroup == 'tx'}
+      compact={!catalog}
+      onOpenAlbum={onOpenAlbum}
+    />
   ) : undefined
 
   const groupActions = catalog && (importProvider != null || canSyncGroup || activeGroup == 'local') ? (
@@ -243,7 +254,7 @@ export default ({ embedded = false, catalog = false, onSelect }: { embedded?: bo
       {compactHeader}
       <ExternalImportModal ref={importRef} />
       <PlaylistSyncModal ref={syncRef} />
-      <List header={catalogHeader} actions={groupActions} category={catalog && activeGroup != 'all' ? activeGroup : undefined} catalog={catalog} onSelect={onSelect} sorting={sorting} onShowMenu={(info, position) => listMenuRef.current?.show(info, position)} />
+      <List header={catalogHeader} topSection={favoriteAlbumsSection} actions={groupActions} category={catalog && activeGroup != 'all' ? activeGroup : undefined} catalog={catalog} onSelect={onSelect} sorting={sorting} onShowMenu={(info, position) => listMenuRef.current?.show(info, position)} />
       <ListNameEdit ref={listNameEditRef} />
       <ListMusicSort ref={listMusicSortRef} />
       <DuplicateMusic ref={duplicateMusicRef} />
