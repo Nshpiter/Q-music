@@ -106,8 +106,8 @@ export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = tru
     }
   }
 
-  if (requestOptions?.directOnly) {
-    requestOptions.onRouteFailed?.(localRouteKey)
+  if (musicInfo.offlineOrigin != null || requestOptions?.directOnly) {
+    requestOptions?.onRouteFailed?.(localRouteKey)
     throw new Error('local music file unavailable')
   }
 
@@ -173,6 +173,7 @@ export const getPicUrl = async({ musicInfo, listId, isRefresh, onToggleSource = 
     if (musicInfo.meta.picUrl) return musicInfo.meta.picUrl
   }
 
+  if (musicInfo.offlineOrigin) throw new Error('local artwork unavailable')
   try {
     return await getOnlineOtherSourcePicByLocal(musicInfo).then(({ url }) => {
       return url
@@ -209,6 +210,7 @@ export const getLyricInfo = async({ musicInfo, isRefresh, onToggleSource = () =>
     if (lyricInfo?.lyric) return buildLyricInfo(lyricInfo)
   }
 
+  if (musicInfo.offlineOrigin) throw new Error('local lyrics unavailable')
   try {
     // eslint-disable-next-line @typescript-eslint/promise-function-async
     return await getOnlineOtherSourceLyricByLocal(musicInfo, isRefresh).then(({ lyricInfo, isFromCache }) => {

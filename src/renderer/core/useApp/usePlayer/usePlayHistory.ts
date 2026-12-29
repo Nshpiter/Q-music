@@ -8,7 +8,7 @@ export default () => {
   const record = (failed: boolean) => {
     const current = playMusicInfo.musicInfo
     if (!current || current.id != musicInfo.id) return
-    const track = 'progress' in current ? current.metadata.musicInfo : current
+    const track = 'progress' in current ? current.metadata.musicInfo : current.source == 'local' ? current.offlineOrigin ?? current : current
     const key = `${track.source}:${track.id}`
     if (lastPlay?.key == key && (!lastPlay.failed || failed)) return
     const currentPlay = { key, failed }

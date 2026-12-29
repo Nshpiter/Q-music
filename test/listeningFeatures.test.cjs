@@ -76,6 +76,11 @@ test('切歌、重复失败、暂停恢复与播放后断流不重复计数，�
   events.emit('musicToggled')
   events.emit('playerPlaying')
   assert.deepEqual(calls, [['fail', 'a'], ['ok', 'a'], ['fail', 'b'], ['ok', 'b']])
+  state.playMusicInfo.musicInfo = { ...song('path.mp3', 'local'), offlineOrigin: song('b') }
+  state.musicInfo.id = 'path.mp3'
+  events.emit('musicToggled')
+  events.emit('playerPlaying')
+  assert.deepEqual(calls.at(-1), ['ok', 'b'])
   cleanup()
   assert.equal(events.listenerCount('playbackFailed'), 0)
 })
@@ -92,6 +97,9 @@ test('历史页面按当前筛选项重试，恢复播放后从未播出中消�
   await history.recordFailure(a)
   await history.recordFailure(b)
   const calls = []
+  const downloadList = vue.reactive([])
+  const offlineCalls = []
+  let finishScan
   const dependencies = {
     vue,
     '@common/utils/vueTools': { ...vue, onMounted() {}, onBeforeUnmount() {} },
@@ -99,11 +107,23 @@ test('历史页面按当前筛选项重试，恢复播放后从未播出中消�
     '@common/utils/playHistory': load(utils + 'playHistory.ts'),
     '@common/utils/trackSearch': load(utils + 'trackSearch.ts'),
     '@renderer/core/playHistory': { playHistory: history },
-    '@renderer/core/player/selection': { playFromPage: async(key, tracks, index) => calls.push([key, tracks.length, tracks[index].id]) },
+    '@renderer/core/player/selection': {
+      playFromPage: async(key, tracks, index, continuous) => {
+        calls.push([key, tracks.length, tracks[index].id])
+        if (continuous) offlineCalls.push([key, tracks[index].id])
+      },
+      playAllFromPage: async(key, tracks, continuous) => { if (continuous) offlineCalls.push([key, ...tracks.map(item => item.id)]) },
+    },
+    '@common/constants': { LIST_IDS: { PLAY_LATER: 'later' } },
+    '@renderer/store/player/action': { addTempPlayList: ([item]) => offlineCalls.push([item.listId, item.musicInfo.id, item.isTop]) },
+    '@renderer/store/download/state': { downloadList },
+    '@renderer/store/download/action': { getDownloadList: async() => downloadList },
+    '@renderer/store/setting': { appSetting: {} },
+    '@renderer/core/offlineHistory': { findOfflineTracks: async() => new Promise(resolve => { finishScan = resolve }) },
     '@renderer/store/player/state': { playMusicInfo: { musicInfo: a } },
     '@root/lang': { useI18n: () => key => key },
   }
-  const context = { exports: {}, require: name => dependencies[name] ?? {} }
+  const context = { exports: {}, AbortController, require: name => dependencies[name] ?? {} }
   vm.runInNewContext(ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context)
   const scope = vue.effectScope()
   try {
@@ -119,6 +139,35 @@ test('历史页面按当前筛选项重试，恢复播放后从未播出中消�
     assert.equal(state.isCurrentTrack(state.rows.value[0]), false)
     state.view.value = 'play_history_rank'
     assert.equal(state.rows.value[0].track.id, 'retry-track')
+    await history.record(a, 100)
+    await history.recordFailure(a, Date.now() + 1000)
+    const available = new Map([['wy:a', { ...song('a.mp3', 'local'), offlineOrigin: a }], ['wy:retry-track', { ...song('b.mp3', 'local'), offlineOrigin: b }]])
+    const settle = async() => new Promise(resolve => setImmediate(resolve))
+    state.view.value = 'play_history_offline'
+    await settle()
+    assert.equal(state.loading.value, true)
+    const stale = finishScan
+    state.view.value = 'play_history_recent'
+    await settle()
+    state.view.value = 'play_history_offline'
+    await settle()
+    finishScan(available)
+    await settle()
+    stale(new Map())
+    await settle()
+    assert.deepEqual(plain(state.rows.value.map(row => [row.track.id, row.failedAt])), [['retry-track', null], ['a', null]])
+    await state.playAt('wy:a')
+    await state.playAll()
+    state.menuTrack.value = a
+    await state.handleMenuClick({ action: 'playNext' })
+    await state.handleMenuClick({ action: 'playLater' })
+    assert.deepEqual(offlineCalls, [['play-history-offline', 'a.mp3'], ['play-history-offline', 'b.mp3', 'a.mp3'], ['later', 'a.mp3', true], ['later', 'a.mp3', false]])
+    await state.remove(a)
+    assert.equal(state.rows.value.length, 1)
+    await history.clear()
+    await settle()
+    assert.equal(state.rows.value.length, 0)
+    assert.equal(state.view.value, 'play_history_recent')
   } finally { scope.stop() }
 })
 

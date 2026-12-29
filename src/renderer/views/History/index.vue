@@ -2,7 +2,7 @@
   <section :class="$style.page">
     <div :class="$style.panel">
       <header :class="$style.header">
-        <h2>{{ $t('play_history_title') }} <small>{{ entries.length }}</small></h2>
+        <h2>{{ $t('play_history_title') }} <small>{{ offline ? sortedRows.length : entries.length }}</small></h2>
         <div v-if="entries.length" ref="orderRef" :class="$style.order" role="group" :aria-label="$t('play_history_title')">
           <span
             v-show="orderIndicator.width > 0"
@@ -15,7 +15,8 @@
         <div :class="$style.headerActions">
           <button v-if="entries.length || searching" ref="searchButton" type="button" :class="$style.searchButton" :aria-label="$t('play_history_search')" :title="$t('play_history_search')" :aria-expanded="searching" @click="toggleSearch"><svg-icon name="search-2" /></button>
           <base-btn :class="$style.playAll" :disabled="!rows.length || busy || loading" @click="playAll"><svg-icon name="play" />{{ $t(hasFilter ? 'play_history_play_matches' : 'list__play_all') }}</base-btn>
-          <base-btn v-if="!searching" outline :disabled="!entries.length || busy || loading" @click="clear">{{ $t('play_history_clear') }}</base-btn>
+          <base-btn v-if="!searching && offline" outline :disabled="busy || scanning" @click="refreshOffline">{{ $t('play_history_check_files') }}</base-btn>
+          <base-btn v-else-if="!searching" outline :disabled="!entries.length || busy || loading" @click="clear">{{ $t('play_history_clear') }}</base-btn>
         </div>
       </header>
       <transition
@@ -42,7 +43,7 @@
             <span v-if="isCurrentTrack(item)" class="list-eq" :class="{ [$style.paused]: !isPlay }" aria-hidden="true"><i /><i /><i /></span>
             <span v-else-if="ranked" :class="[$style.rank, { [$style.rankTop]: item.rank <= 3 }]">{{ item.rank }}</span>
             <button type="button" :class="$style.track" :disabled="busy" @click="playAt(item.key)">
-              <TrackArtwork :music="item.track" :class="$style.cover">
+              <TrackArtwork :music="item.playback" :class="$style.cover">
                 <source-icon v-if="item.track.source != 'local'" :source="item.track.source" :size="20" />
                 <svg-icon v-else name="music" />
               </TrackArtwork>
@@ -79,11 +80,14 @@
   </section>
 </template>
 <script setup lang="ts">
-import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from '@common/utils/vueTools'
+import { ref, shallowRef, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from '@common/utils/vueTools'
 import { useRouter } from '@common/utils/vueRouter'
 import { LIST_IDS } from '@common/constants'
 import { clipboardWriteText, openUrl } from '@common/utils/electron'
 import { playHistory } from '@renderer/core/playHistory'
+import { findOfflineTracks } from '@renderer/core/offlineHistory'
+import { getDownloadList } from '@renderer/store/download/action'
+import { downloadList } from '@renderer/store/download/state'
 import { historyRows, historyTime, historyViews, type HistoryView, type HistoryEntry } from '@common/utils/playHistory'
 import { matchesTrackSearch, trackSearchTerms } from '@common/utils/trackSearch'
 import { playFromPage, playAllFromPage } from '@renderer/core/player/selection'
@@ -106,7 +110,35 @@ const listItemHeight = computed(() => Math.max(50, Math.ceil((isFullscreen.value
 const entries = ref(playHistory.snapshot().entries)
 const view = ref<HistoryView>('play_history_recent')
 const ranked = computed(() => view.value == 'play_history_rank')
-type HistoryRow = HistoryEntry<LX.Music.MusicInfo> & { key: string, rank: number }
+const offline = computed(() => view.value == 'play_history_offline')
+const isShowItemMenu = ref(false)
+const offlineTracks = shallowRef(new Map<string, LX.Music.MusicInfoLocal>())
+const scanning = ref(false)
+const scanRevision = ref(0)
+const refreshOffline = () => { if (offline.value) scanRevision.value++ }
+watch([
+  offline, entries, scanRevision,
+  () => offline.value ? downloadList.filter(task => task.isComplate && task.status == 'completed') : null,
+  () => offline.value && appSetting['download.savePath'],
+], async(_, __, onCleanup) => {
+  if (!offline.value || !entries.value.length) {
+    scanning.value = false
+    offlineTracks.value = new Map()
+    return
+  }
+  const controller = new AbortController()
+  onCleanup(() => { controller.abort() })
+  scanning.value = true
+  try {
+    const tasks = await getDownloadList().catch(() => [])
+    if (controller.signal.aborted) return
+    const tracks = await findOfflineTracks(playHistory.snapshot().entries, tasks, appSetting['player.playQuality'], controller.signal)
+    if (!controller.signal.aborted) offlineTracks.value = tracks
+  } finally {
+    if (!controller.signal.aborted) scanning.value = false
+  }
+})
+type HistoryRow = HistoryEntry<LX.Music.MusicInfo> & { key: string, rank: number, playback: LX.Music.MusicInfo }
 const searching = ref(false)
 const query = ref('')
 const searchButton = ref<HTMLButtonElement | null>(null)
@@ -133,7 +165,7 @@ const orderReady = ref(false)
 const isCurrentTrack = ({ track, failedAt }: HistoryRow) => {
   if (failedAt != null) return false
   const current = playMusicInfo.musicInfo
-  const song = current && ('progress' in current ? current.metadata.musicInfo : current)
+  const song = current && ('progress' in current ? current.metadata.musicInfo : current.source == 'local' ? current.offlineOrigin ?? current : current)
   return song?.id == track.id && song?.source == track.source
 }
 const updateOrderIndicator = () => {
@@ -150,20 +182,31 @@ watch([view, () => entries.value.length], () => {
 }, { flush: 'post' })
 const sortedRows = computed<HistoryRow[]>(() => {
   const list = historyRows(entries.value, view.value)
-  return list.map((entry, index) => ({ ...entry, key: `${entry.track.source}:${entry.track.id}`, rank: index + 1 }))
+  const result: HistoryRow[] = []
+  const seen = new Set<string>()
+  for (const entry of list) {
+    const key = `${entry.track.source}:${entry.track.id}`
+    const playback = offline.value ? offlineTracks.value.get(key) : entry.track
+    if (!playback || (offline.value && seen.has(playback.id))) continue
+    if (offline.value) seen.add(playback.id)
+    result.push({ ...entry, key, rank: result.length + 1, playback })
+  }
+  return result
 })
 const terms = computed(() => trackSearchTerms(query.value))
 const hasFilter = computed(() => terms.value.length > 0)
 const rows = computed(() => hasFilter.value ? sortedRows.value.filter(row => matchesTrackSearch(row.track, terms.value)) : sortedRows.value)
 watch(query, () => { if (searching.value) listRef.value?.scrollTo(0) }, { flush: 'post' })
-watch(view, () => { previousScroll = 0 })
+watch(view, () => { previousScroll = 0; isShowItemMenu.value = false })
 const error = ref('')
 const busy = ref(false)
-const loading = ref(!entries.value.length)
+const loadingHistory = ref(!entries.value.length)
+const loading = computed(() => loadingHistory.value || (offline.value && scanning.value && !sortedRows.value.length))
 const emptyLabel = computed(() => {
   if (loading.value) return 'list__loading'
   if (hasFilter.value) return 'play_history_no_matches'
   if (!entries.value.length) return 'play_history_empty'
+  if (offline.value) return 'play_history_offline_empty'
   if (view.value == 'play_history_rediscover') return 'play_history_rediscover_empty'
   return ranked.value ? 'play_history_rank_empty' : 'play_history_unplayed_empty'
 })
@@ -172,15 +215,17 @@ let resizeObserver: ResizeObserver | undefined
 let readyFrame = 0
 onBeforeUnmount(() => {
   unsubscribe()
+  window.removeEventListener('focus', refreshOffline)
   resizeObserver?.disconnect()
   window.cancelAnimationFrame(readyFrame)
 })
 const load = async() => {
-  loading.value = true
+  loadingHistory.value = true
   error.value = ''
-  try { await playHistory.load() } catch { error.value = t('play_history_failed') } finally { loading.value = false }
+  try { await playHistory.load() } catch { error.value = t('play_history_failed') } finally { loadingHistory.value = false }
 }
 onMounted(() => {
+  window.addEventListener('focus', refreshOffline)
   void load()
   updateOrderIndicator()
   readyFrame = window.requestAnimationFrame(() => { orderReady.value = true })
@@ -203,14 +248,13 @@ const run = async(action: () => Promise<void>) => {
 const playAt = async(key: string) => run(async() => {
   const list = rows.value
   const index = list.findIndex(row => row.key == key)
-  if (index >= 0) await playFromPage('play-history', list.map(item => item.track), index)
+  if (index >= 0) await playFromPage(offline.value ? 'play-history-offline' : 'play-history', list.map(item => item.playback), index, offline.value)
 })
-const playAll = async() => run(async() => playAllFromPage('play-history', rows.value.map(item => item.track)))
+const playAll = async() => run(async() => playAllFromPage(offline.value ? 'play-history-offline' : 'play-history', rows.value.map(item => item.playback), offline.value))
 const remove = async(track: LX.Music.MusicInfo) => run(async() => playHistory.remove(track))
 const clear = async() => run(async() => { if (await dialog.confirm({ message: t('play_history_clear_confirm') })) await playHistory.clear() })
 const isShowListAdd = ref(false)
 const selectedAddMusicInfo = ref<LX.Music.MusicInfo | null>(null)
-const isShowItemMenu = ref(false)
 const menuTrack = ref<LX.Music.MusicInfo | null>(null)
 const menuLocation = reactive({ x: 0, y: 0 })
 const menuTrackKey = computed(() => isShowItemMenu.value && menuTrack.value ? `${menuTrack.value.source}:${menuTrack.value.id}` : '')
@@ -257,11 +301,11 @@ const handleMenuClick = async(action: { action?: string } | null) => {
       await playAt(`${track.source}:${track.id}`)
       break
     case 'playNext':
-      addTempPlayList([{ listId: LIST_IDS.PLAY_LATER, musicInfo: track, isTop: true }])
+    case 'playLater': {
+      const musicInfo = offline.value ? offlineTracks.value.get(`${track.source}:${track.id}`) : track
+      if (musicInfo) addTempPlayList([{ listId: LIST_IDS.PLAY_LATER, musicInfo, isTop: action.action == 'playNext' }])
       break
-    case 'playLater':
-      addTempPlayList([{ listId: LIST_IDS.PLAY_LATER, musicInfo: track }])
-      break
+    }
     case 'addTo':
       selectedAddMusicInfo.value = track
       void nextTick(() => { isShowListAdd.value = true })

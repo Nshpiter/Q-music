@@ -1,8 +1,12 @@
 {
-  "version": "0.4.54",
-  "commit": "f2eb088b0509a912d0ef468181add3bdfc8ccb37",
-  "desc": "# Q-music 0.4.54\n\n- 长歌单右侧新增字母索引，滑动就能按歌名首字母找歌，中文按拼音分组。按返回键可恢复原顺序。[#71](https://github.com/Nshpiter/Q-music/issues/71)\n- 封面和沉浸模式背景加载失败后会自动重试，不用退出重进。[#70](https://github.com/Nshpiter/Q-music/issues/70)\n- 修复了快速切歌时，上一首的歌词或报错偶尔出现在新歌上的问题。",
+  "version": "0.4.55",
+  "commit": "36b13f05cfebeefdd3fd40caeb4dca64cab527ee",
+  "desc": "# Q-music 0.4.55\n\n- 「播放历史 → 可离线」会列出最近听过的本地歌曲、已下载歌曲和能匹配到原曲的完整播放缓存。想长期保留的歌，建议在清理缓存前先下载。[#81](https://github.com/Nshpiter/Q-music/issues/81)\n- 从「账号导入」勾选 QQ 音乐收藏专辑后，可以在歌单页查看和刷新。移出专辑只影响本地，不会取消 QQ 音乐里的收藏。感谢 [@yuctrlv](https://github.com/yuctrlv) 的贡献。[#77](https://github.com/Nshpiter/Q-music/pull/77)\n- 经典和沉浸播放页都能点歌名、歌手或专辑名直接搜索。合唱曲目可选歌手，搜索沿用你上次选择的平台。[#78](https://github.com/Nshpiter/Q-music/issues/78)\n- 下载失败时会提示具体原因，重试会重新获取地址。高音质取不到地址时，可以只给这首歌换成标准音质重试，不改变默认设置。[#80](https://github.com/Nshpiter/Q-music/issues/80)\n- 在歌单里按歌名、歌手或专辑搜索，点歌后可以继续浏览结果，也能回到原歌单定位这首歌。[#79](https://github.com/Nshpiter/Q-music/issues/79)\n- 修复网易云部分歌单加载失败的问题。同步时如果返回的曲目资料不完整，会保留上次的歌单。[#72](https://github.com/Nshpiter/Q-music/issues/72)\n- 改善车机等横屏设备填写 WebDAV 密钥时的输入体验，修复收起键盘后内容可能被旧值覆盖的问题。[#76](https://github.com/Nshpiter/Q-music/issues/76)\n- 在设置里搜「混音」或「同时播放」，可以直接找到其他应用播放声音时的自动暂停开关。[#74](https://github.com/Nshpiter/Q-music/issues/74)\n- 减少播放记录上报后的后台计时器唤醒次数。本次没有更换 FLAC 解码器。[#75](https://github.com/Nshpiter/Q-music/issues/75)",
   "history": [
+    {
+      "version": "0.4.54",
+      "desc": "# Q-music 0.4.54\n\n- 长歌单右侧新增字母索引，滑动就能按歌名首字母找歌，中文按拼音分组。按返回键可恢复原顺序。[#71](https://github.com/Nshpiter/Q-music/issues/71)\n- 封面和沉浸模式背景加载失败后会自动重试，不用退出重进。[#70](https://github.com/Nshpiter/Q-music/issues/70)\n- 修复了快速切歌时，上一首的歌词或报错偶尔出现在新歌上的问题。"
+    },
     {
       "version": "0.4.53",
       "desc": "# Q-music 0.4.53\n\n- 播放历史新增「未播出」。没能播出来的歌可以在这里重试，不计入听歌排行。成功播放后会自动从这里移走。\n- 「久未听」会挑出至少 30 天没听的歌，优先显示以前常听的，最多 30 首。\n- 音质面板会显示实际播放线路，以及获取地址和首次缓冲分别花了多久。\n- 修复了快速切歌后立即暂停，有时无法继续播放的问题。切到没有读取权限的本地歌曲时，上一首也会停下来。\n- 下载页面会保留意外中断的任务，可以一次重试所有失败的下载。\n- 调整了收藏、音质和下载面板。刷新歌单后，如果原先选中的歌单已不可用，会提示重新选择，不会改存到「我喜欢」。"

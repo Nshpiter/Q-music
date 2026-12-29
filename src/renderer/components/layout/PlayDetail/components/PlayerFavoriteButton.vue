@@ -3,7 +3,7 @@
     <button type="button" class="q-player-tool" :class="{ [$style.loved]: loved }" :aria-label="$t('favorite_button_hint')" :aria-pressed="loved" :aria-busy="busy" :disabled="!currentMusicInfo || busy" @click.stop="toggle" @contextmenu.stop.prevent="showMenu" @keydown.shift.f10.stop.prevent="showMenu" @keydown.context-menu.stop.prevent="showMenu">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19.5s-8.5-5.1-8.5-10.1A4.8 4.8 0 0 1 12 6.5a4.8 4.8 0 0 1 8.5 2.9c0 5-8.5 10.1-8.5 10.1Z" /></svg>
     </button>
-    <button type="button" :class="$style.menuButton" :aria-label="$t('favorite_choose_playlist')" :aria-expanded="menuVisible" aria-haspopup="dialog" :disabled="!currentMusicInfo" @click.stop="showMenu" @keydown.down.stop.prevent="showMenu">
+    <button type="button" :class="$style.menuButton" :aria-label="$t('favorite_choose_playlist')" :title="$t('favorite_choose_playlist')" :aria-expanded="listsVisible" aria-haspopup="dialog" :disabled="!currentMusicInfo || busy" @click.stop="openPicker" @keydown.down.stop.prevent="openPicker">
       <svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1h8L5 5z" /></svg>
     </button>
   </div>
@@ -67,6 +67,12 @@ const showMenu = event => {
 const showLists = () => {
   closeMenu()
   listsVisible.value = true
+}
+const openPicker = event => {
+  if (!currentMusicInfo.value || menu.value?.busy) return
+  trigger = event.currentTarget
+  selectedMusicInfo.value = currentMusicInfo.value
+  showLists()
 }
 const handleListUpdate = ids => { if (ids.includes(getFavoriteListId())) void refresh() }
 watch([() => currentMusicInfo.value?.source, () => currentMusicInfo.value?.id, () => appSetting['list.favoriteTargetId']], () => { loved.value = false; void refresh() }, { immediate: true })

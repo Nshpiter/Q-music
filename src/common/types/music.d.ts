@@ -48,6 +48,8 @@ declare namespace LX {
 
     interface MusicInfoLocal extends MusicInfoBase<'local'> {
       meta: MusicInfoMeta_local
+      /** 离线播放队列保留原曲身份，写回播放历史时不另建一首本地歌曲。 */
+      offlineOrigin?: MusicInfo
     }
 
     interface MusicInfo_online_common extends MusicInfoBase<'kw' | 'wy' | 'bi'> {

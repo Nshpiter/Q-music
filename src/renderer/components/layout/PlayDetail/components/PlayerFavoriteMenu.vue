@@ -7,7 +7,6 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
         </button>
       </header>
-      <QQFavoriteTarget :music-info="musicInfo" compact :disabled="localBusy" @busy="cloudBusy = $event" />
       <h3 :class="$style.label">{{ $t('favorite_local_section') }}</h3>
       <button type="button" :class="[$style.local, { [$style.localLoved]: localFavorite }]" :disabled="busy || localFavorite == null" @click="toggleLocal">
         <span :class="$style.heartTile" aria-hidden="true">
@@ -21,6 +20,7 @@
         <span>{{ $t('player_favorite_more') }}</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
       </button>
+      <QQFavoriteTarget :music-info="musicInfo" compact :disabled="localBusy" @busy="cloudBusy = $event" />
     </section>
   </teleport>
 </template>

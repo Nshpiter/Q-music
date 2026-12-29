@@ -160,6 +160,7 @@ test('音频解析器没有抛错但未识别到音频时，不把损坏文件�
   let metadata = { common: {}, format: { tagTypes: [], hasAudio: true } }
   const music = load('src/renderer/utils/music.ts', {
     '@common/utils/nodejs': { checkPath: async() => true, extname: path.extname, basename: path.basename },
+    '@common/utils/localMusicFiles': folderUtils,
     '@common/utils/common': { formatPlayTime: seconds => `${seconds}` },
     '@common/utils/lyricUtils/kg': {},
     'music-metadata': { parseFile: async() => metadata },
@@ -170,6 +171,63 @@ test('音频解析器没有抛错但未识别到音频时，不把损坏文件�
   assert.equal(valid.name, 'Tagged title')
   assert.equal(valid.singer, 'Artist')
   assert.equal(valid.meta.albumName, 'Album')
+})
+
+test('可离线按平台和版本匹配下载，兼容新路径，排除未播出、损坏路径及临时地址；文件消失后不走网络', async() => {
+  const dir = path.resolve('fixtures/offline')
+  const file = name => path.join(dir, name)
+  const files = new Map([['local.mp3', 55], ['empty.mp3', 0], ['partial.mp3', 33], ['other.mp3', 44], ['hi.flac', 66], ['lo.mp3', 11]])
+  const checked = []
+  const music = load('src/renderer/utils/music.ts', {
+    '@common/utils/nodejs': {
+      extname: path.extname, joinPath: path.join,
+      getFileStats: async target => {
+        checked.push(target)
+        const size = files.get(path.basename(target))
+        return size == null ? null : { size, isFile: () => true }
+      },
+    },
+    '@common/utils/localMusicFiles': folderUtils,
+    '@common/utils/common': {}, '@common/utils/lyricUtils/kg': {},
+    'node:fs/promises': { constants: fs.constants, access: async() => {} },
+  })
+  const { findOfflineTracks } = load('src/renderer/core/offlineHistory.ts', {
+    '@renderer/store/download/utils': { buildSavePath: () => dir },
+    '@renderer/utils/music': music,
+  })
+  const entry = (id, source = 'local', playCount = 1) => ({
+    track: { id, source, name: 'title', singer: 'artist', meta: { songId: id, filePath: file(id) } }, playedAt: 10, playCount,
+  })
+  const entries = [entry('local.mp3'), entry('missing.mp3'), entry('empty.mp3'), entry('other.mp3', 'local', 0), entry('same', 'wy'), entry('same', 'tx'), entry('same', 'kg')]
+  const task = (name, source, quality) => ({
+    status: 'completed', isComplate: true,
+    metadata: { filePath: file('old.mp3'), fileName: name, quality, musicInfo: { id: 'alt-id', source, meta: { songId: 'same' } } },
+  })
+  const tasks = [task('lo.mp3', 'tx', '128k'), task('hi.flac', 'tx', 'flac'), { ...task('partial.mp3', 'kg', '128k'), status: 'pause' }]
+  const controller = new AbortController()
+  const available = await findOfflineTracks(entries, tasks, 'flac', controller.signal)
+  assert.deepEqual([...available.keys()].sort(), ['local:local.mp3', 'tx:same'])
+  assert.equal(checked.includes(file('other.mp3')), false)
+  assert.equal(checked.includes(file('partial.mp3')), false)
+  assert.equal(await music.isOfflineFile('https://example.org/local.mp3'), false)
+  assert.equal(await music.isOfflineFile('//server/share/local.mp3'), false)
+  const track = available.get('tx:same')
+  assert.equal(track.source, 'local')
+  assert.equal(track.id, file('hi.flac'))
+  assert.equal(track.offlineOrigin, entries[5].track)
+  const local = load('src/renderer/core/music/local.ts', {
+    '@renderer/utils/musicRequest': { getPlaybackFilePath: async lookup => lookup() },
+    '@common/utils/common': { encodePath: value => 'file:' + value },
+    '@renderer/store/list/action': {}, '@renderer/utils/ipc': {}, '@renderer/utils/music': music,
+    '@renderer/utils/message': {}, '@renderer/store/setting': {},
+    './utils': { getOnlineOtherSourceMusicUrlByLocal: () => assert.fail('offline queue requested a remote URL') },
+  })
+  assert.equal(await local.getMusicUrl({ musicInfo: track }), 'file:' + file('hi.flac'))
+  files.delete('hi.flac')
+  await assert.rejects(local.getMusicUrl({ musicInfo: track }), /local music file unavailable/)
+  await assert.rejects(local.getMusicUrl({ musicInfo: track, isRefresh: true }), /local music file unavailable/)
+  controller.abort()
+  assert.equal((await findOfflineTracks(entries, tasks, 'flac', controller.signal)).size, 0)
 })
 
 function downloadFixture({ list = [], get, save, receive }) {

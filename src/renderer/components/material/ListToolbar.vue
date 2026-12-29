@@ -5,6 +5,7 @@
       {{ $t(selecting ? 'list__selected_count' : pageOnly ? 'list__page_count' : 'list__count', { count: selecting ? selectedCount : count }) }}
     </span>
     <div :class="$style.actions">
+      <slot name="actions" />
       <button v-if="showPlay && !selecting" type="button" :class="$style.primary" :disabled="!count" @click="$emit('play')">
         <svg-icon name="play-outline" />{{ $t('list__play_all') }}
       </button>

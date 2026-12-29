@@ -34,6 +34,34 @@ function favoriteMenu(getMusicAccountPlaylists, syncQQFavorites = async() => ({ 
 }
 
 const target = { id: 'dir:9', name: '歌单 A', accountId: 'user', kind: 'created' }
+test('PC 收藏优先列出指定本地歌单，仍需显式选择，不改变原列表和移动顺序', async () => {
+  const vue = require('vue')
+  const modal = fs.readFileSync(path.join(root, 'src/renderer/components/common/ListAddModal.vue'), 'utf8')
+  const script = require('@vue/compiler-sfc').parse(modal).descriptor.script.content
+  const userLists = vue.reactive([{ id: 'imported', source: 'wy' }, { id: 'custom' }, { id: 'other' }])
+  const writes = []
+  const modules = {
+    '@common/utils/vueTools': vue,
+    '@renderer/store/list/state': { defaultList: { id: 'default' }, loveList: { id: 'love' }, userLists },
+    '@renderer/core/localFavorite': { getFavoriteListId: () => 'custom' },
+    '@renderer/utils/compositions/useKeyDown': { default: () => vue.ref(false) },
+    '@renderer/store/list/action': { getMusicExistListIds: async () => ['love'], addListMusics: async id => writes.push(id) },
+    '@root/lang': { useI18n: () => text => text },
+  }
+  const context = { exports: {}, require: id => modules[id] ?? {} }
+  vm.runInNewContext(ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, context)
+  const open = isMove => context.exports.default.setup({ show: true, musicInfo: { id: 'song' }, isMove, excludeListId: [] }, { emit() {} })
+  const menu = open(false)
+  await vue.nextTick()
+  assert.equal(menu.lists.value.map(list => list.id).join(','), 'custom,default,love,other,imported')
+  assert.deepEqual(userLists.map(list => list.id), ['imported', 'custom', 'other'])
+  await menu.handleSelect('love')
+  assert.deepEqual(writes, [])
+  await menu.handleSelect('other')
+  assert.deepEqual(writes, ['other'])
+  assert.equal(open(true).lists.value.map(list => list.id).join(','), 'default,love,imported,custom,other')
+})
+
 test('刷新后保留仍可用的手选歌单；已删除或换号时不提交旧 id，也不默认为我喜欢', async() => {
   for (const replacement of [[], [{ ...target, accountId: 'other' }]]) {
     let playlists = [target]

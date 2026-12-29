@@ -1,5 +1,5 @@
 <template>
-  <div :class="[$style.list, $style.listColumns, { [$style.selecting]: isSelectionMode }]">
+  <div :class="[$style.list, $style.listColumns, { [$style.selecting]: isSelectionMode, [$style.searching]: isShowSearchBar }]">
     <div v-if="route.query.from == 'cloud-library'" :class="$style.cloudReturnBar">
       <button type="button" :class="$style.cloudBack" @click="returnToCloud">
         <svg-icon name="angle-right-solid" />
@@ -13,6 +13,11 @@
       @select="startSelection" @invert="invertSelection" @play="handlePlayAll" @select-all="handleSelectAllData" @clear="removeAllSelect"
       @add="handleShowMusicAddModal(0)" @download="handleShowDownloadModal(0)"
     >
+      <template #actions>
+        <button ref="searchButton" type="button" :title="$t('list__search_in_list')" :aria-label="$t('list__search_in_list')" @click="handleShowSearchBar()">
+          <svg-icon name="search-2" />
+        </button>
+      </template>
       <template #selected-actions><button type="button" @click="handleSaveAudition">{{ $t('queue_save_audition') }}</button></template>
       <template #heading><span v-if="currentPlaylist" :class="$style.playlistHeading"><PlaylistIdentity :list="currentPlaylist" :name="['default', 'love'].includes(currentPlaylist.id) ? $t(currentPlaylist.name) : currentPlaylist.name" /></span><button v-if="listId != 'default' && list.length" type="button" style="border: 0; background: transparent; color: var(--color-primary); padding: 8px; border-radius: 10px; cursor: pointer;" @click="handleSaveAudition">{{ $t('queue_save_audition') }}</button></template>
     </material-list-toolbar>
@@ -81,7 +86,11 @@
     />
     <common-download-modal v-model:show="isShowDownload" :music-info="selectedDownloadMusicInfo" teleport="#view" :list-id="listId" />
     <common-download-multiple-modal v-model:show="isShowDownloadMultiple" :list="selectedList" teleport="#view" :list-id="listId" @confirm="removeAllSelect" />
-    <search-list :list="list" :visible="isShowSearchBar" @action="handleMusicSearchAction" />
+    <search-list
+      v-if="isShowSearchBar" ref="searchPanel" v-model:text="searchText" :class="$style.searchPanel"
+      :list="list" :item-height="listItemHeight" :is-current-music="isCurrentMusic"
+      @action="handleMusicSearchAction" @close="hideSearch"
+    />
     <music-sort-modal v-model:show="isShowMusicSortModal" :music-info="selectedSortMusicInfo" :selected-num="selectedNum" @confirm="sortMusic" />
     <music-toggle-modal v-model:show="isShowMusicToggleModal" :music-info="selectedToggleMusicInfo" @toggle="toggleSource" />
     <base-menu v-model="isShowItemMenu" :menus="menus" :xy="menuLocation" item-name="name" @menu-click="handleMenuClick" />
@@ -143,6 +152,7 @@ export default {
     let scrollIndex = null
     let isAnimation = false
     const handleRestoreScroll = (_scrollIndex, _isAnimation) => {
+      if (_scrollIndex != null) isShowSearchBar.value = false
       scrollIndex = _scrollIndex
       isAnimation = _isAnimation
       if (isAnimation) void restoreScroll(scrollIndex, isAnimation)
@@ -258,9 +268,15 @@ export default {
 
     const {
       isShowSearchBar,
-      searchList,
+      searchButton,
+      searchPanel,
+      searchText,
+      handleShowSearchBar,
+      hideSearch,
       handleMusicSearchAction,
     } = useSearch({
+      props,
+      list,
       setSelectedIndex,
       handlePlayMusic,
       listRef,
@@ -378,7 +394,11 @@ export default {
       scrollToTop,
 
       isShowSearchBar,
-      searchList,
+      searchButton,
+      searchPanel,
+      searchText,
+      handleShowSearchBar,
+      hideSearch,
       handleMusicSearchAction,
 
       list,
@@ -406,6 +426,9 @@ export default {
 
 .list {
   --track-list-inset: 18px;
+  position: relative;
+  // 保留原列表的尺寸和滚动位置，退出搜索时无需重新定位。
+  &.searching > :not(.searchPanel) { visibility: hidden; }
   overflow: hidden;
   height: 100%;
   flex: auto;

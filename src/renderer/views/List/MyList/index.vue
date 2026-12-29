@@ -9,26 +9,7 @@
           </svg>
         </button>
       </div>
-      <button type="button" :class="[$style.listsAdd, $style.importBtn]" @click="isShowLocalMusicModal = true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
-        <span>{{ $t('local_import_title') }}</span>
-      </button>
-      <div :class="$style.headerBtns">
-        <button type="button" :class="[$style.listsAdd, $style.importBtn]" :aria-label="$t('playlist_import_modal__title')" :title="$t('playlist_import_modal__title')" @click="isShowExternalImportModal = true">
-          <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 425.2 425.2" space="preserve">
-            <use xlink:href="#icon-download-2" />
-          </svg>
-          <span>{{ $t('playlist_import_modal__entry') }}</span>
-        </button>
-        <button type="button" :class="[$style.listsAdd, $style.importBtn]" :aria-label="$t('list_update_modal__title')" :title="$t('list_update_modal__title')" @click="isShowListUpdateModal = true">
-          <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" style="transform: rotate(45deg);" height="70%" viewBox="0 0 24 24" space="preserve">
-            <use xlink:href="#icon-refresh" />
-          </svg>
-          <span>{{ $t('list_sync_entry') }}</span>
-        </button>
-      </div>
     </div>
-    <button type="button" :class="$style.cloudLink" @click="importProvider = 'bi'; isShowExternalImportModal = true">{{ $t('bilibili_favorite_add') }}</button>
     <ul ref="dom_lists_list" class="scroll" :class="[$style.listsContent, { [$style.sortable]: isDragging }]">
       <li
         class="default-list" :class="[$style.listsItem, {[$style.active]: defaultList.id == listId}, {[$style.clicked]: rightClickItemIndex == -2}, {[$style.fetching]: fetchingListStatus[defaultList.id]}]"
@@ -75,6 +56,29 @@
         </li>
       </transition>
     </ul>
+    <details :class="$style.tools">
+      <summary>
+        <svg-icon name="refresh" />
+        <span>{{ $t('playlist_import_modal__title') }}</span>
+        <svg-icon name="angle-right-solid" :class="$style.chevron" />
+      </summary>
+      <div :class="$style.headerBtns">
+        <button type="button" :class="[$style.listsAdd, $style.importBtn]" :title="$t('playlist_import_modal__title')" @click="isShowExternalImportModal = true">
+          <svg-icon name="download-2" viewBox="0 0 425.2 425.2" />
+          <span>{{ $t('playlist_import_modal__entry') }}</span>
+        </button>
+        <button type="button" :class="[$style.listsAdd, $style.importBtn]" :aria-label="$t('list_update_modal__title')" :title="$t('list_update_modal__title')" @click="isShowListUpdateModal = true">
+          <svg-icon name="refresh" />
+          <span>{{ $t('list_sync_entry') }}</span>
+        </button>
+        <button type="button" :class="[$style.listsAdd, $style.importBtn, $style.fullRow]" @click="isShowLocalMusicModal = true">
+          <span>{{ $t('local_import_title') }}</span>
+        </button>
+        <button type="button" :class="[$style.listsAdd, $style.importBtn, $style.fullRow]" @click="importProvider = 'bi'; isShowExternalImportModal = true">
+          <span>{{ $t('bilibili_favorite_add') }}</span>
+        </button>
+      </div>
+    </details>
     <button :class="$style.cloudLink" aria-label="云端曲库" @click="openCloudLibrary">
       <svg-icon name="share" />
       <span>云端曲库</span>
@@ -346,7 +350,30 @@ export default {
   font-weight: 750;
   .mixin-ellipsis-1();
 }
+.tools {
+  flex: none;
+  border-top: 1px solid var(--q-panel-border);
+  padding: 6px 8px 0;
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 10px;
+    min-height: 36px;
+    font-size: 12px;
+    color: var(--color-font);
+    border-radius: 8px;
+    cursor: pointer;
+    &:hover, &:focus-visible { background-color: var(--color-primary-background-hover); }
+    svg { width: 16px; height: 16px; flex: none; }
+    span { flex: 1; }
+    .chevron { width: 13px; height: 13px; opacity: .6; transform: rotate(-90deg); }
+  }
+  &[open] .chevron { transform: rotate(90deg); }
+}
+.fullRow { grid-column: 1 / -1; }
 .headerBtns {
+  margin-top: 4px;
   flex: none;
   min-width: 0;
   display: grid;

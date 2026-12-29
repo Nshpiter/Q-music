@@ -6,7 +6,7 @@
 import { weapi, linuxapi } from './utils/crypto'
 import { httpFetch } from '../../request'
 import { formatPlayTime, sizeFormate, dateFormat, formatPlayCount } from '../../index'
-import musicDetailApi from './musicDetail'
+import musicDetailApi, { indexPrivileges } from './musicDetail'
 import { eapiRequest } from './utils/index'
 import { formatSingerName } from '../utils'
 
@@ -126,15 +126,15 @@ export default {
     }
   },
   filterListDetail({ playlist: { tracks }, privileges }) {
-    // console.log(tracks, privileges)
+    const byId = indexPrivileges(privileges)
     const list = []
-    tracks.forEach((item, index) => {
+    tracks.forEach(item => {
+      if (item?.id == null) return
+      const privilege = byId.get(String(item.id))
+      if (!privilege) return
       const types = []
       const _types = {}
       let size
-      let privilege = privileges[index]
-      if (privilege?.id !== item.id) privilege = privileges.find(p => p.id === item.id)
-      if (!privilege) return
 
       if (privilege.maxBrLevel == 'hires') {
         size = item.hr ? sizeFormate(item.hr.size) : null

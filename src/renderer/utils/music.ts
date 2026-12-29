@@ -2,6 +2,9 @@ import { checkPath, joinPath, extname, basename, readFile, getFileStats } from '
 import { formatPlayTime } from '@common/utils/common'
 import { decodeKrc } from '@common/utils/lyricUtils/kg'
 import { type IAudioMetadata } from 'music-metadata'
+import { access, constants } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import { localAudioExtensions } from '@common/utils/localMusicFiles'
 
 export const checkDownloadFileAvailable = async(musicInfo: LX.Download.ListItem, savePath: string): Promise<boolean> => {
   return musicInfo.isComplate && !/\.ape$/.test(musicInfo.metadata.fileName) &&
@@ -25,17 +28,25 @@ export const checkMusicFileAvailable = async(musicInfo: LX.Music.MusicInfo | LX.
   } else return true
 }
 
-export const getDownloadFilePath = async(musicInfo: LX.Download.ListItem, savePath: string): Promise<string> => {
+export const isOfflineFile = async(path: string): Promise<boolean> => {
+  if (!path || !isAbsolute(path) || /^[\\/]{2}/.test(path) || !localAudioExtensions.includes(extname(path).slice(1).toLowerCase())) return false
+  const stats = await getFileStats(path)
+  if (!stats?.isFile() || !stats.size) return false
+  return access(path, constants.R_OK).then(() => true, () => false)
+}
+
+export const getDownloadFilePath = async(musicInfo: LX.Download.ListItem, savePath: string, available = checkPath): Promise<string> => {
   if (musicInfo.isComplate && !/\.ape$/.test(musicInfo.metadata.fileName)) {
-    if (await checkPath(musicInfo.metadata.filePath)) return musicInfo.metadata.filePath
+    if (await available(musicInfo.metadata.filePath)) return musicInfo.metadata.filePath
     const path = joinPath(savePath, musicInfo.metadata.fileName)
-    if (await checkPath(path)) return path
+    if (await available(path)) return path
   }
   return ''
 }
 
 export const getLocalFilePath = async(musicInfo: LX.Music.MusicInfoLocal): Promise<string> => {
-  return (await checkPath(musicInfo.meta.filePath)) ? musicInfo.meta.filePath : ''
+  const available = musicInfo.offlineOrigin ? isOfflineFile : checkPath
+  return (await available(musicInfo.meta.filePath)) ? musicInfo.meta.filePath : ''
 }
 
 

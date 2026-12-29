@@ -321,9 +321,10 @@ const sdkUtils = { formatPlayTime: seconds => String(seconds), sizeFormate: size
 const realQQ = load("src/renderer/utils/musicSdk/tx/songList.js", {
   "../../request": {}, "../../index": sdkUtils, "../utils": { formatSingerName: singers => singers.map(s => s.name).join("、") },
 }).default
-const realWY = load("src/renderer/utils/musicSdk/wy/musicDetail.js", {
+const wyDetail = load("src/renderer/utils/musicSdk/wy/musicDetail.js", {
   "../../request": {}, "./utils/crypto": {}, "../../index": sdkUtils,
-}).default
+})
+const realWY = wyDetail.default
 function realImport(result) {
   let anonymousCalls = 0
   const api = load("src/renderer/views/List/MyList/importPlaylist.ts", {
@@ -354,6 +355,15 @@ test("网易云按歌单顺序匹配详情与权限，缺曲或缺权限拒绝�
   const tracks = [1, 2].map(id => ({ id, name: `歌${id}`, dt: 180000, ar: [], al: {} }))
   const result = { status: "available", ids: ["2", "1"], tracks, privileges: [{ id: 2, maxbr: 0 }, { id: 1, maxbr: 0 }] }
   assert.deepEqual(plain((await realImport(result).read("wy")).map(s => s.meta.songId)), [2, 1])
+  const mixed = { ...result, privileges: [null, { id: '2', maxbr: 320000 }, { id: '1', maxbr: 128000 }] }
+  assert.deepEqual(plain((await realImport(mixed).read('wy')).map(s => s.meta.songId)), [2, 1])
+  const publicPlaylist = load('src/renderer/utils/musicSdk/wy/songList.js', {
+    '../../request': {}, '../../index': sdkUtils, './utils/crypto': {}, './utils/index': {},
+    '../utils': { formatSingerName: () => '' }, './musicDetail': wyDetail,
+  }).default
+  const publicSongs = publicPlaylist.filterListDetail({ playlist: { tracks }, privileges: mixed.privileges })
+  assert.deepEqual(plain(publicSongs.map(s => [s.songmid, s.types.length])), [[1, 1], [2, 2]])
+  await assert.rejects(realImport({ ...mixed, privileges: [null, { id: '1' }] }).read('wy'), /playlist_incomplete/)
   await assert.rejects(realImport({ ...result, tracks: [tracks[0]] }).read("wy"), /playlist_incomplete/)
   await assert.rejects(realImport({ ...result, privileges: [] }).read("wy"), /playlist_incomplete/)
   for (const provider of ["tx", "wy", "kg"]) {

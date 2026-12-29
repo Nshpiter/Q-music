@@ -2,10 +2,10 @@
   <material-modal :heading="$t(isMove ? 'list_add__title_first_move' : 'favorite_picker_title')" max-height="min(640px, calc(100% - 48px))" :show="show" :bg-close="bgClose && !busy && !creating" :close-btn="!busy && !creating" :teleport="teleport == '#view' ? '#root' : teleport" width="620px" max-width="calc(100% - 32px)" min-width="0" @close="handleClose">
     <main class="scroll" :class="$style.main">
       <header :class="$style.header"><p><strong :title="currentMusicInfo.name">{{ currentMusicInfo.name }}</strong><span :title="currentMusicInfo.singer">{{ currentMusicInfo.singer }}</span></p></header>
-      <QQFavoriteTarget v-if="show && !isMove && currentMusicInfo.id" :music-info="currentMusicInfo" :disabled="busy || creating" @busy="busy = $event; cloudBusy = $event" />
       <div :class="$style.localHeading"><h3>{{ $t('favorite_local_section') }}</h3><p>{{ $t(isMove ? 'favorite_move_hint' : 'favorite_local_hint') }}</p></div>
       <ListTargetPicker :class="$style.localPicker" :lists="lists" :active="show" :disabled="busy" :show-status="!cloudBusy" @select="handleSelect" @creating="creating = $event" />
       <p v-if="error" :class="$style.error" role="alert">{{ error }}</p>
+      <QQFavoriteTarget v-if="show && !isMove && currentMusicInfo.id" :music-info="currentMusicInfo" :disabled="busy || creating" @busy="busy = $event; cloudBusy = $event" />
     </main>
   </material-modal>
 </template>
@@ -14,6 +14,7 @@
 import { watch, ref } from '@common/utils/vueTools'
 import { defaultList, loveList, userLists } from '@renderer/store/list/state'
 import { addListMusics, moveListMusics, getMusicExistListIds } from '@renderer/store/list/action'
+import { getFavoriteListId } from '@renderer/core/localFavorite'
 import useKeyDown from '@renderer/utils/compositions/useKeyDown'
 import { useI18n } from '@root/lang'
 import ListTargetPicker from './ListTargetPicker.vue'
@@ -47,11 +48,16 @@ export default {
     const getList = () => {
       const id = ++requestId
       const musicId = currentMusicInfo.value.id
+      const preferredId = getFavoriteListId()
       lists.value = [
         { ...defaultList, name: t(defaultList.name) },
         { ...loveList, name: t(loveList.name) },
         ...userLists,
       ].filter(list => !props.excludeListId.includes(list.id)).map(list => ({ ...list, isExist: addedListIds.has(list.id) }))
+      if (!props.isMove) {
+        const priority = list => list.id == preferredId ? 0 : list.source ? 2 : 1
+        lists.value.sort((a, b) => priority(a) - priority(b))
+      }
       void getMusicExistListIds(musicId).then(ids => {
         if (id != requestId || !props.show || currentMusicInfo.value.id != musicId) return
         for (const list of lists.value) list.isExist = ids.includes(list.id) || addedListIds.has(list.id)
@@ -100,7 +106,7 @@ export default {
 
 <style lang="less" module>
 .main { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.main .localPicker { min-height: 90px; }
+.main .localPicker { flex: 1 0 auto; min-height: 90px; max-height: 280px; }
 .header { flex: none; margin: 0 20px 16px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgb(from var(--color-font) r g b / .07); background: rgb(from var(--color-font) r g b / .032); }
 .header p { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .header p strong { font-weight: 620; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
