@@ -1,26 +1,32 @@
 import { setNavActiveId } from '@/core/common'
 import { setActiveList } from '@/core/list'
 
-type Listener = (listId: string) => void
+type LibraryTarget = { type: 'playlist', listId: string } | { type: 'favoriteAlbums' }
+type Listener = (target: LibraryTarget) => void
 
-let pendingListId: string | null = null
+let pending: LibraryTarget | null = null
 const listeners = new Set<Listener>()
 
-export const openPlaylistInTab = (listId: string) => {
-  pendingListId = listId
-  setActiveList(listId)
+const openInTab = (target: LibraryTarget) => {
+  pending = target
+  if (target.type == 'playlist') setActiveList(target.listId)
   setNavActiveId('nav_songlist')
-  for (const listener of listeners) listener(listId)
+  if (pending && listeners.size) {
+    pending = null
+    for (const listener of listeners) listener(target)
+  }
 }
 
-export const consumePendingPlaylistId = (): string | null => {
-  const id = pendingListId
-  pendingListId = null
-  return id
-}
+export const openPlaylistInTab = (listId: string) => { openInTab({ type: 'playlist', listId }) }
+export const openFavoriteAlbumsInTab = () => { openInTab({ type: 'favoriteAlbums' }) }
 
-export const subscribeOpenPlaylist = (listener: Listener) => {
+export const subscribeOpenLibrary = (listener: Listener) => {
   listeners.add(listener)
+  if (pending) {
+    const target = pending
+    pending = null
+    listener(target)
+  }
   return () => {
     listeners.delete(listener)
   }

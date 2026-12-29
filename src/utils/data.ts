@@ -1,4 +1,4 @@
-import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple, saveUserApiData } from '@/plugins/storage'
+import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple, saveUserApiData, writeAtomicData } from '@/plugins/storage'
 import { DEFAULT_SETTING, LIST_IDS, NAV_MENUS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
 import { throttle } from './common'
 import { normalizeUserApiUrl, parseUserApiScriptMeta, validateUserApiScriptSyntax } from './userApiImport'
@@ -15,6 +15,7 @@ const userListKey = storageDataPrefix.userList
 const viewPrevStateKey = storageDataPrefix.viewPrevState
 const listScrollPositionKey = storageDataPrefix.listScrollPosition
 const listUpdateInfoKey = storageDataPrefix.listUpdateInfo
+const accountFavoriteAlbumsKey = storageDataPrefix.accountFavoriteAlbums
 const ignoreVersionKey = storageDataPrefix.ignoreVersion
 const ignoreVersionFailTipTimeKey = storageDataPrefix.ignoreVersionFailTipTimeKey
 const searchSettingKey = storageDataPrefix.searchSetting
@@ -646,4 +647,54 @@ export const setUserApiAllowShowUpdateAlert = async(id: string, enable: boolean)
   if (!targetApi) return
   targetApi.allowShowUpdateAlert = enable
   await saveData(userApiPrefix, userApis)
+}
+
+export interface PersistedFavoriteAlbum {
+  key: string
+  provider: 'tx'
+  accountId: string
+  albumId: string
+  name: string
+  singer: string
+  pic: string
+  count: number
+  date: string
+}
+
+export interface PersistedFavoriteAlbumBucket {
+  provider: 'tx'
+  accountId: string
+  updatedAt: number
+  albums: PersistedFavoriteAlbum[]
+}
+
+export type PersistedFavoriteAlbumStore = Record<string, PersistedFavoriteAlbumBucket>
+
+let pendingFavoriteAlbumsWrite = Promise.resolve()
+
+const getAccountFavoriteAlbumsStore = async(): Promise<PersistedFavoriteAlbumStore> => {
+  const raw = await getData<PersistedFavoriteAlbumStore>(accountFavoriteAlbumsKey)
+  if (raw == null) return {}
+  if (typeof raw != 'object' || Array.isArray(raw)) throw new Error('invalid_album_store')
+  return raw
+}
+
+export const getAccountFavoriteAlbumsBucket = async(bucketKey: string) => {
+  await pendingFavoriteAlbumsWrite
+  return (await getAccountFavoriteAlbumsStore())[bucketKey]
+}
+
+// 同一账号的刷新、导入、移出也必须基于队列内最新的集合计算，不能只串行写入。
+export const updateAccountFavoriteAlbumsBucket = async(
+  bucketKey: string,
+  update: (bucket?: PersistedFavoriteAlbumBucket) => PersistedFavoriteAlbumBucket,
+): Promise<PersistedFavoriteAlbumBucket> => {
+  const task = pendingFavoriteAlbumsWrite.then(async() => {
+    const current = await getAccountFavoriteAlbumsStore()
+    const bucket = update(current[bucketKey])
+    await writeAtomicData([[accountFavoriteAlbumsKey, { ...current, [bucketKey]: bucket }]])
+    return bucket
+  })
+  pendingFavoriteAlbumsWrite = task.then(() => undefined, () => undefined)
+  return task
 }

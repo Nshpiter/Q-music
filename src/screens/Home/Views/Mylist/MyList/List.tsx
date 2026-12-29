@@ -113,10 +113,13 @@ const ListItem = memo(({ catalog, item, index, activeId, onPress, onShowMenu, so
 })
 
 
-export default ({ onShowMenu, sorting = false, catalog = false, category, header, actions, onSelect }: {
+export default ({ onShowMenu, sorting = false, catalog = false, category, header, topSection, focusAlbums, showActiveList = true, actions, onSelect }: {
   catalog?: boolean
   category?: string
   header?: React.ReactElement
+  topSection?: React.ReactElement
+  focusAlbums?: number
+  showActiveList?: boolean
   actions?: React.ReactElement
   onSelect?: (id: string) => void
   sorting?: boolean
@@ -132,7 +135,8 @@ export default ({ onShowMenu, sorting = false, catalog = false, category, header
     if (item.id == LIST_IDS.LOVE) return category == 'love'
     return (getPlaylistSource(item) ?? 'local') == category
   }) : visibleList
-  const activeListId = useActiveListId()
+  const selectedId = useActiveListId()
+  const activeListId = showActiveList ? selectedId : ''
   const t = useI18n()
   const [moving, setMoving] = useState(false)
   const movingRef = useRef(false)
@@ -171,11 +175,17 @@ export default ({ onShowMenu, sorting = false, catalog = false, category, header
   }
 
   useEffect(() => {
+    if (focusAlbums) {
+      const frame = requestAnimationFrame(() => { flatListRef.current?.scrollToOffset({ offset: 0, animated: false }) })
+      return () => { cancelAnimationFrame(frame) }
+    }
     if (catalog) return
+    let cancelled = false
     void getListPosition(LIST_SCROLL_POSITION_KEY).then((offset) => {
-      flatListRef.current?.scrollToOffset({ offset, animated: false })
+      if (!cancelled) flatListRef.current?.scrollToOffset({ offset, animated: false })
     })
-  }, [catalog])
+    return () => { cancelled = true }
+  }, [catalog, focusAlbums])
 
   const renderItem: FlatListType['renderItem'] = ({ item, index }) => {
     const originalIndex = allList.indexOf(item)
@@ -208,11 +218,12 @@ export default ({ onShowMenu, sorting = false, catalog = false, category, header
       data={data}
       ListHeaderComponent={catalog ? <>
         {header}
+        {topSection}
         {data.length > 0 && <View style={styles.groupHeading}>
           <Text size={13} style={styles.groupCount} color={theme['q-text-secondary']}>{t('library_playlist_count', { count: data.length })}</Text>
           {actions}
         </View>}
-      </> : undefined}
+      </> : topSection}
       ListEmptyComponent={<View style={styles.empty}>
         <View style={[styles.emptyIcon, { backgroundColor: theme['q-surface-tint'] }]}>
           <Icon accessible={false} name="album" rawSize={29} color={theme['q-accent-text']} />
@@ -229,7 +240,7 @@ export default ({ onShowMenu, sorting = false, catalog = false, category, header
       renderItem={renderItem}
       keyExtractor={getkey}
       // extraData={activeIndex}
-      getItemLayout={catalog ? undefined : getItemLayout}
+      getItemLayout={catalog || topSection ? undefined : getItemLayout}
     />
   )
 }
