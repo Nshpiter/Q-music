@@ -1,8 +1,8 @@
 import type { Album } from '@/core/search/albums'
 import { getQQFavoriteAlbumsCatalog } from '@/utils/qqAccountCatalog'
 import {
-  getAccountFavoriteAlbumsStore,
-  saveAccountFavoriteAlbumsBucket,
+  getAccountFavoriteAlbumsBucket,
+  updateAccountFavoriteAlbumsBucket,
   type PersistedFavoriteAlbum,
   type PersistedFavoriteAlbumBucket,
 } from '@/utils/data'
@@ -32,7 +32,6 @@ type Row = Record<string, any>
 const PAGE_SIZE = 100
 const AUTO_REFRESH_INTERVAL = 10 * 60 * 1000
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-const more = (value: unknown) => value === true || value === 1 || value === '1'
 
 export const favoriteAlbumBucketKey = (provider: FavoriteAlbumProvider, accountId: string) => `${provider}:${accountId}`
 export const favoriteAlbumKey = (provider: FavoriteAlbumProvider, accountId: string, albumId: string) => `${provider}:${accountId}:${albumId}`
@@ -99,29 +98,29 @@ const readQQFavoriteAlbumsWebPage = async(session: PlaylistSession, offset: numb
   checkCode(result.code, 0)
   const data = result.data
   if (data?.totalalbum == null) fail()
-  const total = Number(data.totalalbum)
-  const rows: Row[] | undefined = data.albumlist ?? (total === 0 ? [] : undefined)
-  if (!Array.isArray(rows) || !Number.isSafeInteger(total) || total < 0) return fail()
-  const next = offset + rows.length
-  if (next > total || (!rows.length && next < total)) fail('incomplete')
-  const hasMore = data.has_more == null ? next < total : more(data.has_more)
-  if (hasMore != (next < total)) fail('incomplete')
-  return { v_list: rows, total, hasmore: hasMore }
+  return { v_list: data.albumlist, total: data.totalalbum, hasmore: data.hasmore ?? data.has_more }
 }
 
 export const getQQFavoriteAlbums = async(session: PlaylistSession, signal?: AbortSignal): Promise<AccountFavoriteAlbum[]> => {
   if (session.provider != 'tx') fail('unavailable')
   const accountId = getQQSyncIdentity(session.cookies)
+  const checkSession = async() => {
+    if (signal?.aborted) fail('cancelled')
+    await assertPlaylistSession(session)
+    if (signal?.aborted) fail('cancelled')
+  }
   const catalog = await getQQFavoriteAlbumsCatalog(
     session.encryptedUin,
     async(name, module, method, param) => {
-      if (signal?.aborted) fail('cancelled')
+      await checkSession()
       return (await qqRequest(session, { [name]: { module, method, param } }, signal))[name].data
     },
-    async offset => readQQFavoriteAlbumsWebPage(session, offset, signal),
+    async offset => {
+      await checkSession()
+      return readQQFavoriteAlbumsWebPage(session, offset, signal)
+    },
   )
-  await assertPlaylistSession(session)
-  if (signal?.aborted) fail('cancelled')
+  await checkSession()
   return sanitizeBucketAlbums('tx', accountId, catalog.map(album => ({
     key: favoriteAlbumKey('tx', accountId, album.albumId),
     provider: 'tx' as const,
@@ -180,18 +179,24 @@ export const favoriteAlbumsErrorKey = (code?: string) => {
   return 'favorite_albums_failed'
 }
 
-const loadPersistedBucket = async(accountId: string): Promise<{ albums: AccountFavoriteAlbum[], updatedAt: number }> => {
-  try {
-    const store = await getAccountFavoriteAlbumsStore()
-    const bucket = store[favoriteAlbumBucketKey('tx', accountId)]
-    if (!bucket || bucket.provider != 'tx' || bucket.accountId != accountId) return { albums: [], updatedAt: 0 }
-    return {
-      albums: sanitizeBucketAlbums('tx', accountId, bucket.albums),
-      updatedAt: Number.isFinite(bucket.updatedAt) ? bucket.updatedAt : 0,
-    }
-  } catch {
-    return { albums: [], updatedAt: 0 }
+const parseBucket = (accountId: string, bucket?: AccountFavoriteAlbumBucket) => {
+  if (!bucket) return { albums: [], updatedAt: 0 }
+  if (bucket.provider != 'tx' || bucket.accountId != accountId || !Array.isArray(bucket.albums)) throw new Error('invalid_album_store')
+  return {
+    albums: sanitizeBucketAlbums('tx', accountId, bucket.albums),
+    updatedAt: Number.isFinite(bucket.updatedAt) ? bucket.updatedAt : 0,
   }
+}
+
+const updateBucket = async(accountId: string, update: (albums: AccountFavoriteAlbum[]) => AccountFavoriteAlbum[]) => {
+  const generation = accountGeneration
+  const bucket = await updateAccountFavoriteAlbumsBucket(favoriteAlbumBucketKey('tx', accountId), current => {
+    if (generation != accountGeneration || state.accountId != accountId) fail('account_changed')
+    return { provider: 'tx', accountId, albums: update(parseBucket(accountId, current).albums), updatedAt: Date.now() }
+  })
+  if (generation != accountGeneration || state.accountId != accountId) fail('account_changed')
+  lastAttemptByAccount.set(accountId, bucket.updatedAt)
+  return bucket
 }
 
 export const hydrateQQFavoriteAlbums = async(): Promise<QQFavoriteAlbumsState> => {
@@ -202,35 +207,32 @@ export const hydrateQQFavoriteAlbums = async(): Promise<QQFavoriteAlbumsState> =
     if (seq != hydrateSeq) return state
     if (!isQQLoginCookieValid(cookies)) {
       if (state.connected || state.accountId) accountGeneration++
-      publish({
-        connected: false,
-        accountId: '',
-        albums: [],
-        updatedAt: 0,
-        loading: false,
-        error: '',
-        errorCode: undefined,
-        needsLogin: false,
-        hydrated: true,
-      })
+      inFlight = null
+      publish({ ...initialState(), hydrated: true })
       return state
     }
     const accountId = getQQSyncIdentity(cookies)
     const switched = !state.connected || state.accountId != accountId
-    if (switched) accountGeneration++
-    const persisted = await loadPersistedBucket(accountId)
-    if (seq != hydrateSeq) return state
+    if (switched) {
+      accountGeneration++
+      inFlight = null
+      publish({ ...initialState(), connected: true, accountId })
+    }
+    // 等待存储期间有新写入时，不能再发布读取到的旧快照。
+    const previousAlbums = state.albums
+    const persisted = parseBucket(accountId, await getAccountFavoriteAlbumsBucket(favoriteAlbumBucketKey('tx', accountId)))
+    if (seq != hydrateSeq || state.albums != previousAlbums) return state
     publish({
       connected: true,
       accountId,
       albums: persisted.albums,
       updatedAt: persisted.updatedAt,
-      ...(switched ? { loading: inFlight?.accountId == accountId, error: '', errorCode: undefined, needsLogin: false } : {}),
+      ...(state.error == 'storage' ? { error: '' } : {}),
       hydrated: true,
     })
     return state
   } catch {
-    if (seq == hydrateSeq) publish({ hydrated: true })
+    if (seq == hydrateSeq) publish({ hydrated: true, error: 'storage', errorCode: undefined, needsLogin: false })
     return state
   }
 }
@@ -239,21 +241,12 @@ export const refreshQQFavoriteAlbums = async(options: { force?: boolean, signal?
   ensureAccountSubscription()
   const { force = false, signal } = options
   const hydrated = await hydrateQQFavoriteAlbums()
-  if (!hydrated.connected || !hydrated.accountId) {
-    if (force) {
-      publish({
-        loading: false,
-        error: 'login_required',
-        errorCode: undefined,
-        needsLogin: true,
-      })
-    }
-    return []
-  }
+  if (!hydrated.connected || !hydrated.accountId || hydrated.error == 'storage') return []
 
   const accountId = hydrated.accountId
   // 严格按用户在「官方音乐账号 → 收藏专辑」勾选导入的集合刷新，不自动拉入未勾选的专辑。
   if (!hydrated.albums.length) {
+    if (hydrated.error) publish({ error: '', errorCode: undefined, needsLogin: false })
     return []
   }
   if (!force) {
@@ -280,67 +273,32 @@ export const refreshQQFavoriteAlbums = async(options: { force?: boolean, signal?
       const session = await openPlaylistSession('tx', signal)
       if (getQQSyncIdentity(session.cookies) != accountId) fail('account_changed')
       const remoteAlbums = await getQQFavoriteAlbums(session, signal)
-      await assertPlaylistSession(session)
       if (signal?.aborted) fail('cancelled')
-      const persisted = await loadPersistedBucket(accountId)
+      if (generation != accountGeneration || state.accountId != accountId) return []
       const remoteByKey = new Map(remoteAlbums.map(item => [item.key, item]))
       // 仅更新已导入专辑的最新元数据（名称/歌手/封面/曲目数），绝不把未勾选或已移出的专辑加回本地。
-      const albums = persisted.albums.map(item => remoteByKey.get(item.key) ?? item)
-      const updatedAt = Date.now()
-      const bucket: AccountFavoriteAlbumBucket = {
-        provider: 'tx',
-        accountId,
-        updatedAt,
-        albums,
-      }
-      await saveAccountFavoriteAlbumsBucket(favoriteAlbumBucketKey('tx', accountId), bucket)
-      if (generation == accountGeneration && state.accountId == accountId) {
-        publish({
-          connected: true,
-          accountId,
-          albums,
-          updatedAt,
-          loading: false,
-          error: '',
-          errorCode: undefined,
-          needsLogin: false,
-          hydrated: true,
-        })
-      }
+      const { albums, updatedAt } = await updateBucket(accountId, current => current.map(item => remoteByKey.get(item.key) ?? item))
+      if (generation != accountGeneration || state.accountId != accountId) return []
+      publish({ albums, updatedAt, loading: false, error: '', errorCode: undefined, needsLogin: false })
       return albums
     } catch (reason) {
+      if (generation != accountGeneration || state.accountId != accountId) return []
       const code = reason instanceof Error ? reason.message : 'unavailable'
       const platformCode = reason instanceof Error && 'platformCode' in reason && typeof reason.platformCode == 'number' && Number.isFinite(reason.platformCode)
         ? reason.platformCode
         : undefined
       if (code == 'cancelled' || signal?.aborted) {
-        if (generation == accountGeneration && state.accountId == accountId) {
-          publish({ loading: false })
-        }
+        publish({ loading: false })
         return state.albums
       }
       if (code == 'account_changed') {
-        // 切换账号后切换到新账号分桶，不将旧账号数据混给新账号，也不删除旧账号的持久化缓存。
+        // 旧请求不能把已切换或重新登录的账号标为失效。
+        publish({ loading: false })
         await hydrateQQFavoriteAlbums()
-        if (state.connected) {
-          publish({
-            loading: false,
-            error: 'account_changed',
-            errorCode: platformCode,
-            needsLogin: true,
-          })
-        }
-        return state.albums
+        return []
       }
-      if (generation == accountGeneration && state.accountId == accountId) {
-        // 网络异常或登录失效时保留上次成功读取的数据，不误清空收藏。
-        publish({
-          loading: false,
-          error: code,
-          errorCode: platformCode,
-          needsLogin: code == 'login_required',
-        })
-      }
+      // 网络异常或登录失效时保留上次成功读取的数据，不误清空收藏。
+      publish({ loading: false, error: code, errorCode: platformCode, needsLogin: code == 'login_required' })
       return state.albums
     }
   })()
@@ -360,30 +318,25 @@ export const importQQFavoriteAlbums = async(
 ): Promise<{ count: number, total: number }> => {
   ensureAccountSubscription()
   if (session.provider != 'tx') fail('unavailable')
-  await assertPlaylistSession(session)
   const accountId = getQQSyncIdentity(session.cookies)
+  if (state.accountId != accountId) await hydrateQQFavoriteAlbums()
+  const generation = accountGeneration
+  await assertPlaylistSession(session)
+  if (generation != accountGeneration || state.accountId != accountId) fail('account_changed')
+  if (albums.some(album => album.accountId && album.accountId != accountId)) fail('account_changed')
   const incoming = sanitizeBucketAlbums('tx', accountId, albums)
   if (!incoming.length) return { count: 0, total: state.accountId == accountId ? state.albums.length : 0 }
-  const persisted = await loadPersistedBucket(accountId)
-  const merged = new Map(persisted.albums.map(item => [item.key, item]))
-  for (const item of incoming) merged.set(item.key, item)
-  const nextAlbums = [...merged.values()]
-  const updatedAt = Date.now()
-  const bucket: AccountFavoriteAlbumBucket = {
-    provider: 'tx',
-    accountId,
-    updatedAt,
-    albums: nextAlbums,
-  }
-  await saveAccountFavoriteAlbumsBucket(favoriteAlbumBucketKey('tx', accountId), bucket)
-  lastAttemptByAccount.set(accountId, updatedAt)
-  if (!state.connected || state.accountId == accountId) {
+  const { albums: nextAlbums, updatedAt } = await updateBucket(accountId, current => {
+    const merged = new Map(current.map(item => [item.key, item]))
+    for (const item of incoming) merged.set(item.key, item)
+    return [...merged.values()]
+  })
+  if (generation == accountGeneration && state.accountId == accountId) {
     publish({
       connected: true,
       accountId,
       albums: nextAlbums,
       updatedAt,
-      loading: false,
       error: '',
       errorCode: undefined,
       needsLogin: false,
@@ -399,19 +352,15 @@ export const removeQQFavoriteAlbum = async(
 ): Promise<{ removed: boolean, total: number }> => {
   ensureAccountSubscription()
   if (target.provider != 'tx' || !target.accountId || !target.albumId) return { removed: false, total: state.albums.length }
+  const cookies = await getProviderCookies('tx')
+  if (!isQQLoginCookieValid(cookies) || getQQSyncIdentity(cookies) != target.accountId) fail('account_changed')
   const key = favoriteAlbumKey(target.provider, target.accountId, target.albumId)
-  const persisted = await loadPersistedBucket(target.accountId)
-  const nextAlbums = persisted.albums.filter(item => item.key != key)
-  const removed = nextAlbums.length != persisted.albums.length
-  const updatedAt = Date.now()
-  const bucket: AccountFavoriteAlbumBucket = {
-    provider: 'tx',
-    accountId: target.accountId,
-    updatedAt,
-    albums: nextAlbums,
-  }
-  await saveAccountFavoriteAlbumsBucket(favoriteAlbumBucketKey('tx', target.accountId), bucket)
-  lastAttemptByAccount.set(target.accountId, updatedAt)
+  let removed = false
+  const { albums: nextAlbums, updatedAt } = await updateBucket(target.accountId, current => {
+    const next = current.filter(item => item.key != key)
+    removed = next.length != current.length
+    return next
+  })
   if (state.accountId == target.accountId) {
     publish({
       albums: nextAlbums,
@@ -426,6 +375,9 @@ const ensureAccountSubscription = () => {
   accountSubscribed = true
   subscribeMusicAccountChange(provider => {
     if (provider && provider != 'tx') return
+    accountGeneration++
+    inFlight = null
+    publish(initialState())
     void hydrateQQFavoriteAlbums()
   })
 }

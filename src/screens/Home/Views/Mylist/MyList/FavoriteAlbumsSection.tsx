@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useSyncExternalStore } from 'react'
 import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native'
 import Button from '@/components/common/Button'
 import Image from '@/components/common/Image'
@@ -7,10 +7,8 @@ import { Icon } from '@/components/common/Icon'
 import SourceLogo from '@/components/SourceLogo'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
-import type { Album } from '@/core/search/albums'
 import commonState from '@/store/common/state'
 import { pushMusicAccountScreen } from '@/navigation/navigation'
-import { logoutMusicAccount } from '@/core/musicAccount'
 import {
   favoriteAlbumsErrorKey,
   getQQFavoriteAlbumsState,
@@ -18,14 +16,14 @@ import {
   refreshQQFavoriteAlbums,
   removeQQFavoriteAlbum,
   subscribeQQFavoriteAlbums,
-  toBrowseAlbum,
   type AccountFavoriteAlbum,
 } from '@/core/musicAccount/favoriteAlbums'
 import { confirmDialog, toast } from '@/utils/tools'
 
-const AlbumCard = memo(({ item, compact, onPress, onLongPress }: {
+const AlbumCard = memo(({ item, compact, active, onPress, onLongPress }: {
   item: AccountFavoriteAlbum
   compact: boolean
+  active: boolean
   onPress: (album: AccountFavoriteAlbum) => void
   onLongPress: (album: AccountFavoriteAlbum) => void
 }) => {
@@ -36,31 +34,32 @@ const AlbumCard = memo(({ item, compact, onPress, onLongPress }: {
       pressScale={0.97}
       accessibilityRole="button"
       accessibilityLabel={[item.name, item.singer].filter(Boolean).join('，')}
+      accessibilityState={{ selected: active }}
       onPress={() => { onPress(item) }}
       onLongPress={() => { onLongPress(item) }}
-      style={[styles.card, { width: coverSize + 8 }]}
+      style={[styles.card, { width: coverSize + 8, backgroundColor: active ? theme['q-surface-tint'] : 'transparent' }]}
     >
       <View style={[styles.coverWrap, { width: coverSize, height: coverSize, borderColor: theme['q-outline'], backgroundColor: theme['q-surface-tint'] }]}>
         <Image url={item.pic} style={styles.cover} />
       </View>
       <View style={styles.meta}>
-        <Text size={12.5} numberOfLines={1} color={theme['q-text-primary']} style={styles.albumName}>{item.name}</Text>
+        <Text size={12.5} numberOfLines={1} color={theme[active ? 'q-accent-text' : 'q-text-primary']} style={styles.albumName}>{item.name}</Text>
         {item.singer ? <Text size={11} numberOfLines={1} color={theme['q-text-secondary']} style={styles.singer}>{item.singer}</Text> : null}
       </View>
     </Button>
   )
 })
 
-export default ({ visible, showWhenEmpty = false, compact = false, onOpenAlbum }: {
+export default ({ visible, showWhenEmpty = false, compact = false, activeAlbumKey, onOpenAlbum }: {
   visible: boolean
   showWhenEmpty?: boolean
   compact?: boolean
-  onOpenAlbum: (album: Album) => void
+  activeAlbumKey?: string
+  onOpenAlbum: (album: AccountFavoriteAlbum) => void
 }) => {
   const theme = useTheme()
   const t = useI18n()
   const state = useSyncExternalStore(subscribeQQFavoriteAlbums, getQQFavoriteAlbumsState)
-  const [relogging, setRelogging] = useState(false)
 
   useEffect(() => {
     if (!visible) return
@@ -71,10 +70,6 @@ export default ({ visible, showWhenEmpty = false, compact = false, onOpenAlbum }
   const handleRefresh = useCallback(() => {
     void refreshQQFavoriteAlbums({ force: true })
   }, [])
-
-  const handleOpenAlbum = useCallback((record: AccountFavoriteAlbum) => {
-    onOpenAlbum(toBrowseAlbum(record))
-  }, [onOpenAlbum])
 
   const handleRemoveAlbum = useCallback(async(record: AccountFavoriteAlbum) => {
     const confirmed = await confirmDialog({
@@ -89,18 +84,9 @@ export default ({ visible, showWhenEmpty = false, compact = false, onOpenAlbum }
     }
   }, [t])
 
-  const handleRelogin = useCallback(async() => {
-    if (relogging || !commonState.componentIds.home) return
-    setRelogging(true)
-    try {
-      await logoutMusicAccount('tx')
-      pushMusicAccountScreen(commonState.componentIds.home, 'tx')
-    } catch {
-      toast(t('favorite_albums_login_expired'))
-    } finally {
-      setRelogging(false)
-    }
-  }, [relogging, t])
+  const handleRelogin = useCallback(() => {
+    if (commonState.componentIds.home) pushMusicAccountScreen(commonState.componentIds.home, 'tx')
+  }, [])
 
   if (!visible) return null
   if (!state.connected && state.albums.length == 0) return null
@@ -124,7 +110,7 @@ export default ({ visible, showWhenEmpty = false, compact = false, onOpenAlbum }
         </View>
         {state.albums.length > 0 ? (
           <Button
-            disabled={state.loading || relogging}
+            disabled={state.loading}
             accessibilityLabel={t('favorite_albums_refresh')}
             onPress={handleRefresh}
             style={[styles.refreshBtn, { backgroundColor: theme['q-surface-tint'] }]}
@@ -142,11 +128,11 @@ export default ({ visible, showWhenEmpty = false, compact = false, onOpenAlbum }
             {errorMessage}
           </Text>
           <View style={styles.errorActions}>
-            <Button disabled={state.loading || relogging} onPress={handleRefresh} style={styles.inlineBtn}>
+            <Button disabled={state.loading} onPress={handleRefresh} style={styles.inlineBtn}>
               <Text size={12} color={theme['q-accent-text']} style={styles.inlineBtnText}>{t('list_retry')}</Text>
             </Button>
             {state.needsLogin ? (
-              <Button disabled={state.loading || relogging} onPress={() => { void handleRelogin() }} style={styles.inlineBtn}>
+              <Button disabled={state.loading} onPress={handleRelogin} style={styles.inlineBtn}>
                 <Text size={12} color={theme['q-accent-text']} style={styles.inlineBtnText}>{t('list_sync_relogin')}</Text>
               </Button>
             ) : null}
@@ -159,9 +145,10 @@ export default ({ visible, showWhenEmpty = false, compact = false, onOpenAlbum }
           horizontal
           showsHorizontalScrollIndicator={false}
           data={state.albums}
+          extraData={activeAlbumKey}
           keyExtractor={item => item.key}
           contentContainerStyle={[styles.rail, compact && styles.compactRail]}
-          renderItem={({ item }) => <AlbumCard item={item} compact={compact} onPress={handleOpenAlbum} onLongPress={record => { void handleRemoveAlbum(record) }} />}
+          renderItem={({ item }) => <AlbumCard item={item} compact={compact} active={activeAlbumKey == item.key} onPress={onOpenAlbum} onLongPress={handleRemoveAlbum} />}
         />
       ) : state.loading ? (
         <View style={[styles.placeholder, compact && styles.compactPlaceholder]}>

@@ -1322,6 +1322,8 @@
   "account_lists_albums": "收藏專輯",
   "account_lists_albums_loading": "正在讀取收藏專輯…",
   "account_lists_albums_empty": "還沒有找到收藏專輯，可重新整理後重試。",
+  "account_lists_albums_view": "檢視專輯",
+  "account_lists_albums_unavailable": "無法讀取收藏專輯，請查看下方提示。",
   "account_lists_albums_result": "已匯入 {count} 張收藏專輯。",
   "favorite_albums_remove": "移出收藏專輯",
   "favorite_albums_remove_confirm": "確認從本機移出收藏專輯「{name}」？不會取消你在 QQ 音樂上的收藏。",

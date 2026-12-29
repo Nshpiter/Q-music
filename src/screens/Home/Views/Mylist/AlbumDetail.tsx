@@ -1,10 +1,9 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { StyleSheet, View } from 'react-native'
 import Image from '@/components/common/Image'
 import IconButton from '@/components/common/IconButton'
 import Text from '@/components/common/Text'
 import RelatedList from '@/screens/Home/Views/Search/RelatedList'
-import type { Album } from '@/core/search/albums'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { BorderWidths } from '@/theme'
@@ -14,24 +13,26 @@ import {
   getQQFavoriteAlbumsState,
   removeQQFavoriteAlbum,
   subscribeQQFavoriteAlbums,
+  toBrowseAlbum,
+  type AccountFavoriteAlbum,
 } from '@/core/musicAccount/favoriteAlbums'
 import { confirmDialog, toast } from '@/utils/tools'
 
-export default ({ album, onBack }: { album: Album, onBack?: () => void }) => {
+export default ({ record, onBack }: { record: AccountFavoriteAlbum, onBack: () => void }) => {
   const theme = useTheme()
   const t = useI18n()
   const favoriteState = useSyncExternalStore(subscribeQQFavoriteAlbums, getQQFavoriteAlbumsState)
-  const savedRecord = favoriteState.connected
-    ? favoriteState.albums.find(item => item.provider == album.source && item.albumId == album.id)
-    : undefined
+  const savedRecord = favoriteState.albums.find(item => item.key == record.key)
+  const album = useMemo(() => toBrowseAlbum(savedRecord ?? record), [record, savedRecord])
+  const sameAccount = favoriteState.accountId == record.accountId
+  useEffect(() => {
+    if (favoriteState.hydrated && (!sameAccount || !savedRecord)) onBack()
+  }, [favoriteState.hydrated, sameAccount, savedRecord, onBack])
 
   useBackHandler(useCallback(() => {
     if (commonState.navActiveId != 'nav_songlist' || Object.keys(commonState.componentIds).length != 1) return false
-    if (onBack) {
-      onBack()
-      return true
-    }
-    return false
+    onBack()
+    return true
   }, [onBack]))
 
   const handleRemove = useCallback(async() => {
@@ -43,11 +44,12 @@ export default ({ album, onBack }: { album: Album, onBack?: () => void }) => {
     try {
       await removeQQFavoriteAlbum(savedRecord)
       toast(t('favorite_albums_removed'))
-      onBack?.()
     } catch {
       toast(t('favorite_albums_remove_failed'))
     }
-  }, [onBack, savedRecord, t])
+  }, [savedRecord, t])
+
+  if (!sameAccount || !savedRecord) return null
 
   const subtitle = [
     album.singer,
@@ -58,15 +60,13 @@ export default ({ album, onBack }: { album: Album, onBack?: () => void }) => {
   return (
     <View style={styles.container}>
       <View style={[styles.header, { borderBottomColor: theme['q-outline'] }]}>
-        {onBack ? (
-          <IconButton
-            accessibilityLabel={t('library_back')}
-            name="chevron-left"
-            iconSize={22}
-            style={styles.backBtn}
-            onPress={onBack}
-          />
-        ) : null}
+        <IconButton
+          accessibilityLabel={t('library_back')}
+          name="chevron-left"
+          iconSize={22}
+          style={styles.backBtn}
+          onPress={onBack}
+        />
         <View style={[styles.coverWrap, { borderColor: theme['q-outline'], backgroundColor: theme['q-surface-tint'] }]}>
           <Image url={album.pic} style={styles.cover} />
         </View>
@@ -76,19 +76,17 @@ export default ({ album, onBack }: { album: Album, onBack?: () => void }) => {
             <Text size={12} numberOfLines={1} color={theme['q-text-secondary']}>{subtitle}</Text>
           ) : null}
         </View>
-        {savedRecord ? (
-          <IconButton
-            accessibilityLabel={t('favorite_albums_remove')}
-            name="remove"
-            iconSize={18}
-            iconColor={theme['q-text-secondary']}
-            style={styles.backBtn}
-            onPress={() => { void handleRemove() }}
-          />
-        ) : null}
+        <IconButton
+          accessibilityLabel={t('favorite_albums_remove')}
+          name="remove"
+          iconSize={18}
+          iconColor={theme['q-text-secondary']}
+          style={styles.backBtn}
+          onPress={() => { void handleRemove() }}
+        />
       </View>
       <View style={styles.body}>
-        <RelatedList info={album} />
+        <RelatedList key={record.key} info={album} />
       </View>
     </View>
   )

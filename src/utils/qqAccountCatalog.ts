@@ -191,20 +191,21 @@ export const getQQFavoriteAlbumsCatalog = async(
         if (!Number.isSafeInteger(total) || total < 0 || (expectedTotal != null && expectedTotal != total)) fail('incomplete')
         expectedTotal = total
       }
-      // 只有平台明确声明空列表时，才允许省略数组。
-      const rows = data.v_list ?? data.albumlist ?? data.v_album ?? (!more(data.hasmore) && (Number(data.total) === 0 || Number(data.number) === 0) ? [] : undefined)
+      // 收藏专辑接口有两种分页字段；省略标记时按总数继续，不能把首批结果当成完整目录。
+      const flag = data.hasmore ?? data.has_more
+      const empty = expectedTotal === 0 || data.number === 0 || data.number === '0'
+      const rows = data.v_list ?? data.albumlist ?? data.v_album ?? (!more(flag) && empty ? [] : undefined)
       if (!Array.isArray(rows)) fail()
       for (const row of rows as Row[]) {
+        if (!row || typeof row != 'object') fail('incomplete')
         const album = normalizeQQFavoriteAlbum(row)
         if (!album || seenIds.has(album.albumId)) return fail('incomplete')
         seenIds.add(album.albumId)
         collected.push(album)
       }
-      if (expectedTotal != null && collected.length > expectedTotal) fail('incomplete')
-      if (!more(data.hasmore)) {
-        if (expectedTotal != null && collected.length != expectedTotal) fail('incomplete')
-        return collected
-      }
+      const hasMore = flag == null ? expectedTotal != null && collected.length < expectedTotal : more(flag)
+      if (expectedTotal != null && (collected.length > expectedTotal || hasMore != (collected.length < expectedTotal))) fail('incomplete')
+      if (!hasMore) return collected
       if (!rows.length || page == 99) fail('incomplete')
     }
     return fail('incomplete')

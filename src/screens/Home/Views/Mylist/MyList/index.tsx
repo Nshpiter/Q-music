@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import Text from '@/components/common/Text'
 import Button from '@/components/common/Button'
@@ -23,7 +23,7 @@ import ListNameEdit, { type ListNameEditType } from './ListNameEdit'
 import List from './List'
 import GroupTabs from './GroupTabs'
 import FavoriteAlbumsSection from './FavoriteAlbumsSection'
-import type { Album } from '@/core/search/albums'
+import type { AccountFavoriteAlbum } from '@/core/musicAccount/favoriteAlbums'
 import ListImportExport, { type ListImportExportType } from './ListImportExport'
 import { handleRemove, handleSync } from './listAction'
 import ListMusicSort, { type ListMusicSortType } from './ListMusicSort'
@@ -33,7 +33,14 @@ import DuplicateMusic, { type DuplicateMusicType } from './DuplicateMusic'
 // 记住歌单页上次选中的分组：切换外观会重建页面树，组件局部状态会被重置回默认分组。
 let lastCategory: string | null = null
 
-export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum }: { embedded?: boolean, catalog?: boolean, onSelect?: (id: string) => void, onOpenAlbum?: (album: Album) => void }) => {
+export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum, focusAlbums = 0, activeAlbumKey }: {
+  embedded?: boolean
+  catalog?: boolean
+  onSelect?: (id: string) => void
+  onOpenAlbum?: (album: AccountFavoriteAlbum) => void
+  focusAlbums?: number
+  activeAlbumKey?: string
+}) => {
   const theme = useTheme()
   const t = useI18n()
   const allLists = useMyList()
@@ -56,6 +63,11 @@ export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum }: { 
   // “全部”分组可一次同步所有平台歌单；平台分组只同步该平台。
   const canSyncGroup = allLists.some(list => 'source' in list && !!list.sourceListId && (activeGroup == 'all' || list.source == activeGroup))
   const [sorting, setSorting] = useState(false)
+  useEffect(() => {
+    if (!focusAlbums) return
+    setSorting(false)
+    if (catalog) setCategory('tx')
+  }, [catalog, focusAlbums])
   const [sourceSheetVisible, setSourceSheetVisible] = useState(false)
   const listMenuRef = useRef<ListMenuType>(null)
   const listNameEditRef = useRef<ListNameEditType>(null)
@@ -130,6 +142,7 @@ export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum }: { 
       visible={catalog ? activeGroup == 'all' || activeGroup == 'tx' : embedded}
       showWhenEmpty={catalog && activeGroup == 'tx'}
       compact={!catalog}
+      activeAlbumKey={activeAlbumKey}
       onOpenAlbum={onOpenAlbum}
     />
   ) : undefined
@@ -254,7 +267,9 @@ export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum }: { 
       {compactHeader}
       <ExternalImportModal ref={importRef} />
       <PlaylistSyncModal ref={syncRef} />
-      <List header={catalogHeader} topSection={favoriteAlbumsSection} actions={groupActions} category={catalog && activeGroup != 'all' ? activeGroup : undefined} catalog={catalog} onSelect={onSelect} sorting={sorting} onShowMenu={(info, position) => listMenuRef.current?.show(info, position)} />
+      <List header={catalogHeader} topSection={favoriteAlbumsSection} focusAlbums={focusAlbums} showActiveList={!activeAlbumKey}
+        actions={groupActions} category={catalog && activeGroup != 'all' ? activeGroup : undefined} catalog={catalog} onSelect={onSelect}
+        sorting={sorting} onShowMenu={(info, position) => listMenuRef.current?.show(info, position)} />
       <ListNameEdit ref={listNameEditRef} />
       <ListMusicSort ref={listMusicSortRef} />
       <DuplicateMusic ref={duplicateMusicRef} />

@@ -113,11 +113,13 @@ const ListItem = memo(({ catalog, item, index, activeId, onPress, onShowMenu, so
 })
 
 
-export default ({ onShowMenu, sorting = false, catalog = false, category, header, topSection, actions, onSelect }: {
+export default ({ onShowMenu, sorting = false, catalog = false, category, header, topSection, focusAlbums, showActiveList = true, actions, onSelect }: {
   catalog?: boolean
   category?: string
   header?: React.ReactElement
   topSection?: React.ReactElement
+  focusAlbums?: number
+  showActiveList?: boolean
   actions?: React.ReactElement
   onSelect?: (id: string) => void
   sorting?: boolean
@@ -133,7 +135,8 @@ export default ({ onShowMenu, sorting = false, catalog = false, category, header
     if (item.id == LIST_IDS.LOVE) return category == 'love'
     return (getPlaylistSource(item) ?? 'local') == category
   }) : visibleList
-  const activeListId = useActiveListId()
+  const selectedId = useActiveListId()
+  const activeListId = showActiveList ? selectedId : ''
   const t = useI18n()
   const [moving, setMoving] = useState(false)
   const movingRef = useRef(false)
@@ -172,11 +175,17 @@ export default ({ onShowMenu, sorting = false, catalog = false, category, header
   }
 
   useEffect(() => {
+    if (focusAlbums) {
+      const frame = requestAnimationFrame(() => { flatListRef.current?.scrollToOffset({ offset: 0, animated: false }) })
+      return () => { cancelAnimationFrame(frame) }
+    }
     if (catalog) return
+    let cancelled = false
     void getListPosition(LIST_SCROLL_POSITION_KEY).then((offset) => {
-      flatListRef.current?.scrollToOffset({ offset, animated: false })
+      if (!cancelled) flatListRef.current?.scrollToOffset({ offset, animated: false })
     })
-  }, [catalog])
+    return () => { cancelled = true }
+  }, [catalog, focusAlbums])
 
   const renderItem: FlatListType['renderItem'] = ({ item, index }) => {
     const originalIndex = allList.indexOf(item)

@@ -16,18 +16,28 @@ const playlists = load('core/musicAccount/playlists.ts', {
   '@/utils': utils,
 })
 
-function createFavoriteAlbumsFixture() {
+function createFavoriteAlbumsFixture(storage = {}) {
   let persistedStore = {}
   const accountListeners = new Set()
-  const favoriteAlbums = load('core/musicAccount/favoriteAlbums.ts', {
-    '@/utils/qqAccountCatalog': qqCatalog,
-    '@/utils/data': {
-      getAccountFavoriteAlbumsStore: async() => JSON.parse(JSON.stringify(persistedStore)),
-      saveAccountFavoriteAlbumsBucket: async(bucketKey, bucket) => {
-        persistedStore = { ...persistedStore, [bucketKey]: JSON.parse(JSON.stringify(bucket)) }
-        return persistedStore
+  const data = load('utils/data.ts', {
+    '@/plugins/storage': {
+      getData: async() => {
+        if (storage.beforeRead) await storage.beforeRead()
+        return JSON.parse(JSON.stringify(persistedStore))
+      },
+      writeAtomicData: async([[key, store]]) => {
+        assert.equal(key, '@account_favorite_albums')
+        if (storage.beforeWrite) await storage.beforeWrite()
+        persistedStore = JSON.parse(JSON.stringify(store))
       },
     },
+    '@/config/constant': { storageDataPrefix: { accountFavoriteAlbums: '@account_favorite_albums' }, NAV_MENUS: [] },
+    './common': { throttle: fn => fn },
+    './userApiImport': {},
+  })
+  const favoriteAlbums = load('core/musicAccount/favoriteAlbums.ts', {
+    '@/utils/qqAccountCatalog': qqCatalog,
+    '@/utils/data': data,
     './cookies': cookies,
     './qqCredentials': qqCredentials,
     './playlists': playlists,
@@ -45,6 +55,131 @@ function createFavoriteAlbumsFixture() {
     notifyAccountChange: provider => { for (const listener of accountListeners) listener(provider) },
   }
 }
+
+function pause() {
+  let resume
+  let markStarted
+  const started = new Promise(resolve => { markStarted = resolve })
+  const blocked = new Promise(resolve => { resume = resolve })
+  return { started, resume, wait: () => { markStarted(); return blocked } }
+}
+
+async function prepareAlbums(storage = {}) {
+  const fixture = createFavoriteAlbumsFixture(storage)
+  setCookie('uin=123456; qqmusic_key=test-key')
+  setHandler(url => {
+    if (url.includes('profile_homepage')) return { code: 1306 }
+    return { code: 0, data: { totalalbum: 3, albumlist: ['A', 'B', 'C'].map(id => ({ albummid: id, albumname: id })) } }
+  })
+  const session = await playlists.openPlaylistSession('tx')
+  const albums = await fixture.api.getQQFavoriteAlbums(session)
+  await fixture.api.importQQFavoriteAlbums(session, albums.slice(0, 2))
+  return { ...fixture, albums, session }
+}
+
+test('刷新写入中同时移出与导入，最终集合以队列内最新数据为准', async() => {
+  const storage = {}
+  const { api, getStore, session, albums } = await prepareAlbums(storage)
+  const write = pause()
+  storage.beforeWrite = write.wait
+  const refresh = api.refreshQQFavoriteAlbums({ force: true })
+  await write.started
+  const remove = api.removeQQFavoriteAlbum(albums[0])
+  const add = api.importQQFavoriteAlbums(session, [albums[2]])
+  await new Promise(resolve => setImmediate(resolve))
+  write.resume()
+  await Promise.all([refresh, remove, add])
+  assert.equal(getStore()['tx:qq:2:123456'].albums.map(item => item.albumId).join(','), 'B,C')
+  assert.equal(api.getQQFavoriteAlbumsState().albums.map(item => item.albumId).join(','), 'B,C')
+})
+
+test('读取本地记录失败不能当成空集合写回，后续重试不受阻', async() => {
+  const storage = {}
+  const { api, getStore, session, albums } = await prepareAlbums(storage)
+  storage.beforeRead = () => { throw new Error('disk') }
+  await assert.rejects(api.importQQFavoriteAlbums(session, [albums[2]]), /disk/)
+  assert.equal(getStore()['tx:qq:2:123456'].albums.length, 2)
+  storage.beforeRead = null
+  assert.equal((await api.importQQFavoriteAlbums(session, [albums[2]])).total, 3)
+})
+
+test('旧账号刷新迟到不影响当前账号，旧详情不能移出当前账号的同名专辑', async() => {
+  const { api, notifyAccountChange, albums } = await prepareAlbums()
+  const response = pause()
+  setHandler(async url => {
+    if (url.includes('profile_homepage')) return { code: 1306 }
+    await response.wait()
+    return { code: 0, data: { totalalbum: 1, albumlist: [{ albummid: 'A', albumname: 'A' }] } }
+  })
+  const old = api.refreshQQFavoriteAlbums({ force: true })
+  await response.started
+  setCookie('login_type=2; wxuin=222222; qqmusic_key=W_Xtest-wx-b')
+  notifyAccountChange('tx')
+  await api.hydrateQQFavoriteAlbums()
+  const next = await playlists.openPlaylistSession('tx')
+  await api.importQQFavoriteAlbums(next, [{ albumId: 'A', name: '新账号的同名专辑' }])
+  response.resume()
+  assert.equal((await old).length, 0, '旧账号刷新不得读取新账号目录')
+  await assert.rejects(api.removeQQFavoriteAlbum(albums[0]), /account_changed/)
+  const current = api.getQQFavoriteAlbumsState()
+  assert.equal(current.accountId, 'qq:1:222222')
+  assert.equal(current.albums[0].name, '新账号的同名专辑')
+  assert.equal(current.needsLogin, false)
+  assert.equal(current.error, '')
+})
+
+test('翻页中切换账号立即停止，旧勾选不能在新账号下误报导入或移出成功', async() => {
+  const { api, session, albums, getStore } = await prepareAlbums()
+  let pages = 0
+  setHandler(url => {
+    if (url.includes('profile_homepage')) return { code: 1306 }
+    pages++
+    setCookie('uin=654321; qqmusic_key=test-next')
+    return { code: 0, data: { totalalbum: 2, albumlist: [{ albummid: 'A', albumname: 'A' }] } }
+  })
+  await assert.rejects(api.getQQFavoriteAlbums(session), /account_changed/)
+  assert.equal(pages, 1)
+  await assert.rejects(api.removeQQFavoriteAlbum(albums[0]), /account_changed/)
+  const next = await playlists.openPlaylistSession('tx')
+  await assert.rejects(api.importQQFavoriteAlbums(next, albums), /account_changed/)
+  assert.equal(getStore()['tx:qq:2:123456'].albums.length, 2)
+  assert.equal(getStore()['tx:qq:2:654321'], undefined)
+})
+
+test('导入落盘期间退出，不得恢复旧账号显示状态', async() => {
+  const storage = {}
+  const { api, notifyAccountChange, session, albums } = await prepareAlbums(storage)
+  const write = pause()
+  storage.beforeWrite = write.wait
+  const pending = api.importQQFavoriteAlbums(session, [albums[2]])
+  await write.started
+  setCookie('')
+  notifyAccountChange('tx')
+  await api.hydrateQQFavoriteAlbums()
+  write.resume()
+  await assert.rejects(pending, /account_changed/)
+  assert.equal(api.getQQFavoriteAlbumsState().connected, false)
+  assert.equal(api.getQQFavoriteAlbumsState().albums.length, 0)
+})
+
+test('查看专辑对未挂载及已打开的歌单页各投递一次，不误选普通歌单', () => {
+  const tabs = []
+  const lists = []
+  const events = []
+  const nav = load('screens/Home/Views/Mylist/openPlaylist.ts', {
+    '@/core/common': { setNavActiveId: id => tabs.push(id) },
+    '@/core/list': { setActiveList: id => lists.push(id) },
+  })
+  nav.openFavoriteAlbumsInTab()
+  const unsubscribe = nav.subscribeOpenLibrary(target => events.push(target.type))
+  nav.openFavoriteAlbumsInTab()
+  nav.openPlaylistInTab('someId')
+  unsubscribe()
+  nav.subscribeOpenLibrary(() => assert.fail('不应再次消费已处理请求'))
+  assert.deepEqual(tabs, ['nav_songlist', 'nav_songlist', 'nav_songlist'])
+  assert.deepEqual(lists, ['someId'])
+  assert.deepEqual(events, ['favoriteAlbums', 'favoriteAlbums', 'playlist'])
+})
 
 test('QQ 收藏专辑主接口分页读取、字段映射与封面补全，不触发网页回退', async() => {
   const { api } = createFavoriteAlbumsFixture()
@@ -105,6 +240,32 @@ test('QQ 收藏专辑主接口分页读取、字段映射与封面补全，不�
     count: 12,
     date: '2021-01-01',
   })
+})
+
+test('主接口只给总数或使用 has_more 时，按实际已收条数继续翻页', async() => {
+  for (const pages of [[{ total: 3 }, {}], [{ has_more: '1' }, { has_more: '0' }]]) {
+    const offsets = []
+    const albums = await qqCatalog.getQQFavoriteAlbumsCatalog('euin', async(name, module, method, { offset }) => {
+      offsets.push(offset)
+      const ids = offset === 0 ? ['A', 'B'] : ['C']
+      return { ...pages[offsets.length - 1], v_list: ids.map(mid => ({ mid, name: mid })) }
+    })
+    assert.deepEqual(offsets, [0, 2])
+    assert.equal(albums.map(item => item.albumId).join(','), 'A,B,C')
+  }
+})
+
+test('分页标记与总数冲突、空页、重复页不得悄悄截断收藏目录', async() => {
+  const album = { mid: 'A', name: 'A' }
+  for (const page of [
+    { total: 2, has_more: 0, v_list: [album] },
+    { total: 1, hasmore: 1, v_list: [album] },
+    { total: 2, v_list: [] },
+    { total: 2, v_list: [album] },
+    { total: 1, v_list: [null] },
+  ]) {
+    await assert.rejects(qqCatalog.getQQFavoriteAlbumsCatalog('euin', async() => page), /incomplete/)
+  }
 })
 
 test('QQ 缺少 encrypt_uin 或主接口中途失败时从零回退到官网 reqtype=2 收藏专辑接口', async() => {

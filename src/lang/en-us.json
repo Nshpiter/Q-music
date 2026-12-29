@@ -1322,6 +1322,8 @@
   "account_lists_albums": "Albums",
   "account_lists_albums_loading": "Loading favorite albums…",
   "account_lists_albums_empty": "No favorite albums found. Refresh to try again.",
+  "account_lists_albums_view": "View albums",
+  "account_lists_albums_unavailable": "Couldn't load favorite albums. See details below.",
   "account_lists_albums_result": "Imported {count} favorite albums.",
   "favorite_albums_remove": "Remove from favorite albums",
   "favorite_albums_remove_confirm": "Remove \"{name}\" from local favorite albums? Your QQ Music favorites will not be changed.",

@@ -7,13 +7,13 @@ import KugouVerifyButton from '@/components/KugouVerifyButton'
 import { Icon } from '@/components/common/Icon'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
-import { setNavActiveId } from '@/core/common'
 import { confirmDialog } from '@/utils/tools'
-import { openPlaylistInTab } from '@/screens/Home/Views/Mylist/openPlaylist'
+import { openFavoriteAlbumsInTab, openPlaylistInTab } from '@/screens/Home/Views/Mylist/openPlaylist'
 import { getAccountPlaylists, openPlaylistSession, type AccountPlaylist, type PlaylistSession } from '@/core/musicAccount/playlists'
 import { findAccountList, syncAccountPlaylist } from '@/core/musicAccount/playlistSync'
 import { getQQSyncIdentity } from '@/core/musicAccount/qqCredentials'
 import {
+  favoriteAlbumsErrorKey,
   getQQFavoriteAlbums,
   getQQFavoriteAlbumsState,
   hydrateQQFavoriteAlbums,
@@ -23,7 +23,7 @@ import {
 } from '@/core/musicAccount/favoriteAlbums'
 import type { MusicAccountProvider } from '@/core/musicAccount'
 
-const isLoginError = (reason: unknown) => reason instanceof Error && ['login_required', 'account_changed'].includes(reason.message)
+const isLoginError = (reason: unknown) => reason instanceof Error && reason.message == 'login_required'
 type FilterKind = 'all' | 'created' | 'favorite' | 'albums'
 
 export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
@@ -47,7 +47,7 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
   const busy = syncing || verifying
   const [error, setError] = useState('')
   const [albumsError, setAlbumsError] = useState('')
-  // 「重新登录」会清除当前登录态，只在确实掉登录或换号时提供。
+  // 「重新登录」会清除当前登录态，旧账号请求返回时不能让用户误登出新账号。
   const [needsLogin, setNeedsLogin] = useState(false)
   const [albumsNeedsLogin, setAlbumsNeedsLogin] = useState(false)
   const [message, setMessage] = useState('')
@@ -56,12 +56,14 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
   const [importedAlbumsReady, setImportedAlbumsReady] = useState(false)
   const [activeAccountId, setActiveAccountId] = useState('')
   const session = useRef<PlaylistSession>()
-  const request = useRef<AbortController>()
+  const playlistRequest = useRef<AbortController>()
+  const albumRequest = useRef<AbortController>()
+  const syncRequest = useRef<AbortController>()
   const running = useRef(false)
   const mounted = useRef(true)
-  const errorText = useCallback((reason: unknown) => {
+  const errorText = useCallback((reason: unknown, album = false) => {
     const code = reason instanceof Error ? reason.message : ''
-    const message = t(code == 'verification_required' ? 'list_sync_verification_required' : code == 'login_required' || code == 'account_changed' ? 'account_lists_login_expired' : code == 'incomplete' ? 'account_lists_incomplete' : code == 'network' ? 'account_lists_network' : code == 'restricted' ? 'account_lists_restricted' : 'account_lists_failed')
+    const message = t(album ? favoriteAlbumsErrorKey(code) : code == 'verification_required' ? 'list_sync_verification_required' : code == 'login_required' || code == 'account_changed' ? 'account_lists_login_expired' : code == 'incomplete' ? 'account_lists_incomplete' : code == 'network' ? 'account_lists_network' : code == 'restricted' ? 'account_lists_restricted' : 'account_lists_failed')
     return reason instanceof Error && 'platformCode' in reason && typeof reason.platformCode == 'number' && Number.isFinite(reason.platformCode)
       ? message + t('qq_favorite_error_code', { code: reason.platformCode })
       : message
@@ -71,74 +73,94 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
     setNeedsLogin(isLoginError(reason))
   }, [errorText])
   const showAlbumsError = useCallback((reason: unknown) => {
-    setAlbumsError(errorText(reason))
+    setAlbumsError(errorText(reason, true))
     setAlbumsNeedsLogin(isLoginError(reason))
   }, [errorText])
 
-  const load = useCallback(async() => {
+  const load = useCallback(async(album = false) => {
+    const request = album ? albumRequest : playlistRequest
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
-    setLoading(true)
-    setAlbumsLoading(provider == 'tx')
-    setError('')
-    setAlbumsError('')
-    setNeedsLogin(false)
-    setAlbumsNeedsLogin(false)
     setMessage('')
-    setPartial(false)
-    setLists([])
-    setAlbums([])
-    session.current = undefined
-    setActiveAccountId('')
-    setSelected(new Set())
-    setSelectedAlbums(new Set())
+    if (album) {
+      setAlbumsLoading(true)
+      setAlbumsError('')
+      setAlbumsNeedsLogin(false)
+      setAlbums([])
+      setSelectedAlbums(new Set())
+    } else {
+      setLoading(true)
+      setError('')
+      setNeedsLogin(false)
+      setPartial(false)
+      setLists([])
+      setSelected(new Set())
+    }
     try {
       const account = await openPlaylistSession(provider, controller.signal)
       if (controller.signal.aborted || !mounted.current) return
-      session.current = account
       if (provider == 'tx') {
+        if (session.current && getQQSyncIdentity(session.current.cookies) != getQQSyncIdentity(account.cookies)) {
+          void hydrateQQFavoriteAlbums()
+          return
+        }
         setActiveAccountId(getQQSyncIdentity(account.cookies))
         void hydrateQQFavoriteAlbums()
       }
-      const playlistTask = getAccountPlaylists(account, controller.signal)
-      const albumTask = provider == 'tx' ? getQQFavoriteAlbums(account, controller.signal) : null
-      const [playlistResult, albumResult] = await Promise.allSettled([
-        playlistTask,
-        albumTask ?? Promise.resolve<AccountFavoriteAlbum[]>([]),
-      ])
-      if (controller.signal.aborted || !mounted.current) return
-      if (playlistResult.status == 'fulfilled') {
-        setLists(playlistResult.value)
-        setPartial(!!account.catalogPartial)
+      session.current = account
+      if (album) {
+        const result = await getQQFavoriteAlbums(account, controller.signal)
+        if (controller.signal.aborted || !mounted.current) return
+        setAlbums(result)
       } else {
-        showError(playlistResult.reason)
-      }
-      if (provider == 'tx') {
-        if (albumResult.status == 'fulfilled') {
-          setAlbums(albumResult.value)
-        } else {
-          showAlbumsError(albumResult.reason)
-        }
+        const result = await getAccountPlaylists(account, controller.signal)
+        if (controller.signal.aborted || !mounted.current) return
+        setLists(result)
+        setPartial(!!account.catalogPartial)
       }
     } catch (reason) {
       if (!controller.signal.aborted && mounted.current) {
-        showError(reason)
-        if (provider == 'tx') showAlbumsError(reason)
+        if (album) showAlbumsError(reason)
+        else showError(reason)
       }
     } finally {
       if (!controller.signal.aborted && mounted.current) {
-        setLoading(false)
-        setAlbumsLoading(false)
+        if (album) setAlbumsLoading(false)
+        else setLoading(false)
       }
     }
   }, [provider, showAlbumsError, showError])
 
+  const cancelRequests = useCallback(() => {
+    playlistRequest.current?.abort()
+    albumRequest.current?.abort()
+    syncRequest.current?.abort()
+  }, [])
+
   useEffect(() => {
     mounted.current = true
     void load()
-    return () => { mounted.current = false; request.current?.abort() }
-  }, [load])
+    return () => {
+      mounted.current = false
+      cancelRequests()
+    }
+  }, [load, cancelRequests])
+
+  useEffect(() => {
+    if (provider != 'tx' || !activeAccountId || !favoriteAlbumState.hydrated || favoriteAlbumState.accountId == activeAccountId) return
+    session.current = undefined
+    cancelRequests()
+    albumRequest.current = undefined
+    setActiveAccountId('')
+    setFilter('all')
+    setLastListId('')
+    setImportedAlbumsReady(false)
+    setAlbums([])
+    setAlbumsLoading(false)
+    setSelectedAlbums(new Set())
+    void load()
+  }, [provider, activeAccountId, favoriteAlbumState.hydrated, favoriteAlbumState.accountId, load, cancelRequests])
 
   const importedAlbumIds = useMemo(() => {
     if (provider != 'tx' || !activeAccountId || favoriteAlbumState.accountId != activeAccountId) return new Set<string>()
@@ -153,18 +175,25 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
     setBusy(true)
     onBusyChange(true)
     const controller = new AbortController()
-    request.current = controller
+    syncRequest.current = controller
     try {
       const targets = lists.filter(item => selected.has(item.id))
       const albumTargets = provider == 'tx' ? albums.filter(item => selectedAlbums.has(item.albumId)) : []
       if (targets.some(item => findAccountList(account, item.id))) {
         const confirmed = await confirmDialog({ message: t('account_lists_replace_confirm') })
-        if (!confirmed || !mounted.current) return
+        if (!confirmed || !mounted.current || controller.signal.aborted) return
       }
-      setError('')
-      setNeedsLogin(false)
-      setAlbumsError('')
-      setAlbumsNeedsLogin(false)
+      setMessage('')
+      setLastListId('')
+      setImportedAlbumsReady(false)
+      if (targets.length) {
+        setError('')
+        setNeedsLogin(false)
+      }
+      if (albumTargets.length) {
+        setAlbumsError('')
+        setAlbumsNeedsLogin(false)
+      }
       let success = 0
       let failed = 0
       let failure: unknown = null
@@ -174,7 +203,7 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
         try {
           const result = await syncAccountPlaylist(account, playlist, controller.signal)
           success++
-          if (mounted.current) {
+          if (mounted.current && !controller.signal.aborted) {
             setLastListId(result.id)
             setSelected(current => { const next = new Set(current); next.delete(playlist.id); return next })
           }
@@ -187,30 +216,32 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
         }
       }
       let albumsImported = 0
+      let albumFailure: unknown = null
       if (albumTargets.length && !controller.signal.aborted && mounted.current && !(failure instanceof Error && ['verification_required', 'login_required', 'account_changed'].includes(failure.message))) {
         try {
           const result = await importQQFavoriteAlbums(account, albumTargets)
           albumsImported = result.count
-          if (mounted.current) {
+          if (mounted.current && !controller.signal.aborted) {
             setImportedAlbumsReady(true)
             setSelectedAlbums(new Set())
           }
         } catch (reason) {
-          if (!controller.signal.aborted) {
-            failure = reason
-            showAlbumsError(reason)
-          }
+          albumFailure = reason
         }
       }
-      if (mounted.current) {
-        if (targets.length && albumsImported > 0) {
-          setMessage(`${t('account_lists_result', { success, failed })} ${t('account_lists_albums_result', { count: albumsImported })}`)
-        } else if (albumsImported > 0) {
-          setMessage(t('account_lists_albums_result', { count: albumsImported }))
-        } else if (targets.length) {
-          setMessage(t('account_lists_result', { success, failed }))
+      if (mounted.current && !controller.signal.aborted) {
+        const feedback = []
+        if (targets.length) feedback.push(t('account_lists_result', { success, failed }))
+        if (albumsImported > 0) feedback.push(t('account_lists_albums_result', { count: albumsImported }))
+        if (failure) {
+          showError(failure)
+          if (filter == 'albums') feedback.push(errorText(failure))
         }
-        if (failure && filter != 'albums') showError(failure)
+        if (albumFailure) {
+          showAlbumsError(albumFailure)
+          if (filter != 'albums') feedback.push(errorText(albumFailure, true))
+        }
+        setMessage(feedback.join(' '))
       }
     } catch (reason) {
       if (mounted.current && !controller.signal.aborted) {
@@ -225,6 +256,7 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
 
   const filterKinds: readonly FilterKind[] = provider == 'tx' ? ['all', 'created', 'favorite', 'albums'] : ['all', 'created', 'favorite']
   const isAlbumTab = provider == 'tx' && filter == 'albums'
+  const viewAlbums = importedAlbumsReady && (isAlbumTab || !lastListId)
   const visible = lists.filter(item => filter == 'all' || item.kind == filter)
   const allSelected = isAlbumTab
     ? albums.length > 0 && albums.every(item => selectedAlbums.has(item.albumId))
@@ -265,13 +297,16 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
         <Text size={23} style={styles.title}>{t('account_lists_title')}</Text>
         <Text size={12} color={theme['q-text-secondary']} style={styles.subtitle}>{t(provider == 'tx' ? 'list_sync_import_tip' : 'account_lists_tip')}</Text>
       </View>
-      <Button disabled={busy || loading || albumsLoading} accessibilityLabel={t('account_lists_refresh')} onPress={() => { void load() }} style={styles.iconButton}>
+      <Button disabled={busy || activeLoading} accessibilityLabel={t(isAlbumTab ? 'favorite_albums_refresh' : 'account_lists_refresh')} onPress={() => { void load(isAlbumTab) }} style={styles.iconButton}>
         <Icon name="available_updates" size={20} color={theme['q-accent-text']} />
       </Button>
     </View>
     <View style={styles.filters}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={styles.filterChips}>
-        {filterKinds.map(kind => <Button key={kind} disabled={busy} accessibilityRole="tab" accessibilityState={{ selected: filter == kind }} onPress={() => { setFilter(kind) }} style={[styles.chip, { backgroundColor: filter == kind ? theme['q-surface-tint'] : 'transparent' }]}>
+        {filterKinds.map(kind => <Button key={kind} disabled={busy} accessibilityRole="tab" accessibilityState={{ selected: filter == kind }} onPress={() => {
+          setFilter(kind)
+          if (kind == 'albums' && !albumRequest.current) void load(true)
+        }} style={[styles.chip, { backgroundColor: filter == kind ? theme['q-surface-tint'] : 'transparent' }]}>
           <Text size={12} color={filter == kind ? theme['q-accent-text'] : theme['q-text-secondary']}>{t(`account_lists_${kind}`)}</Text>
         </Button>)}
       </ScrollView>
@@ -290,7 +325,7 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
         keyExtractor={item => item.key}
         extraData={{ selectedAlbums, busy, importedAlbumIds }}
         contentContainerStyle={styles.list}
-        ListEmptyComponent={<View style={styles.empty}><Icon name="album" size={36} color={theme['q-text-secondary']} /><Text size={13} style={styles.emptyText}>{albumsError ? t('account_lists_unavailable') : t('account_lists_albums_empty')}</Text></View>}
+        ListEmptyComponent={<View style={styles.empty}><Icon name="album" size={36} color={theme['q-text-secondary']} /><Text size={13} style={styles.emptyText}>{albumsError ? t('account_lists_albums_unavailable') : t('account_lists_albums_empty')}</Text></View>}
         renderItem={({ item }) => {
           const checked = selectedAlbums.has(item.albumId)
           const imported = importedAlbumIds.has(item.albumId)
@@ -349,13 +384,13 @@ export default ({ provider, onLogin, onOpenLibrary, onBusyChange }: {
       {provider == 'kg' ? <KugouVerifyButton disabled={busy || loading} onBusy={value => { setVerifying(value); onBusyChange(value) }} onVerified={() => { void load() }} /> : null}
       {!isAlbumTab && partial && !error ? <View><Text accessibilityLiveRegion="polite" size={12} color={theme['q-text-secondary']} style={styles.feedback}>{t('account_lists_partial')}</Text><Button disabled={busy || loading} onPress={() => { void load() }} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button></View> : null}
       {message ? <Text accessibilityLiveRegion="polite" size={12} style={styles.feedback}>{message}</Text> : null}
-      {activeError ? <View><Text accessibilityLiveRegion="polite" size={12} color={theme['q-text-secondary']} style={styles.feedback}>{activeError}</Text><View style={styles.actions}><Button disabled={busy} onPress={() => { void load() }} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button>{activeNeedsLogin ? <Button disabled={busy} onPress={onLogin} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('account_lists_relogin')}</Text></Button> : null}</View></View> : null}
+      {activeError ? <View><Text accessibilityLiveRegion="polite" size={12} color={theme['q-text-secondary']} style={styles.feedback}>{activeError}</Text><View style={styles.actions}><Button disabled={busy} onPress={() => { void load(isAlbumTab) }} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button>{activeNeedsLogin ? <Button disabled={busy} onPress={onLogin} style={styles.smallButton}><Text size={12} color={theme['q-accent-text']}>{t('account_lists_relogin')}</Text></Button> : null}</View></View> : null}
       <View style={styles.actions}>
         {lastListId || importedAlbumsReady ? <Button disabled={busy} style={styles.library} onPress={() => {
-          if (lastListId && !isAlbumTab) openPlaylistInTab(lastListId)
-          else setNavActiveId('nav_songlist')
+          if (viewAlbums) openFavoriteAlbumsInTab()
+          else openPlaylistInTab(lastListId)
           onOpenLibrary()
-        }}><Text size={13} color={theme['q-accent-text']}>{t('account_lists_view')}</Text></Button> : null}
+        }}><Text size={13} color={theme['q-accent-text']}>{t(viewAlbums ? 'account_lists_albums_view' : 'account_lists_view')}</Text></Button> : null}
         <Button disabled={busy || activeLoading || !totalSelected} onPress={() => { void sync() }} style={[styles.submit, { backgroundColor: theme['q-accent'] }]}>
           {busy ? <ActivityIndicator size="small" color={theme['q-on-accent']} /> : null}<Text size={14} color={theme['q-on-accent']} style={styles.rowTitle}>{t(busy ? 'account_lists_syncing' : 'account_lists_submit', { count: totalSelected })}</Text>
         </Button>
