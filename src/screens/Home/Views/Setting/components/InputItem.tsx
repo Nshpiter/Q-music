@@ -37,6 +37,8 @@ export default memo(({ value, label, onChanged, immediate, ...props }: InputItem
     }
   }, [])
   useEffect(() => {
+    // 云端表单按键即更新，横屏键盘切换或收起时不要再次提交旧输入。
+    if (immediate) return
     const handleKeyboardDidHide = () => {
       if (!inputRef.current?.isFocused()) return
       onChanged?.(textRef.current, value => {
@@ -51,35 +53,41 @@ export default memo(({ value, label, onChanged, immediate, ...props }: InputItem
     return () => {
       keyboardDidHide.remove()
     }
-  }, [onChanged])
+  }, [immediate, onChanged])
   useEffect(() => {
+    if (immediate) return
     if (value != text) {
       const newValue = String(value)
       setText(newValue)
       textRef.current = newValue
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value])
+  }, [immediate, value])
   const handleSetSelectMode = (text: string) => {
+    if (immediate) {
+      onChanged(text, () => {})
+      return
+    }
     setText(text)
     textRef.current = text
-    if (immediate) onChanged?.(text, () => {})
   }
   return (
     <View style={styles.container}>
       <Text style={styles.label} color={theme['q-text-secondary']} size={12}>{label}</Text>
       <Input
-        value={text}
+        value={immediate ? value : text}
         ref={inputRef}
         onChangeText={handleSetSelectMode}
         containerStyle={styles.input}
+        disableFullscreenUI={immediate}
+        autoCorrect={props.secureTextEntry ? false : undefined}
         {...props}
         secureTextEntry={props.secureTextEntry && !passwordVisible}
         actionIcon={props.actionIcon ?? (props.secureTextEntry ? passwordVisible ? 'eye-off' : 'eye' : undefined)}
         onActionPress={props.onActionPress ?? (props.secureTextEntry ? () => { setPasswordVisible(visible => !visible) } : undefined)}
         actionAccessibilityLabel={props.actionAccessibilityLabel ?? (props.secureTextEntry ? `${passwordVisible ? '隐藏' : '显示'}${label}` : undefined)}
         accessibilityLabel={props.accessibilityLabel ?? label}
-        onBlur={saveValue}
+        onBlur={immediate ? undefined : saveValue}
        />
     </View>
   )

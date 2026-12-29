@@ -4,7 +4,9 @@ export interface DownloadTaskInfo {
   id: string
   status: DownloadStatus
   statusText: string
-  reason?: 'download_interrupted' | 'download_cancelled' | 'download_incomplete'
+  reason?: 'download_interrupted' | 'download_cancelled' | 'download_incomplete' |
+  'download_no_url' | 'download_quality_unavailable' | 'download_access_denied' |
+  'download_network_error' | 'download_invalid_response' | 'download_save_error' | 'download_no_space' | 'download_busy'
   saving?: boolean
   createdAt: number
   /** 0 - 100 */

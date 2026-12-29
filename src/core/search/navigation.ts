@@ -49,8 +49,8 @@ export const onSearchSourceChanged = (listener: (source: SearchNavSource) => voi
   return () => { sourceListeners.delete(listener) }
 }
 
-export const buildSongSearchRequest = (song: LX.Music.MusicInfo, kind: 'song' | 'artist' | 'album', artist = song.singer): SearchNavigationRequest => {
-  const keyword = (kind == 'artist' ? artist : kind == 'album' ? song.meta.albumName : song.name).trim()
+export const buildSongSearchRequest = (song: LX.Music.MusicInfo, kind: 'song' | 'artist' | 'album' | 'albumKeyword', artist = song.singer): SearchNavigationRequest => {
+  const keyword = (kind == 'artist' ? artist : kind == 'song' ? song.name : song.meta.albumName ?? '').trim()
   const albumId = song.source == 'local' ? null : song.source == 'tx' && song.meta.albumMid ? song.meta.albumMid : song.meta.albumId
   return {
     keyword,

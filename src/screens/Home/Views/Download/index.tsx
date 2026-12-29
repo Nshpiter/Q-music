@@ -37,7 +37,7 @@ const TaskItem = ({ task, busy, playing, playDisabled, onPlay, onDelete, onRetry
   playDisabled: boolean
   onPlay: (id: string) => void
   onDelete: (task: DownloadTaskInfo) => void
-  onRetry: (id: string) => void
+  onRetry: (task: DownloadTaskInfo) => void
 }) => {
   const theme = useTheme()
   const t = useI18n()
@@ -133,7 +133,7 @@ const TaskItem = ({ task, busy, playing, playDisabled, onPlay, onDelete, onRetry
         {
           task.status == 'error'
             ? (
-              <IconButton size={38} iconSize={17} radius={12} name="available_updates" accessibilityLabel={t('download_retry')} variant="outlined" iconColor={theme['q-accent-text']} disabled={busy} onPress={() => { onRetry(task.id) }} />
+              <IconButton size={38} iconSize={17} radius={12} name="available_updates" accessibilityLabel={t('download_retry')} variant="outlined" iconColor={theme['q-accent-text']} disabled={busy} onPress={() => { onRetry(task) }} />
               )
             : null
         }
@@ -166,10 +166,24 @@ export default () => {
   const [playingId, setPlayingId] = useState<string | null>(null)
   const playPending = useRef(false)
   const retryPending = useRef(false)
-  const handleRetry = (id?: string) => {
+  const handleRetry = (id?: string, quality?: LX.Quality) => {
     if (retryPending.current) return
     retryPending.current = true
-    void retryDownload(id).catch(() => { toast(t('download_selection_failed')) }).finally(() => { retryPending.current = false })
+    void retryDownload(id, quality).then(result => {
+      if (result === 'duplicate') toast(t('download_already_added'))
+    }).catch(() => { toast(t('download_selection_failed')) }).finally(() => { retryPending.current = false })
+  }
+  const retryOne = (task: DownloadTaskInfo) => {
+    if (task.musicInfo.source == 'bi' || task.requestedQuality == '128k' ||
+      (task.reason != 'download_no_url' && task.reason != 'download_quality_unavailable' && task.reason != 'download_invalid_response')) {
+      handleRetry(task.id)
+      return
+    }
+    Alert.alert(t('download_retry'), task.musicInfo.name, [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('play_detail_quality_standard'), onPress: () => { handleRetry(task.id, '128k') } },
+      { text: QUALITY_BADGE[task.requestedQuality], onPress: () => { handleRetry(task.id) } },
+    ])
   }
   const handlePlay = async(id: string) => {
     if (playPending.current || pendingIds.current.has(id)) return
@@ -267,7 +281,7 @@ export default () => {
           renderItem={({ item }) => (
             <TaskItem
               task={item} busy={busyIds.includes(item.id)} playing={isPlay && !!currentPath && item.filePath == currentPath}
-              playDisabled={playingId != null} onPlay={id => { void handlePlay(id) }} onDelete={handleDelete} onRetry={handleRetry}
+              playDisabled={playingId != null} onPlay={id => { void handlePlay(id) }} onDelete={handleDelete} onRetry={retryOne}
             />
           )}
           ListEmptyComponent={(

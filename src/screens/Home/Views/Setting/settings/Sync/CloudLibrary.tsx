@@ -252,7 +252,7 @@ export default memo(() => {
       <View style={styles.actions}>
         {(['songs', 'backup'] as const).map(item => <PressButton key={item} disabled={busy} accessibilityRole="tab" accessibilityState={{ selected: section == item }} onPress={() => { setSection(item) }} style={{ flex: 1, minHeight: 44, borderRadius: 12, justifyContent: 'center', alignItems: 'center', backgroundColor: section == item ? theme['q-surface-tint'] : 'transparent' }}><Text size={14} color={section == item ? theme['q-accent-text'] : theme['q-text-secondary']}>{item == 'songs' ? '云端歌曲' : '设置与音源'}</Text></PressButton>)}
       </View>
-      <View style={{ display: section == 'backup' ? 'flex' : 'none' }}><CloudConfigBackup defaultExpanded disabled={busy || !configured || hasConfigChanges} connection={JSON.stringify(config)} onBusyChange={setBusy} /></View>
+      <View style={{ display: section == 'backup' ? 'flex' : 'none' }}><CloudConfigBackup defaultExpanded disabled={busy || !configured || hasConfigChanges} connection={hasConfigChanges ? null : savedConfig} onBusyChange={setBusy} /></View>
       <View style={{ display: section == 'songs' ? 'flex' : 'none' }}>
       <View style={styles.actions}><Button disabled={busy} onPress={() => { setOptions(value => !value) }}>{options ? '收起歌曲选项' : '歌曲选项 · 加密与上传位置'}</Button></View>
       {options ? <>

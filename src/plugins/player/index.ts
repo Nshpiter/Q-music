@@ -53,6 +53,14 @@ const initial = async({ volume, playRate, cacheSize, isHandleAudioFocus, isEnabl
 
 const isInitialized = () => global.lx.playerStatus.isInitialized
 
+export const initialForSettings = async(setting: LX.AppSetting) => initial({
+  volume: setting['player.volume'],
+  playRate: setting['player.playbackRate'],
+  cacheSize: setting['player.cacheSize'] ? parseInt(setting['player.cacheSize']) : 0,
+  isHandleAudioFocus: setting['player.isHandleAudioFocus'],
+  isEnableAudioOffload: setting['player.isEnableAudioOffload'],
+})
+
 
 export {
   initial,

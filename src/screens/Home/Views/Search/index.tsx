@@ -142,7 +142,7 @@ export default () => {
     searchInfo.current.source = source
     setSelectedSource(source)
     hotSearchRef.current?.show(source)
-    void saveSearchSetting({ source })
+    void saveSearchSetting(searchInfo.current.searchType == 'music' ? { source, musicSource: source } : { source })
     notifySearchSourceChanged(source)
     listRef.current?.loadList(searchState.searchText, source, searchInfo.current.searchType)
   }

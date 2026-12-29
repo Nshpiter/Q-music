@@ -20,6 +20,8 @@ import {
 import { withMusicRequestTimeout } from '@/utils/musicRequest'
 import { requestMsg } from '@/utils/message'
 import { findLocalPlayback } from './preferLocal'
+import { resolveOfflinePlayback } from './offlinePlayback'
+import { buildLyricInfo, getCachedLyricInfo } from './utils'
 import settingState from '@/store/setting/state'
 
 export { getRememberedSource } from './utils'
@@ -63,6 +65,12 @@ export const getMusicPlayUrlInfo = async({
   if (signal?.aborted) throw new Error(requestMsg.cancelRequest)
   if ('progress' in musicInfo) {
     return getDownloadMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource, signal }).then(url => ({ url, quality: '128k' as const }))
+  } else if (musicInfo.offlinePlayback) {
+    const missing = global.i18n.t('play_history_offline_missing')
+    const files = await withMusicRequestTimeout(resolveOfflinePlayback([musicInfo], signal), 3500, missing, { signal })
+    const audio = files.get(musicInfo)
+    if (!audio) throw new Error(missing)
+    return audio
   } else if (musicInfo.source == 'local') {
     return getLocalMusicUrl({ musicInfo, isRefresh, onToggleSource, allowToggleSource, signal }).then(url => ({ url, quality: '128k' as const }))
   } else {
@@ -97,6 +105,8 @@ export const getPicPath = async({
     return getDownloadPicUrl({ musicInfo, isRefresh, listId, onToggleSource })
   } else if (musicInfo.source == 'local') {
     return getLocalPicUrl({ musicInfo, isRefresh, listId, onToggleSource })
+  } else if (musicInfo.offlinePlayback) {
+    return musicInfo.meta.picUrl ?? ''
   } else {
     return getOnlinePicUrl({ musicInfo, isRefresh, listId, onToggleSource })
   }
@@ -115,6 +125,8 @@ export const getLyricInfo = async({
     return getDownloadLyricInfo({ musicInfo, isRefresh, onToggleSource })
   } else if (musicInfo.source == 'local') {
     return getLocalLyricInfo({ musicInfo, isRefresh, onToggleSource })
+  } else if (musicInfo.offlinePlayback) {
+    return buildLyricInfo(await getCachedLyricInfo(musicInfo) ?? { lyric: '' })
   } else {
     return getOnlineLyricInfo({ musicInfo, isRefresh, onToggleSource })
   }

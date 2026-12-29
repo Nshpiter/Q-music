@@ -16,7 +16,7 @@ import { openSongSearch } from '@/core/search/openSongSearch'
 import { shareMusic, toast } from '@/utils/tools'
 import settingState from '@/store/setting/state'
 
-type Page = 'menu' | SongBrowseKind
+type Page = 'menu' | SongBrowseKind | 'song' | 'albumKeyword'
 const Context = createContext<(page?: Page) => void>(() => {})
 export const useSongActions = () => useContext(Context)
 
@@ -29,20 +29,27 @@ export const SongMoreButton = ({ iconSize = 23, color }: { iconSize?: number, co
   </Button>
 }
 
-export const SongMetadata = ({ album = false, size = 14 }: { album?: boolean, size?: number }) => {
+export const SongMetadata = ({ titleSize, size, titleLines = 1, compact = false }: { titleSize: number, size: number, titleLines?: number, compact?: boolean }) => {
   const open = useSongActions()
-  const music = usePlayerMusicInfo()
-  const current = usePlayMusicInfo().musicInfo
+  const { name, singer, album } = usePlayerMusicInfo()
   const theme = useTheme()
-  const text = album ? music.album : music.singer
-  if (!album && current && !('progress' in current) && current.source == 'bi') {
-    return <Text size={size} numberOfLines={1} color={theme['q-text-secondary']}>{text}</Text>
-  }
-  if (!text) return null
-  return <Button accessibilityRole="button" accessibilityLabel={`${global.i18n.t(album ? 'song_actions_album' : 'song_actions_artist')} · ${text}`} onPress={() => { open(album ? 'album' : 'artist') }} style={styles.metadata}>
-    <Text size={size} numberOfLines={1} color={theme['q-text-secondary']} style={{ flexShrink: 1 }}>{text}</Text>
-    <Icon name="chevron-right" rawSize={13} color={theme['q-text-secondary']} />
-  </Button>
+  const t = useI18n()
+  const secondary = theme['q-text-secondary']
+  const linkStyle = [styles.metadata, compact && styles.compactMetadata]
+  return <>
+    <Button accessibilityRole="button" accessibilityLabel={`${t('metadata_edit_modal_form_name')} · ${name}`} accessibilityHint={t('song_browse_search_keyword')} onPress={() => { open('song') }} style={linkStyle}>
+      <Text size={titleSize} numberOfLines={titleLines} style={styles.trackTitle} color={theme['q-text-primary']}>{name}</Text>
+    </Button>
+    {singer || album ? <View style={styles.credits}>
+      {singer ? <Button accessibilityRole="button" accessibilityLabel={`${t('song_actions_artist')} · ${singer}`} accessibilityHint={t('song_browse_search_keyword')} onPress={() => { open('artist') }} style={linkStyle}>
+        <Text size={size} numberOfLines={1} color={secondary} style={styles.creditText}>{singer}</Text>
+      </Button> : null}
+      {album ? <Button accessibilityRole="button" accessibilityLabel={`${t('song_actions_album')} · ${album}`} accessibilityHint={t('song_browse_search_keyword')} onPress={() => { open('albumKeyword') }} style={linkStyle}>
+        <Icon accessible={false} name="disc" rawSize={size} color={secondary} />
+        <Text size={size} numberOfLines={1} color={secondary} style={styles.creditText}>{album}</Text>
+      </Button> : null}
+    </View> : null}
+  </>
 }
 
 const ActionRow = ({ icon, label, value, divider = false, onPress }: { icon: string, label: string, value?: string, divider?: boolean, onPress: () => void }) => {
@@ -90,7 +97,7 @@ export const SongActionsProvider = ({ children }: { children: React.ReactNode })
     const original = 'progress' in info ? info.metadata.musicInfo : info
     const snapshot: LX.Music.MusicInfo = { ...original }
     snapshot.meta = { ...original.meta, picUrl: playerState.musicInfo.pic ? playerState.musicInfo.pic : original.meta.picUrl }
-    if (next == 'album') { navigate(snapshot, next); return }
+    if (next == 'song' || next == 'albumKeyword' || next == 'album') { navigate(snapshot, next); return }
     const artists = songArtists(snapshot.singer)
     if (next == 'artist' && artists.length <= 1) { navigate(snapshot, 'artist', artists[0]); return }
     pendingSearch.current = null
@@ -149,7 +156,11 @@ export const SongActionsProvider = ({ children }: { children: React.ReactNode })
 
 const styles = StyleSheet.create({
   iconButton: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  metadata: { minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 3, borderRadius: 8, maxWidth: '100%' },
+  metadata: { minHeight: 32, minWidth: 36, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 8, alignSelf: 'flex-start', maxWidth: '100%', flexShrink: 1 },
+  compactMetadata: { minHeight: 24 },
+  credits: { flexDirection: 'row', alignItems: 'center', gap: 10, width: '100%' },
+  trackTitle: { fontWeight: '700', flexShrink: 1 },
+  creditText: { flexShrink: 1 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 },
   sheetTitle: { flex: 1, fontWeight: '600', paddingHorizontal: 10 },
   summary: { flexDirection: 'row', gap: 12, alignItems: 'center', marginHorizontal: 20, paddingTop: 6, paddingBottom: 18, borderBottomWidth: StyleSheet.hairlineWidth },

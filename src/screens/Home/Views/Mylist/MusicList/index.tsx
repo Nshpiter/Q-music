@@ -7,11 +7,10 @@ import List, { type ListType } from './List'
 import ListMusicAdd, { type MusicAddModalType as ListMusicAddType } from '@/components/MusicAddModal'
 import ListMusicMultiAdd, { type MusicMultiAddModalType as ListAddMultiType } from '@/components/MusicMultiAddModal'
 import { createStyle } from '@/utils/tools'
-import { type LayoutChangeEvent, View } from 'react-native'
+import { View } from 'react-native'
 import ActiveList, { type ActiveListType } from './ActiveList'
 import MultipleModeBar, { type SelectMode, type MultipleModeBarType } from './MultipleModeBar'
 import ListSearchBar, { type ListSearchBarType } from './ListSearchBar'
-import ListMusicSearch, { type ListMusicSearchType } from './ListMusicSearch'
 import MusicPositionModal, { type MusicPositionModalType } from './MusicPositionModal'
 import MetadataEditModal, { type MetadataEditType, type MetadataEditProps } from '@/components/MetadataEditModal'
 import MusicToggleModal, { type MusicToggleModalType } from './MusicToggleModal'
@@ -25,7 +24,6 @@ import PlaylistSyncModal, { type PlaylistSyncModalType } from '../PlaylistSyncMo
 export default ({ onBack }: { onBack?: () => void }) => {
   // const t = useI18n()
   const activeListRef = useRef<ActiveListType>(null)
-  const listMusicSearchRef = useRef<ListMusicSearchType>(null)
   const listRef = useRef<ListType>(null)
   const multipleModeBarRef = useRef<MultipleModeBarType>(null)
   const listSearchBarRef = useRef<ListSearchBarType>(null)
@@ -37,7 +35,6 @@ export default ({ onBack }: { onBack?: () => void }) => {
   const musicToggleModalRef = useRef<MusicToggleModalType>(null)
   const externalImportModalRef = useRef<ExternalImportModalType>(null)
   const playlistSyncRef = useRef<PlaylistSyncModalType>(null)
-  const layoutHeightRef = useRef<number>(0)
   const isShowMultipleModeBar = useRef(false)
   const isShowSearchBarModeBar = useRef(false)
   const selectedInfoRef = useRef<SelectInfo>()
@@ -79,6 +76,7 @@ export default ({ onBack }: { onBack?: () => void }) => {
   }, [])
   const handleShowSearch = useCallback(() => {
     listRef.current?.closeIndex()
+    listRef.current?.search('')
     isShowSearchBarModeBar.current = true
     if (isShowMultipleModeBar.current) {
       multipleModeBarRef.current?.setVisibleBar(false)
@@ -86,8 +84,9 @@ export default ({ onBack }: { onBack?: () => void }) => {
     listSearchBarRef.current?.show()
   }, [])
   const handleExitSearch = useCallback(() => {
+    if (!isShowSearchBarModeBar.current) return
     isShowSearchBarModeBar.current = false
-    listMusicSearchRef.current?.hide()
+    listRef.current?.search(null)
     listSearchBarRef.current?.hide()
     // console.log('handleExitSearch', isShowMultipleModeBar.current)
     if (isShowMultipleModeBar.current) {
@@ -108,13 +107,6 @@ export default ({ onBack }: { onBack?: () => void }) => {
     if (onBack) { onBack(); return true }
     return false
   }, [handleExitSearch, hancelExitSelect, onBack]))
-  const handleScrollToInfo = useCallback((info: LX.Music.MusicInfo) => {
-    listRef.current?.scrollToInfo(info)
-    handleExitSearch()
-  }, [handleExitSearch])
-  const onLayout = useCallback((e: LayoutChangeEvent) => {
-    layoutHeightRef.current = e.nativeEvent.layout.height
-  }, [])
 
   const handleAddMusic = useCallback((info: SelectInfo) => {
     if (info.selectedList.length) {
@@ -160,20 +152,17 @@ export default ({ onBack }: { onBack?: () => void }) => {
         />
         <ListSearchBar
           ref={listSearchBarRef}
-          onSearch={keyword => listMusicSearchRef.current?.search(keyword, layoutHeightRef.current)}
+          onSearch={keyword => listRef.current?.search(keyword)}
           onExitSearch={handleExitSearch}
         />
       </View>
-      <View style={{ flex: 1 }} onLayout={onLayout}>
+      <View style={{ flex: 1 }}>
         <List
           ref={listRef}
+          onExitSearch={handleExitSearch}
           onShowMenu={showMenu}
           onMuiltSelectMode={hancelMultiSelect}
           onSelectAll={isAll => multipleModeBarRef.current?.setIsSelectAll(isAll)}
-        />
-        <ListMusicSearch
-          ref={listMusicSearchRef}
-          onScrollToInfo={handleScrollToInfo}
         />
       </View>
       <ListMusicAdd ref={listMusicAddRef} onAdded={hancelExitSelect} />

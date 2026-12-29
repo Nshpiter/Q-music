@@ -10,7 +10,6 @@ import { HEADER_HEIGHT } from './components/Header'
 import Image from '@/components/common/Image'
 import { useStatusbarHeight } from '@/store/common/hook'
 import commonState from '@/store/common/state'
-import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import { useTrackChangeAnimation } from '@/components/player/useTrackChangeAnimation'
 import { useCoverPlayScale } from '@/components/player/useCoverPlayScale'
@@ -59,11 +58,7 @@ export default ({ componentId, wide = false }: { componentId: string, wide?: boo
         </View>
       </Animated.View>
       <Animated.View style={[styles.trackInfo, wide && { width: '84%', marginTop: 12 }, infoAnimation]}>
-        <Text size={20} style={styles.title} color={theme['q-text-primary']} numberOfLines={1}>{musicInfo.name}</Text>
-        <SongMetadata size={13} />
-        {musicInfo.album && musicInfo.album != musicInfo.name
-          ? <SongMetadata album size={12} />
-          : null}
+        <SongMetadata titleSize={20} size={14} />
       </Animated.View>
     </View>
   )
@@ -90,9 +85,5 @@ const styles = createStyle({
     width: '76%',
     alignItems: 'flex-start',
     marginTop: 20,
-  },
-  title: {
-    fontWeight: '700',
-    marginBottom: 6,
   },
 })

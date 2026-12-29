@@ -35,7 +35,7 @@ test('安卓多选下一首保持选择顺序，回听中先插播，再回到�
       '@/core/player/playInfo': { setPlayMusicInfo(listId, musicInfo, isTempPlay) { state.playMusicInfo = { listId, musicInfo, isTempPlay } } },
       '@/store/player/state': { default: state },
       '@/store/setting/state': { default: { setting: {} } },
-      '@/utils/tools': { debounceBackgroundTimer: () => noop },
+      '@/utils/tools': { debounceBackgroundTimer: () => noop, checkNotificationPermission: async() => {}, checkIgnoringBatteryOptimization: async() => {} },
       '@/utils/message': { requestMsg: { timeout: 'timeout' } },
       '@/utils/musicRequest': { withMusicRequestTimeout: async promise => promise },
       '@/plugins/player': { isInitialized: () => true, setStop: async() => {} },
@@ -101,6 +101,12 @@ test('安卓插队替换待预载曲目，旧请求迟到不会阻塞新队首�
   finishOriginal()
   events.emit('playTempPlayListChanged', [next, { tempId: 2 }])
   await tick()
+  next = { tempId: 2, musicInfo: { ...next.musicInfo, offlinePlayback: true } }
+  events.emit('playTempPlayListChanged', [next])
+  await tick()
+  const offline = getPlaybackTarget(next.musicInfo, { id: 'remembered', source: 'tx' })
+  assert.equal(offline.musicInfo, next.musicInfo)
+  assert.equal(offline.allowToggleSource, false)
   assert.deepEqual(urls, [['original', undefined, true], ['selected', 'inserted', true]])
 })
 test('重复插播保留独立历史；回听后的新选择截断旧前进路线；历史有界', () => {

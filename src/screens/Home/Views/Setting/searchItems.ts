@@ -114,7 +114,7 @@ export const SETTINGS_SEARCH_ITEMS: SettingSearchItem[] = [
   { id: 'Player/IsShowBluetoothFullLyric', title: 'setting_play_show_bluetooth_full_lyric', section: 'lyrics', keywords: '蓝牙 藍牙 bluetooth', component: Control25 },
   { id: 'Player/BackgroundPlayback', title: 'background_playback_title', section: 'background', keywords: '后台 权限 电池 自启动 無限制 後台 權限 電池 自啟動 battery permission', component: Control26 },
   { id: 'Player/IsShowNotificationImage', title: 'setting_play_show_notification_image', section: 'background', keywords: '通知 封面 notification', component: Control27 },
-  { id: 'Player/IsHandleAudioFocus', title: 'setting_play_handle_audio_focus', section: 'background', keywords: '打断 打斷 暂停 暫停 焦点 焦點 focus', component: Control28 },
+  { id: 'Player/IsHandleAudioFocus', title: 'setting_play_handle_audio_focus', section: 'background', keywords: '打断 打斷 暂停 暫停 焦点 焦點 混音 同时播放 同時播放 多应用 多應用 多音源 后台播放 後台播放 不自动暂停 不自動暫停 audio focus mix', component: Control28 },
   { id: 'Player/IsEnableAudioOffload', title: 'setting_play_audio_offload', section: 'background', keywords: '省电 省電 offload', component: Control29 },
   { id: 'Basic/Language', title: 'setting_basic_lang', section: 'basic', keywords: '语言 語言 language', component: Control30 },
   { id: 'Basic/IsAutoHidePlayBar', title: 'setting_basic_auto_hide_play_bar', section: 'basic', keywords: '迷你 播放条 播放條 mini player', component: Control31 },

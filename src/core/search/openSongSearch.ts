@@ -1,14 +1,17 @@
 import { popToRoot } from '@/navigation'
 import { setNavActiveId } from '@/core/common'
 import commonState from '@/store/common/state'
+import { getSearchSetting } from '@/utils/data'
 import { buildSongSearchRequest, requestSearch } from './navigation'
 
 export const openSongSearch = async(...args: Parameters<typeof buildSongSearchRequest>) => {
   const request = buildSongSearchRequest(...args)
   if (!request.keyword) return
   const playerId = commonState.componentIds.playDetail
-  // 先收起播放详情及其下面的详情页，再交给主页搜索；不改变播放队列。
+  // 专辑详情必须使用原平台的 ID；普通关键词搜索沿用用户手选的音乐搜索源。
+  const preference = request.related ? null : getSearchSetting().catch(() => null)
   if (playerId) await popToRoot(playerId)
-  requestSearch(request)
+  const saved = await preference
+  requestSearch({ ...request, source: saved?.musicSource ?? saved?.source ?? request.source })
   setNavActiveId('nav_search')
 }

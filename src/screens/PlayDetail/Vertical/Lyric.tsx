@@ -294,8 +294,7 @@ export default ({ active = true, wide = false, immersive = false }: { active?: b
           {immersive ? <View pointerEvents="none" style={styles.coverRim} /> : null}
         </View>
         <View style={styles.trackText}>
-          <Text size={13} style={styles.trackTitle} color={theme['q-text-primary']} numberOfLines={1}>{musicInfo.name}</Text>
-          <SongMetadata size={11} />
+          <SongMetadata titleSize={14} size={12} compact />
         </View>
       </>}
       {musicInfo.tlrc ? <Button
@@ -365,7 +364,6 @@ const styles = createStyle({
   cover: { width: 36, height: 36, borderRadius: 8 },
   coverRim: { ...StyleSheet.absoluteFillObject, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.20)' },
   trackText: { flex: 1, minWidth: 0, marginLeft: 10 },
-  trackTitle: { fontWeight: '600', marginBottom: 2 },
   translationButton: { minWidth: 72, height: 34, paddingHorizontal: 10, marginLeft: 8, borderRadius: 17, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
   pillActiveText: { fontWeight: '600' },
   line: { paddingVertical: 14 },

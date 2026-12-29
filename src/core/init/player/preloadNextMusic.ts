@@ -18,6 +18,7 @@ const preloadNextMusicUrl = async(curTime: number) => {
     const info = await getNextPlayMusicInfo()
     if (!info || task !== preloadMusicInfo) return
     task.info = info
+    if (!('progress' in info.musicInfo) && info.musicInfo.offlinePlayback) return
     const target = getPlaybackTarget(info.musicInfo)
     const url = await getMusicUrl(target)
     if (!url || task !== preloadMusicInfo) return

@@ -2,7 +2,7 @@ import EmptyList from './EmptyList'
 import ListSkeleton from '@/components/common/ListSkeleton'
 import { playFromList } from '@/core/player/selection'
 import { useMemo, useRef, useState, useEffect, useLayoutEffect, useCallback, forwardRef, useImperativeHandle } from 'react'
-import { FlatList, View, type NativeScrollEvent, type NativeSyntheticEvent, type FlatListProps } from 'react-native'
+import { FlatList, Keyboard, View, type NativeScrollEvent, type NativeSyntheticEvent, type FlatListProps } from 'react-native'
 
 import listState from '@/store/list/state'
 import playerState from '@/store/player/state'
@@ -11,6 +11,8 @@ import { getListPosition, saveListPosition } from '@/utils/data'
 import { getListMusics, setActiveList } from '@/core/list'
 import ListItem from './ListItem'
 import SongIndex, { IndexHeading, type SongIndexRef, useSongIndex } from './SongIndex'
+import { SearchSummary } from './ListMusicSearch'
+import { searchListMusic } from '@/utils/filterTracks'
 import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 import { createStyle, getRowInfo } from '@/utils/tools'
 import { usePlayInfo, usePlayMusicInfo } from '@/store/player/hook'
@@ -23,6 +25,7 @@ import { useDockInset } from '@/components/common/DockInset'
 type FlatListType = FlatListProps<LX.Music.MusicInfo>
 
 export interface ListProps {
+  onExitSearch: () => void
   onShowMenu: (musicInfo: LX.Music.MusicInfo, index: number, position: Position) => void
   onMuiltSelectMode: () => void
   onSelectAll: (isAll: boolean) => void
@@ -32,7 +35,7 @@ export interface ListType {
   setSelectMode: (mode: SelectMode) => void
   selectAll: (isAll: boolean) => void
   getSelectedList: () => LX.List.ListMusics
-  scrollToInfo: (info: LX.Music.MusicInfo) => void
+  search: (keyword: string | null) => void
   scrollToTop: () => void
   closeIndex: () => boolean
 }
@@ -50,7 +53,7 @@ const usePlayIndex = () => {
 }
 
 
-const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, onSelectAll }, ref) => {
+const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, onSelectAll, onExitSearch }, ref) => {
   const dockInset = useDockInset()
   const { songRowHeight } = useAdaptiveLayout()
   const [loaded, setLoaded] = useState(false)
@@ -74,8 +77,22 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   const songIndex = useSongIndex(currentList)
   const railRef = useRef<SongIndexRef>(null)
   const [indexOpen, setIndexOpen] = useState(false)
-  const indexed = indexOpen ? songIndex : undefined
+  const [search, setSearch] = useState<string | null>(null)
+  const searchRef = useRef(search)
+  searchRef.current = search
+  const keyword = search ?? ''
+  const filtered = useMemo(() => searchListMusic(currentList, keyword), [currentList, keyword])
+  const indexed = indexOpen && search == null ? songIndex : undefined
+  const displayed = filtered ?? indexed
   const originalOffset = useRef(0)
+  const previousKeyword = useRef('')
+  // 仅关键词改变时滚动；播放高亮和补齐封面不会重置搜索结果的位置。
+  useLayoutEffect(() => {
+    if (keyword || previousKeyword.current) {
+      flatListRef.current?.scrollToOffset({ offset: keyword ? 0 : originalOffset.current, animated: false })
+    }
+    previousKeyword.current = keyword
+  }, [keyword])
   const browsingIndex = useRef(false)
   const scrollingTracks = useRef(false)
   const closeIndex = useCallback((offset = originalOffset.current) => {
@@ -131,14 +148,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
     getSelectedList() {
       return selectedListRef.current
     },
-    scrollToInfo(info) {
-      closeIndex()
-      void getListMusics(listState.activeListId).then((list) => {
-        const index = list.findIndex(m => m.id == info.id)
-        if (index < 0) return
-        flatListRef.current?.scrollToIndex({ index: Math.floor(index / (rowInfo.current.rowNum ?? 1)), viewPosition: 0.3, animated: true })
-      })
-    },
+    search: setSearch,
     scrollToTop() {
       closeIndex(0)
       flatListRef.current?.scrollToOffset({
@@ -152,6 +162,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
     let isUpdateingList = true
     const updateList = (id: string) => {
       if (currentListIdRef.current == id) return
+      if (currentListIdRef.current) onExitSearch()
       closeIndex(0)
       originalOffset.current = 0
       isUpdateingList = true
@@ -167,6 +178,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
           setList([...list])
           setLoaded(true)
           requestAnimationFrame(() => {
+            if (currentListIdRef.current != id) return
             isUpdateingList = false
             listFirstScrollRef.current = true
             if (waitJumpListPositionRef.current) {
@@ -197,6 +209,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
     }
 
     const handleJumpPosition = () => {
+      onExitSearch()
       closeIndex()
       global.lx.jumpMyListPosition = false
       requestAnimationFrame(() => {
@@ -232,7 +245,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       global.app_event.off('myListMusicUpdate', handleChange)
       global.app_event.off('jumpListPosition', handleJumpPosition)
     }
-  }, [closeIndex])
+  }, [closeIndex, onExitSearch])
 
   const activeIndex = usePlayIndex()
   const handlePlay = (index: number) => {
@@ -282,7 +295,8 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
     // console.log(global.lx.homePagerIdle)
     requestAnimationFrame(() => {
       // console.log(global.lx.homePagerIdle)
-      if (!global.lx.homePagerIdle || currentListRef.current[index] !== item) return
+      if (!global.lx.homePagerIdle || currentListIdRef.current != listState.activeListId || currentListRef.current[index] !== item) return
+      if (searchRef.current != null) Keyboard.dismiss()
       if (isMultiSelectModeRef.current) {
         handleSelect(item, index)
       } else {
@@ -291,16 +305,23 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
     })
   }
 
+  const locate = (index: number) => {
+    const offset = Math.floor(index / (rowInfo.current.rowNum ?? 1)) * songRowHeight
+    if (searchRef.current) originalOffset.current = offset
+    if (searchRef.current != null) onExitSearch()
+    closeIndex(offset)
+  }
   const handleLongPress = (item: LX.Music.MusicInfo, index: number) => {
-    if (isMultiSelectModeRef.current) return
+    if (isMultiSelectModeRef.current || currentListRef.current[index] !== item) return
     // 范围多选以原歌单为准，先定位到长按的那一首。
-    closeIndex(Math.floor(index / (rowInfo.current.rowNum ?? 1)) * songRowHeight)
+    locate(index)
     prevSelectIndexRef.current = index
     handleUpdateSelectedList([item])
     onMuiltSelectMode()
   }
 
   const handleScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (filtered != null || currentListIdRef.current != listState.activeListId) return
     if (indexed != null || browsingIndex.current) {
       if (!indexed || !browsingIndex.current || !scrollingTracks.current) return
       const first = Math.floor(nativeEvent.contentOffset.y / songRowHeight) * (rowInfo.current.rowNum ?? 1)
@@ -321,7 +342,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   const renderItem: FlatListType['renderItem'] = ({ item, index }) => (
     <ListItem
       item={item}
-      index={indexed?.positions[index] ?? index}
+      index={displayed?.positions[index] ?? index}
       displayIndex={index}
       activeIndex={activeIndex}
       onPress={handlePress}
@@ -347,9 +368,11 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       onScrollBeginDrag={() => { scrollingTracks.current = true }}
       style={styles.list}
       contentContainerStyle={{ paddingBottom: dockInset }}
-      data={indexed?.tracks ?? currentList}
-      showsVerticalScrollIndicator={!songIndex || isMultiSelectMode}
-      ListEmptyComponent={loaded ? <EmptyList /> : <ListSkeleton variant="song" itemHeight={songRowHeight} />}
+      data={displayed?.tracks ?? currentList}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      showsVerticalScrollIndicator={!songIndex || isMultiSelectMode || search != null}
+      ListEmptyComponent={!loaded ? <ListSkeleton variant="song" itemHeight={songRowHeight} /> : filtered ? null : <EmptyList />}
       maxToRenderPerBatch={indexed ? 8 : 4}
       numColumns={rowInfo.current.rowNum}
       horizontal={false}
@@ -365,9 +388,10 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   return <View style={styles.body}>
     <View style={styles.container}>
       {indexed && <IndexHeading onClose={closeIndex} />}
+      {filtered && loaded && <SearchSummary count={filtered.tracks.length} onLocate={activeIndex >= 0 && activeIndex < currentList.length ? () => { locate(activeIndex) } : undefined} />}
       {list}
     </View>
-    {songIndex && !isMultiSelectMode && <SongIndex ref={railRef} groups={songIndex.groups} onJump={jumpToGroup} />}
+    {songIndex && search == null && !isMultiSelectMode && <SongIndex ref={railRef} groups={songIndex.groups} onJump={jumpToGroup} />}
   </View>
 })
 

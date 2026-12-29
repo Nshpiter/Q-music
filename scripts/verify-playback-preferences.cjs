@@ -13,7 +13,7 @@ const file = {
   remove: mobile ? 'src/utils/removeLocalMusic.ts' : 'src/renderer/utils/removeLocalMusic.ts',
 }
 function load(file, dependencies = {}) {
-  const context = { AbortController, exports: {}, require: id => {
+  const context = { AbortController, global: { i18n: { t: key => key } }, exports: {}, require: id => {
     if (!(id in dependencies)) throw Error(id)
     return dependencies[id]
   } }
@@ -184,7 +184,7 @@ test('存储权限被拒绝时不删除音频或歌词文件', async() => {
   assert.deepEqual(f.removed, [])
 })
 
-function playbackFixture(cachedUrl) {
+function playbackFixture(cachedUrl, offline = {}) {
   const timers = new Map()
   const calls = []
   const requestMsg = { timeout: 'timeout', cancelRequest: 'cancelled' }
@@ -223,7 +223,7 @@ function playbackFixture(cachedUrl) {
     },
   })
   const music = load('src/core/music/index.ts', {
-    ...common, './online': online, './download': download, './local': local, './utils': {},
+    ...common, './online': online, './download': download, './local': local, './utils': {}, './offlinePlayback': offline,
     './preferLocal': { findLocalPlayback: (info, quality, signal) => {
       calls.push(['scan', signal]); return never()
     } },
@@ -236,6 +236,78 @@ function playbackFixture(cachedUrl) {
   }
   return { music, expire, calls, timers }
 }
+
+test('冷启动查看缓存只准备播放器，不触发播放或权限弹窗；未开启缓存或旧版原生模块安全跳过', async() => {
+  const calls = []
+  const setting = { 'player.cacheSize': '0' }
+  const player = {}
+  const cache = load('src/core/music/offlineCache.ts', {
+    'react-native': { NativeModules: { TrackPlayerModule: player } },
+    '@/plugins/player': {
+      isInitialized: () => calls.includes('init'),
+      initialForSettings: async options => { assert.equal(options, setting); calls.push('init') },
+    },
+    '@/store/setting/state': { setting },
+    '@/utils/musicRequest': { withMusicRequestTimeout: promise => promise },
+    '@/utils/message': { requestMsg: { timeout: 'timeout' } },
+  })
+  assert.equal((await cache.getCachedMusicIds()).size, 0)
+  player.getCachedMusicIds = async() => { calls.push('list'); return ['a/b#c', 'a/b#c'] }
+  assert.equal((await cache.getCachedMusicIds()).size, 0)
+  setting['player.cacheSize'] = '1024'
+  assert.deepEqual([...await cache.getCachedMusicIds()], ['a/b#c'])
+  assert.equal(cache.getOfflineCacheUrl('a/b#c'), 'qmusic-cache://track/a%2Fb%23c')
+  await cache.getCachedMusicIds()
+  assert.deepEqual(calls, ['init', 'list', 'list'])
+})
+
+test('离线播放只解析可读的完整本地文件、同平台已完成的下载和完整缓存；失效不会改走网络', async() => {
+  const files = new Map([['/local', 102], ['content://audio/1', 11], ['/good', 100], ['/cut', 23], ['/empty', 0], ['/denied', 456]])
+  const checks = []
+  const cached = new Set(['cache', 'download'])
+  const tasks = ['good', 'cut', 'waiting'].map((name, index) => ({
+    musicInfo: track(index ? name : 'download'), downloaded: 100, status: index === 2 ? 'waiting' : 'completed', filePath: '/' + name, quality: 'flac',
+  }))
+  let listener, changes = 0, cacheQueries = 0
+  const offline = load('src/core/music/offlinePlayback.ts', {
+    '@/core/download/store': {
+      getDownloadTasks: () => tasks, restoreDownloadTasks: async() => {},
+      subscribeDownloadTasks: fn => { listener = fn; listener(tasks); return () => {} },
+    },
+    './offlineCache': { getCachedMusicIds: async() => { cacheQueries++; return cached }, getOfflineCacheUrl: id => 'qmusic-cache:' + id },
+    '@/utils/fs': { stat: async path => {
+      checks.push(path)
+      if (!files.has(path)) throw Error('missing')
+      return { isFile: true, canRead: path !== '/denied', size: files.get(path) }
+    } },
+  })
+  offline.subscribeOfflineDownloads(() => { changes++ })
+  listener([...tasks.slice(0, 2), { ...tasks[2], progress: 95 }])
+  assert.equal(changes, 0)
+  listener(tasks.slice(1))
+  assert.equal(changes, 1)
+  const local = path => track(path, { source: 'local', meta: { filePath: path } })
+  const tracks = [
+    track('download'), track('cache'), track('cut'), track('waiting'), track('alias', { meta: { songId: 'download' } }),
+    track('other', { source: 'wy', meta: { songId: 'download' } }), local('/good'), local('/local'), local('content://audio/1'),
+    local('/empty'), local('/denied'), local('/gone'), local('https://example.invalid/bad'),
+  ]
+  const results = await offline.resolveOfflinePlayback(tracks)
+  assert.deepEqual(tracks.map(t => results.get(t)?.url), ['/good', 'qmusic-cache:cache', undefined, undefined, '/good', undefined, '/good', '/local', 'content://audio/1', undefined, undefined, undefined, undefined])
+  assert.equal(checks.filter(path => path === '/good').length, 1)
+  assert.equal(results.get(tracks[0]).quality, 'flac')
+  assert.equal(results.get(tracks[1]).isFromCache, true)
+  const { music, calls } = playbackFixture('online-url', offline)
+  const play = async track => music.getMusicUrl({ musicInfo: { ...track, offlinePlayback: true }, isRefresh: true })
+  assert.equal(await play(tracks[0]), '/good')
+  assert.equal(cacheQueries, 1)
+  assert.equal(await play(tracks[1]), 'qmusic-cache:cache')
+  assert.equal(cacheQueries, 2)
+  cached.clear()
+  files.clear()
+  for (const i of [0, 1, 7]) await assert.rejects(play(tracks[i]), /play_history_offline_missing/)
+  assert.deepEqual(calls, [])
+})
 test('安卓本地匹配与地址缓存无响应后仍能播放备用地址，预加载走同一个入口', async() => {
   const { music, expire, calls, timers } = playbackFixture()
   const result = music.getMusicUrl({ musicInfo: track('song', { source: 'kg' }) })

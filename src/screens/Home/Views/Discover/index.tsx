@@ -82,7 +82,7 @@ export default memo(() => {
     }
     applySource('all')
     void getSearchSetting().then(info => {
-      if (active) applySource(info.source)
+      if (active) applySource(info.musicSource ?? info.source)
     }).catch(() => {})
     const off = onSearchSourceChanged(nextSource => {
       if (active) applySource(nextSource)
@@ -94,7 +94,7 @@ export default memo(() => {
   }, [])
 
   const handleSourceChange = useCallback((source: MusicSource) => {
-    void saveSearchSetting({ source })
+    void saveSearchSetting({ source, musicSource: source })
     notifySearchSourceChanged(source)
   }, [])
 

@@ -79,3 +79,56 @@ patch(metadataManager,
 patch(metadataManager,
   '        updatePlayback(isPlaying);',
   '        updatePlayback(Utils.isPlaying(playback.getState()));')
+
+// 复用 TrackPlayer 唯一的 SimpleCache，避免第二个实例争用目录或把部分预加载当作离线歌曲。
+const playerRoot = 'react-native-track-player/android/src/main/java/com/guichaguri/trackplayer/'
+const cacheHelper = path.join(__dirname, 'android/OfflineTrackCache.java')
+const cacheTarget = path.join(__dirname, '../node_modules', playerRoot, 'service/player/OfflineTrackCache.java')
+if (!fs.existsSync(cacheTarget) || !fs.readFileSync(cacheHelper).equals(fs.readFileSync(cacheTarget))) {
+  fs.copyFileSync(cacheHelper, cacheTarget)
+}
+const localPlayback = playerRoot + 'service/player/LocalPlayback.java'
+patch(localPlayback,
+  '    public DataSource.Factory enableCaching(DataSource.Factory ds) {',
+  `    public void getCachedMusicIds(Promise promise) {
+        OfflineTrackCache.list(cache, promise);
+    }
+
+    public DataSource.Factory offlineSource(String id) {
+        return OfflineTrackCache.readOnly(cache, id);
+    }
+
+    public DataSource.Factory enableCaching(DataSource.Factory ds, String musicId) {`)
+patch(localPlayback,
+  '                                .setUpstreamDataSourceFactory(ds)',
+  `                                .setCacheKeyFactory(OfflineTrackCache.tag(cache, musicId))
+                                .setUpstreamDataSourceFactory(ds)`)
+const track = playerRoot + 'service/models/Track.java'
+patch(track,
+  '        } else if(Utils.isLocal(uri)) {',
+  `        } else if ("qmusic-cache".equals(uri.getScheme())) {
+            ds = playback.offlineSource(uri.getLastPathSegment());
+        } else if(Utils.isLocal(uri)) {`)
+patch(track,
+  '            ds = playback.enableCaching(factory);',
+  '            ds = playback.enableCaching(factory, type == TrackType.DEFAULT ? originalItem.getString("musicId") : null);')
+patch(playerRoot + 'module/MusicModule.java',
+  '    public void isCached(String url, final Promise callback) {',
+  `    public void getCachedMusicIds(final Promise callback) {
+        MusicBinder current = binder;
+        if (current == null) {
+            callback.resolve(Arguments.createArray());
+            return;
+        }
+        current.post(() -> {
+            Object playback = current == binder ? current.getPlayback() : null;
+            if (playback instanceof com.guichaguri.trackplayer.service.player.LocalPlayback) {
+                ((com.guichaguri.trackplayer.service.player.LocalPlayback) playback).getCachedMusicIds(callback);
+            } else {
+                callback.resolve(Arguments.createArray());
+            }
+        });
+    }
+
+    @ReactMethod
+    public void isCached(String url, final Promise callback) {`)

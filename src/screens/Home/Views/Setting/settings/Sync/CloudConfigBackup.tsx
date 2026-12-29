@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 import Clipboard from '@react-native-clipboard/clipboard'
 import Text from '@/components/common/Text'
@@ -6,7 +6,7 @@ import CheckBox from '@/components/common/CheckBox'
 import PressButton from '@/components/common/Button'
 import { useTheme } from '@/store/theme/hook'
 import { confirmDialog } from '@/utils/tools'
-import { generateCloudBackupKey, listCloudBackups } from '@/core/cloudLibrary'
+import { generateCloudBackupKey, listCloudBackups, type CloudConfig } from '@/core/cloudLibrary'
 import { uploadCloudConfig, previewCloudConfig } from '@/core/cloudConfigBackup'
 import type { SnapshotSelection } from '@/utils/cloudSnapshot'
 import InputItem from '../../components/InputItem'
@@ -15,7 +15,7 @@ import SubTitle from '../../components/SubTitle'
 
 const names = { tx: 'QQ 音乐', wy: '网易云音乐', kg: '酷狗音乐' }
 const choices = [{ key: 'settings', name: '通用设置' }, { key: 'sources', name: '音源与主备顺序' }, { key: 'accounts', name: '账号登录状态' }] as const
-export default ({ disabled, connection, onBusyChange, defaultExpanded = false }: { defaultExpanded?: boolean, disabled: boolean, connection: string, onBusyChange: (value: boolean) => void }) => {
+export default memo(({ disabled, connection, onBusyChange, defaultExpanded = false }: { defaultExpanded?: boolean, disabled: boolean, connection: CloudConfig | null, onBusyChange: (value: boolean) => void }) => {
   const theme = useTheme()
   const [expanded, setExpanded] = useState(defaultExpanded)
   const [selected, setSelected] = useState<SnapshotSelection>({ settings: true, sources: true, accounts: false })
@@ -85,4 +85,4 @@ export default ({ disabled, connection, onBusyChange, defaultExpanded = false }:
       {status ? <Text accessibilityLiveRegion="polite" size={12} style={{ marginHorizontal: 16, marginVertical: 12 }} color={theme['q-text-primary']}>{status}</Text> : null}
     </> : null}
   </View>
-}
+})

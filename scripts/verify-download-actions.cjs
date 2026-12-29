@@ -141,7 +141,7 @@ function downloads(db = new Map(), hooks = {}) {
     CachesDirectoryPath: '/cache',
     exists: async file => files.has(file),
     unlink: async file => { files.delete(file) },
-    moveFile: async(from, to) => { assert.ok(files.delete(from)); files.add(to) },
+    moveFile: async(from, to) => { await hooks.move?.(); assert.ok(files.delete(from)); files.add(to) },
     mkdir: async() => {},
     stopDownload(id) { jobs[id].reject(Error('cancel')) },
     downloadFile(options) {
@@ -149,7 +149,7 @@ function downloads(db = new Map(), hooks = {}) {
       const jobId = jobs.length
       options.begin({ contentLength: 50 })
       const promise = new Promise((resolve, reject) => jobs.push({
-        ...options, reject, done: (bytesWritten = 50) => { resolve({ statusCode: 200, bytesWritten }) },
+        ...options, reject, done: (bytesWritten = 50, statusCode = 200) => { resolve({ statusCode, bytesWritten }) },
       }))
       return { promise, jobId }
     },
@@ -172,6 +172,7 @@ function downloads(db = new Map(), hooks = {}) {
     '@/store/setting/state': { setting: { 'download.fileName': '歌名' } },
     '@/core/music/online': { getMusicPlayUrlInfo: async options => {
       requests.push(options)
+      if (hooks.resolve) return hooks.resolve(options)
       return { url: 'https://audio.test/secret', quality: '128k' }
     } },
     './location': { getDownloadDirectory: () => '/Music' },
@@ -220,6 +221,90 @@ test('下载按真实音质保存；重启并发恢复和新增不丢任务，�
   await flush()
   assert.equal(restored.requests.length, 2)
   assert.equal(restored.requests[1].quality, 'flac')
+  assert.equal(restored.requests[1].isRefresh, true)
+})
+
+test('下载和失败重试都重新取址，保留原平台和指定音质，不把签名或错误信息写入记录', async() => {
+  let attempt = 0
+  const h = downloads(new Map(), { resolve: options => {
+    if (++attempt == 1) throw Error('requested quality unavailable ?token=secret')
+    return { url: 'https://audio.test/new?token=secret', quality: options.quality }
+  } })
+  const song = track('song', 'wy')
+  await h.downloadMusics([song], 'flac24bit')
+  await flush()
+  const [task] = h.getDownloadTasks()
+  assert.equal(task.reason, 'download_quality_unavailable')
+  assert.equal(h.jobs.length, 0)
+  await h.retryDownload(task.id)
+  await flush()
+  h.jobs[0].done(0, 403)
+  await flush()
+  assert.equal(h.getDownloadTask(task.id).reason, 'download_access_denied')
+  assert.equal(h.files.size, 0)
+  assert.equal(JSON.stringify([...h.db]).includes('secret'), false)
+  await h.downloadMusics([song], 'flac24bit')
+  await flush()
+  assert.equal(h.requests.length, 3)
+  for (const request of h.requests) {
+    assert.equal(request.isRefresh, true)
+    assert.equal(request.allowToggleSource, false)
+    assert.equal(request.quality, 'flac24bit')
+  }
+  h.jobs[1].begin({ contentLength: 50, headers: { 'Content-Range': 'bytes 0-49/50' } })
+  h.jobs[1].done(50, 206)
+  await flush()
+  assert.equal(h.getDownloadTask(task.id).filePath, '/Music/song.flac')
+  assert.equal(h.getDownloadTask(task.id).reason, undefined)
+})
+
+test('单首可明确改用标准音质重试，不影响其他任务或已有下载', async() => {
+  const h = downloads(new Map(), { resolve: async options => {
+    if (options.quality !== '128k') throw Error('requested quality unavailable')
+    return { url: 'https://audio.test/song', quality: options.quality }
+  } })
+  const one = track('one', 'wy')
+  await h.downloadMusics([one, track('two', 'wy')], 'flac24bit')
+  await flush()
+  const [first, second] = h.getDownloadTasks().sort((a, b) => a.createdAt - b.createdAt)
+  assert.equal(await h.retryDownload(first.id, '128k'), true)
+  await flush()
+  h.jobs[0].done()
+  await flush()
+  assert.equal(h.getDownloadTask(first.id), undefined)
+  assert.equal(h.getDownloadTask(second.id), second)
+  assert.equal(h.getDownloadTasks().find(row => row.status === 'completed').filePath, '/Music/one.mp3')
+  await h.downloadMusics([one], 'flac24bit')
+  await flush()
+  assert.equal(await h.retryDownload(first.id, '128k'), 'duplicate')
+  assert.equal(h.getDownloadTask(first.id).status, 'error')
+  assert.equal(h.jobs.length, 1)
+})
+
+test('拦截错误页、分片和限流响应，区分网络与保存失败，重启后仍可查看原因', async() => {
+  for (const [status, headers, reason, hooks = {}] of [
+    [200, { 'Content-Type': 'text/html; charset=utf-8' }, 'download_invalid_response'],
+    [200, { 'content-type': 'application/problem+json' }, 'download_invalid_response'],
+    [206, { 'CONTENT-RANGE': 'bytes 0-49/100' }, 'download_incomplete'],
+    [429, {}, 'download_busy'],
+    [410, {}, 'download_no_url'],
+    [503, {}, 'download_network_error'],
+    [200, {}, 'download_save_error', { move() { throw Error('EACCES') } }],
+    [200, {}, 'download_no_space', { move() { throw Error('ENOSPC') } }],
+  ]) {
+    const h = downloads(new Map(), hooks)
+    await h.downloadMusics([track('song', 'wy')], 'flac24bit')
+    await flush()
+    h.jobs[0].begin({ contentLength: 50, headers })
+    h.jobs[0].done(50, status)
+    await flush()
+    const restored = downloads(h.db)
+    await restored.restoreDownloadTasks()
+    const [task] = restored.getDownloadTasks()
+    assert.equal(task.reason, reason)
+    assert.equal(task.filePath, null)
+    assert.equal(h.files.size, 0)
+  }
 })
 
 test('清理缓存与下载互斥；主动取消释放名额，迟到的进度事件不能覆盖重试状态', async() => {

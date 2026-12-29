@@ -225,10 +225,15 @@ export const getAccountPlaylistTracks = async(session: PlaylistSession, id: stri
       const batch = ids.slice(offset, offset + 200)
       const detail = await wyRequest(session, 'v3/song/detail', { c: JSON.stringify(batch.map(songId => ({ id: songId }))) }, signal)
       if (!Array.isArray(detail.songs) || !Array.isArray(detail.privileges)) fail('incomplete')
-      const songs: Row[] = batch.map(songId => detail.songs.find((song: Row) => String(song.id) == songId) ?? fail('incomplete'))
-      // 权限和歌曲必须按 ID 对齐，不能将缺失权限静默当成空歌单。
-      const privileges = songs.map(song => detail.privileges.find((item: Row) => String(item.id) == String(song.id)) ?? fail('incomplete'))
-      tracks.push(...wySongList.filterListDetail({ playlist: { tracks: songs }, privileges }).map((song: unknown) => toNewMusicInfo(song) as LX.Music.MusicInfoOnline))
+      const byId = new Map<string, Row>()
+      for (const song of detail.songs as Row[]) {
+        if (song?.id != null) byId.set(String(song.id), song)
+      }
+      const songs = batch.map(songId => byId.get(songId) ?? fail('incomplete'))
+      // 统一由歌单解析器对齐权限；缺失一首也不能覆盖本地完整歌单。
+      const parsed = wySongList.filterListDetail({ playlist: { tracks: songs }, privileges: detail.privileges })
+      if (parsed.length != batch.length) fail('incomplete')
+      tracks.push(...parsed.map((song: unknown) => toNewMusicInfo(song) as LX.Music.MusicInfoOnline))
       progress?.(tracks.length, ids.length)
     }
     if (tracks.length != ids.length) fail('incomplete')

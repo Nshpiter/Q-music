@@ -176,6 +176,38 @@ test('多歌手单独搜索，缺专辑 ID 时降级关键词，本地音乐不�
   assert.equal(local.source, 'all'); assert.equal(local.related, undefined)
 })
 
+test('播放页关键词沿用手选音乐源；切换分类、外部跳转和查看原平台专辑不会覆盖它', async() => {
+  const nav = load('navigation.ts')
+  let saved = { source: 'wy', type: 'music' }
+  const data = load('../../utils/data.ts', {
+    '@/plugins/storage': { getData: async() => saved, saveData: async(_, value) => { saved = { ...value } } },
+    '@/config/constant': { storageDataPrefix: {}, NAV_MENUS: [], DEFAULT_SETTING: { search: { source: 'all', type: 'music' } } },
+    './common': { throttle: fn => fn }, './userApiImport': {},
+  })
+  const api = load('openSongSearch.ts', {
+    './navigation': nav, '@/utils/data': data,
+    '@/navigation': {}, '@/core/common': { setNavActiveId() {} },
+    '@/store/common/state': { default: { componentIds: {} } },
+  })
+  const search = async(...args) => { await api.openSongSearch(...args); return nav.takeSearchRequest() }
+  assert.equal((await search(song, 'song')).source, 'wy')
+  await data.saveSearchSetting({ source: 'bi', musicSource: 'bi' })
+  await data.saveSearchSetting({ type: 'album', source: 'all' })
+  assert.equal(saved.musicSource, 'bi')
+  assert.equal((await search(song, 'artist', '歌手甲')).source, 'bi')
+  const keyword = await search(song, 'albumKeyword')
+  assert.equal(keyword.source, 'bi')
+  assert.equal(keyword.keyword, '专辑')
+  assert.equal(keyword.related, undefined)
+  const native = await search(song, 'album')
+  assert.equal(native.source, 'tx')
+  assert.equal(native.related.song.id, song.id)
+  assert.equal((await search({ ...song, source: 'local' }, 'album')).source, 'bi')
+  await data.saveSearchSetting({ source: 'all', musicSource: 'all' })
+  assert.equal((await search(song, 'song')).source, 'all')
+  assert.equal(await search({ ...song, meta: {} }, 'albumKeyword'), null)
+})
+
 test('播放器关闭完成后才切换主页搜索；导航失败不发布残留请求', async() => {
   const nav = load('navigation.ts')
   const calls = []
@@ -183,6 +215,7 @@ test('播放器关闭完成后才切换主页搜索；导航失败不发布残�
   const state = { componentIds: { home: 'home', playDetail: 'player' } }
   const api = load('openSongSearch.ts', {
     './navigation': nav,
+    '@/utils/data': { getSearchSetting: async() => { throw Error('unavailable') } },
     '@/navigation': { popToRoot: id => { calls.push(id); return new Promise(resolve => { finish = resolve }) } },
     '@/core/common': { setNavActiveId: id => calls.push(id) },
     '@/store/common/state': { default: state },
@@ -190,9 +223,11 @@ test('播放器关闭完成后才切换主页搜索；导航失败不发布残�
   const pending = api.openSongSearch(song, 'artist', '歌手乙')
   assert.deepEqual(calls, ['player']); assert.equal(nav.takeSearchRequest(), null)
   finish(); await pending
-  assert.deepEqual(calls, ['player', 'nav_search']); assert.equal(nav.takeSearchRequest().keyword, '歌手乙')
+  const request = nav.takeSearchRequest()
+  assert.deepEqual(calls, ['player', 'nav_search']); assert.equal(request.keyword, '歌手乙'); assert.equal(request.source, 'tx')
   const failed = load('openSongSearch.ts', {
     './navigation': nav,
+    '@/utils/data': { getSearchSetting: async() => ({ source: 'kg' }) },
     '@/navigation': { popToRoot: async() => { throw Error('gone') } },
     '@/core/common': { setNavActiveId: () => assert.fail('must not switch') },
     '@/store/common/state': { default: state },

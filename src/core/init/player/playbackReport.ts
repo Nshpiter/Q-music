@@ -5,8 +5,8 @@ import { getCurrentTrack, isTempTrack } from '@/plugins/player/playList'
 import { MIN_REPORT_SECONDS, originalPlaybackIdentity, openPlaybackSession, reportPlaybackFinish, reportPlaybackStart } from '@/core/musicAccount/playbackReport'
 
 const MAX_ATTEMPTS = 2
-// 开始记录发出后只需继续累计时长，降低后台采样频率。
-const IDLE_SAMPLE_EVERY = 3
+// 开始记录发出后只需累计时长，直接降低原生计时器频率，避免每秒唤醒 JS。
+const IDLE_SAMPLE_MS = 3000
 
 const isAccountError = (error: unknown) => ['login_required', 'account_changed'].includes((error as Error)?.message)
 const wait = async(ms: number) => new Promise<void>(resolve => { BackgroundTimer.setTimeout(resolve, ms) })
@@ -24,7 +24,6 @@ export default () => {
     disabled: boolean
   } | null = null
   let timer: number | null = null
-  let ticks = 0
   let generation = 0
   const sampling = { active: false }
   let baseline: { trackId: string, position: number, at: number } | null = null
@@ -85,6 +84,10 @@ export default () => {
         entry.retryAt = performance.now() + 2000
       } finally {
         entry.sending = false
+        if (timer != null && current == entry && (entry.started || entry.attempts >= MAX_ATTEMPTS)) {
+          BackgroundTimer.clearInterval(timer)
+          timer = BackgroundTimer.setInterval(() => { void sample() }, IDLE_SAMPLE_MS)
+        }
       }
     } catch {
       // 旧采样失败不能清除新一轮播放的进度基线。
@@ -96,13 +99,8 @@ export default () => {
   }
   const start = () => {
     if (timer != null) return
-    ticks = 0
-    timer = BackgroundTimer.setInterval(() => {
-      ticks++
-      const idle = current != null && (current.started || current.attempts >= MAX_ATTEMPTS)
-      if (idle && ticks % IDLE_SAMPLE_EVERY) return
-      void sample()
-    }, 1000)
+    const idle = current != null && (current.started || current.attempts >= MAX_ATTEMPTS)
+    timer = BackgroundTimer.setInterval(() => { void sample() }, idle ? IDLE_SAMPLE_MS : 1000)
     void sample()
   }
   // 播放结束、切歌或停止时，按实际有效秒数回传本次播放。

@@ -40,7 +40,7 @@ export default memo(() => {
   const isCurrentTrack = Boolean(currentMusic && playerMusicInfo.id == currentMusic.id)
   // 高亮以实际播放档位为准，与播放页音质徽标保持一致；未解析出实际档位时再回退到请求档位（#61）。
   const reported = isCurrentTrack ? playerMusicInfo.quality ?? playerMusicInfo.requestedQuality : null
-  const onlineMusic = currentMusic && !('progress' in currentMusic) && currentMusic.source != 'local'
+  const onlineMusic = currentMusic && !('progress' in currentMusic) && currentMusic.source != 'local' && !currentMusic.offlinePlayback
     ? currentMusic
     : null
 

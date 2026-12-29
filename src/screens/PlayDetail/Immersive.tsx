@@ -3,7 +3,6 @@ import { Animated, StyleSheet, View } from 'react-native'
 import PagerView from 'react-native-pager-view'
 import Button from '@/components/common/Button'
 import Image from '@/components/common/Image'
-import Text from '@/components/common/Text'
 import TransportButton from '@/components/player/TransportButton'
 import PlayQueue, { type PlayQueueType } from '@/components/player/PlayQueue'
 import { useCoverPlayScale } from '@/components/player/useCoverPlayScale'
@@ -72,29 +71,26 @@ const WideArtwork = ({ componentId }: { componentId: string }) => {
 
 const TrackInfo = ({ compact }: { compact: boolean }) => {
   const music = usePlayerMusicInfo()
-  const theme = useTheme()
   const transition = useTrackChangeAnimation(music.id)
-  return <Animated.View style={[styles.trackInfo, transition]}>
-    <View style={styles.trackText}>
-      <Text size={compact ? 19 : 22} color={theme['q-text-primary']} style={[styles.title, { lineHeight: compact ? 24 : 28 }]} numberOfLines={compact ? 1 : 2}>{music.name}</Text>
-      <SongMetadata size={compact ? 14 : 16} />
-    </View>
+  return <Animated.View style={transition}>
+    <SongMetadata titleSize={compact ? 19 : 22} size={compact ? 14 : 16} titleLines={compact ? 1 : 2} />
   </Animated.View>
 }
 
 const PhoneCoverPage = ({ componentId, compact, sidePadding }: { componentId: string, compact: boolean, sidePadding: number }) => {
   const { onLayout, width, height } = useLayout(true)
+  const track = useLayout(true)
   const contentWidth = Math.max(0, width - sidePadding * 2)
-  const titleReserve = compact ? 74 : 98
-  const size = width > 0 && height > 0 ? Math.max(112, Math.min(contentWidth, height - titleReserve, 400)) : 0
   const coverTitleGap = compact ? 14 : Math.min(26, Math.max(18, Math.round(height * 0.036)))
+  const titleReserve = (track.height || (compact ? 64 : 88)) + coverTitleGap + (compact ? 10 : 24)
+  const size = Math.max(0, Math.min(contentWidth, height - titleReserve, 400))
   return <View style={[styles.phoneArtwork, { paddingHorizontal: sidePadding }]} onLayout={onLayout}>
     <View style={[styles.coverTopSpacer, { minHeight: compact ? 4 : 10 }]} />
     <View style={styles.coverCenter}>
       {size > 0 ? <ArtworkFrame componentId={componentId} size={size} /> : null}
     </View>
     <View style={{ height: coverTitleGap }} />
-    <TrackInfo compact={compact} />
+    <View onLayout={track.onLayout}><TrackInfo compact={compact} /></View>
     <View style={[styles.coverBottomSpacer, { minHeight: compact ? 6 : 14 }]} />
   </View>
 }
@@ -203,9 +199,6 @@ const styles = StyleSheet.create({
   wideArtworkStage: { flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'center' },
   artworkShadow: { borderRadius: 12, backgroundColor: '#25252b', elevation: 14, shadowColor: '#000', shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.3, shadowRadius: 20 },
   artworkRim: { ...StyleSheet.absoluteFillObject, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
-  trackInfo: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  trackText: { flex: 1, minWidth: 0 },
-  title: { fontWeight: '700', letterSpacing: -0.4 },
   progress: { height: 44, marginTop: 2 },
   transport: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 },
   tools: { flexDirection: 'row', alignItems: 'center' },

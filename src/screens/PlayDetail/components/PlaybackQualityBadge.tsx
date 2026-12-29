@@ -42,6 +42,7 @@ export default memo(({ compact = false, onPress }: { compact?: boolean, onPress?
   const track = playMusicInfo.musicInfo
   if (!track) return null
   const musicInfo = 'progress' in track ? track.metadata.musicInfo : track
+  if (musicInfo.offlinePlayback) return <Badge type="normal">{t('play_history_offline')}</Badge>
   if (musicInfo.source == 'local') return null
   const isCurrent = playerMusicInfo.id == track.id
   const quality = 'progress' in track ? track.metadata.quality : isCurrent ? playerMusicInfo.quality : null

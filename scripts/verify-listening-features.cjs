@@ -50,10 +50,12 @@ test('未播出按尝试时间持久化，不增加排行，重试成功恢复�
 test('切歌、重复失败、暂停恢复与播放后断流不重复计数，下载项使用原歌曲', () => {
   const events = new (require('node:events').EventEmitter)()
   const calls = []
-  const playHistory = { record: async track => calls.push(['ok', track.id]), recordFailure: async track => calls.push(['fail', track.id]) }
-  const state = { musicInfo: { id: 'old' }, playMusicInfo: { musicInfo: song('a') } }
+  const playHistory = { record: async track => calls.push(['ok', track.id, track.offlinePlayback]), recordFailure: async track => calls.push(['fail', track.id, track.offlinePlayback]) }
+  const original = { ...song('a'), offlinePlayback: true }
+  const state = { musicInfo: { id: 'old' }, playMusicInfo: { musicInfo: original } }
   load('src/core/init/player/playHistory.ts', {
     '@/core/playHistory': { playHistory },
+    '@/utils/music': load('src/utils/music.ts', { './fs': {} }),
     '@/store/player/state': { default: state },
   }, { global: { app_event: events } }).default()
   events.emit('playbackFailed')
@@ -73,7 +75,8 @@ test('切歌、重复失败、暂停恢复与播放后断流不重复计数，�
   events.emit('playbackFailed')
   events.emit('musicToggled')
   events.emit('playerPlaying')
-  assert.deepEqual(calls, [['fail', 'a'], ['ok', 'a'], ['fail', 'b'], ['ok', 'b']])
+  assert.equal(original.offlinePlayback, true)
+  assert.deepEqual(calls, [['fail', 'a', undefined], ['ok', 'a', undefined], ['fail', 'b', undefined], ['ok', 'b', undefined]])
 })
 
 test('本地备份保留未播出，重复合并不会覆盖更新的重试结果', async() => {

@@ -39,7 +39,8 @@ let listPosition: LX.List.ListPositionInfo
 let listPrevSelectId: string
 let listUpdateInfo: LX.List.ListUpdateInfo
 
-let searchSetting: typeof DEFAULT_SETTING['search']
+type SearchSetting = typeof DEFAULT_SETTING['search'] & { musicSource?: LX.OnlineSource | 'all' }
+let searchSetting: SearchSetting
 let songListSetting: typeof DEFAULT_SETTING['songList']
 let leaderboardSetting: typeof DEFAULT_SETTING['leaderboard']
 let searchHistoryList: string[]
@@ -234,14 +235,18 @@ export const getOpenStoragePath = async() => {
 }
 
 export const getSearchSetting = async() => {
-  // eslint-disable-next-line require-atomic-updates
-  searchSetting ??= await getData(searchSettingKey) ?? { ...DEFAULT_SETTING.search }
+  if (!searchSetting) {
+    const stored = await getData<SearchSetting>(searchSettingKey)
+    // 专辑和歌单可选平台较少，切换分类时的自动回退不能覆盖手选的音乐源。
+    searchSetting ??= { ...DEFAULT_SETTING.search, ...stored, musicSource: stored?.musicSource ?? stored?.source ?? DEFAULT_SETTING.search.source }
+  }
   return { ...searchSetting }
 }
-export const saveSearchSetting = async(setting: Partial<typeof DEFAULT_SETTING['search']>) => {
+export const saveSearchSetting = async(setting: Partial<SearchSetting>) => {
   if (!searchSetting) await getSearchSetting()
   let requiredSave = false
   if (setting.source && searchSetting.source != setting.source) requiredSave = true
+  if (setting.musicSource && searchSetting.musicSource != setting.musicSource) requiredSave = true
   if (setting.type && searchSetting.type != setting.type) requiredSave = true
   if (setting.temp_source && searchSetting.temp_source != setting.temp_source) requiredSave = true
 

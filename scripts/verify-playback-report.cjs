@@ -103,7 +103,7 @@ function player(options = {}) {
   }
   setTrack(song())
   load('src/core/init/player/playbackReport.ts', {
-    'react-native-background-timer': { setInterval: fn => { timers.set(++timerId, fn); return timerId }, clearInterval: id => timers.delete(id), setTimeout: fn => { setImmediate(fn) } },
+    'react-native-background-timer': { setInterval: (fn, interval) => { timers.set(++timerId, { fn, interval, next: time + interval }); return timerId }, clearInterval: id => timers.delete(id), setTimeout: fn => { setImmediate(fn) } },
     '@/store/player/state': state,
     '@/plugins/player': { getPosition: async() => options.positionGate ? options.positionGate(position) : position },
     '@/plugins/player/playList': { getCurrentTrack: async() => track, isTempTrack: id => id.endsWith('//default') },
@@ -118,7 +118,16 @@ function player(options = {}) {
   return {
     reports, finishes, events, timers, setTrack, state,
     async start() { events.emit('playerPlaying'); await settle() },
-    async tick(delta = 1) { time += 1000; position += delta; for (const fn of [...timers.values()]) fn(); await settle() },
+    async tick(delta = 1) {
+      time += 1000
+      position += delta
+      for (const timer of [...timers.values()]) {
+        if (timer.next > time) continue
+        timer.next += timer.interval
+        timer.fn()
+      }
+      await settle()
+    },
   }
 }
 const flushAll = async() => { for (let i = 0; i < 6; i++) await settle() }
@@ -130,6 +139,7 @@ test('满五秒登记开始播放一次，结束时按实际秒数回传，后�
   await p.tick()
   assert.equal(p.reports[0].songId, '42')
   assert.equal(p.reports[0].seconds, 5)
+  assert.deepEqual([...p.timers.values()].map(t => t.interval), [3000])
   for (let i = 0; i < 9; i++) await p.tick()
   assert.equal(p.reports.length, 1)
   assert.equal(p.finishes.length, 0)
@@ -142,6 +152,20 @@ test('满五秒登记开始播放一次，结束时按实际秒数回传，后�
   assert.equal(p.timers.size, 0)
   p.events.emit('musicToggled'); await flushAll()
   assert.equal(p.finishes.length, 1)
+})
+
+test('记录开始后暂停再播放仍只保留一个低频计时器，切歌恢复正常采样', async() => {
+  const p = player()
+  await p.start()
+  for (let i = 0; i < 5; i++) await p.tick()
+  p.events.emit('playerPause')
+  assert.equal(p.timers.size, 0)
+  await p.start()
+  assert.deepEqual([...p.timers.values()].map(t => t.interval), [3000])
+  p.events.emit('musicToggled')
+  p.setTrack(song('43'))
+  await p.start()
+  assert.deepEqual([...p.timers.values()].map(t => t.interval), [1000])
 })
 
 test('暂停、拖动、快速切歌不凑够五秒或串歌；本地缓存不回传', async() => {

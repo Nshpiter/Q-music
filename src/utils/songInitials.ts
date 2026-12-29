@@ -1,8 +1,46 @@
 const isHan = /[\u3400-\u9fff\uf900-\ufaff]/
 
+// 假名按罗马音首字母分组，不根据歌名里的汉字猜测日语读音。
+const kanaInitials = new Map<string, string>()
+for (const [initial, kana] of Object.entries({
+  A: 'あぁ',
+  I: 'いぃ',
+  U: 'うぅ',
+  E: 'えぇ',
+  O: 'おぉを',
+  K: 'かきくけこゕゖ',
+  G: 'がぎぐげご',
+  S: 'さしすせそ',
+  Z: 'ざずぜぞづ',
+  J: 'じぢ',
+  T: 'たつてと',
+  C: 'ち',
+  D: 'だでど',
+  N: 'なにぬねのん',
+  H: 'はひへほ',
+  F: 'ふ',
+  B: 'ばびぶべぼ',
+  P: 'ぱぴぷぺぽ',
+  M: 'まみむめも',
+  Y: 'やゆよゃゅょ',
+  R: 'らりるれろ',
+  W: 'わゎゐゑ',
+  V: 'ゔ',
+})) {
+  for (const char of kana) {
+    kanaInitials.set(char, initial)
+    kanaInitials.set(String.fromCharCode(char.charCodeAt(0) + 0x60), initial)
+  }
+}
+
 const firstLetter = (title: string) => {
-  const first = title.trimStart().charAt(0)
+  const trimmed = title.trimStart()
+  const first = trimmed.charAt(0)
   if (isHan.test(first)) return first
+  if (/[\u3041-\u30ff\uff66-\uff9d]/.test(first)) {
+    const kana = trimmed.slice(0, 3).normalize('NFKC')
+    return kanaInitials.get(/^[っッ]/.test(kana) ? kana[1] : kana[0]) ?? '#'
+  }
   const latin = first.normalize('NFKD').charAt(0).toUpperCase()
   return /^[A-Z]$/.test(latin) ? latin : '#'
 }

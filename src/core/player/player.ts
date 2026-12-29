@@ -1,6 +1,6 @@
 import { getFavoriteListId } from '@/core/localFavorite'
 import { playbackSession } from './session'
-import { getPosition, isInitialized, initial as playerInitial, isEmpty, setPause, setPlay, setResource, setStop, initTrackInfo } from '@/plugins/player'
+import { getPosition, isInitialized, initialForSettings, isEmpty, setPause, setPlay, setResource, setStop, initTrackInfo } from '@/plugins/player'
 import {
   setStatusText,
   setIsPlay,
@@ -151,7 +151,7 @@ const applyLyricInfo = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, ly
     rawlrc: lyricInfo.rawlrcInfo.lyric,
   })
   global.app_event.lyricUpdated()
-  if ('progress' in musicInfo || musicInfo.source == 'local') return
+  if ('progress' in musicInfo || musicInfo.source == 'local' || musicInfo.offlinePlayback) return
   void findMatchedTranslation(musicInfo, lyricInfo).then(translation => {
     if (!translation || musicInfo.id != playerState.playMusicInfo.musicInfo?.id || playerState.musicInfo.lrc != lyricInfo.lyric || playerState.musicInfo.tlrc === translation) return
     setMusicInfo({ tlrc: translation })
@@ -167,6 +167,7 @@ const diffCurrentMusicInfo = (curMusicInfo: LX.Music.MusicInfo | LX.Download.Lis
 
 // 手选平台是首选歌曲版本，原曲只作为同一次路由查询的候选，不能另开一轮回退。
 export const getPlaybackTarget = (track: LX.Music.MusicInfo | LX.Download.ListItem, remembered?: LX.Music.MusicInfoOnline) => {
+  if (!('progress' in track) && track.offlinePlayback) return { musicInfo: track, allowToggleSource: false }
   const original = 'progress' in track ? track.metadata.musicInfo : track
   const online = original.source == 'local' ? undefined : original
   const allowToggleSource = settingState.setting['player.autoSourceFallback']
@@ -331,7 +332,7 @@ const requestedQuality = () => playerState.musicInfo.requestedQuality ?? playerS
 // 配置通知异步派发。新曲已按最新配置取址时忽略旧通知，暂停则等用户点播放再切换。
 const routeChanged = () => {
   const track = playerState.playMusicInfo.musicInfo
-  if (!activeRoute || !track || 'progress' in track || track.source == 'local' || track.source == 'bi') return false
+  if (!activeRoute || !track || 'progress' in track || track.source == 'local' || track.source == 'bi' || track.offlinePlayback) return false
   const url = playerState.musicInfo.streamUrl
   if (url && !/^https?:\/\//i.test(url) && !global.lx.gettingUrlId && !qualityRequestPending) return false
   return activeRoute != routeKey()
@@ -392,7 +393,7 @@ const beginSwitch = (track: LX.Music.MusicInfoOnline, quality: LX.Quality, resum
 // 暂停时保留本曲的选择；播放时先准备新地址，再替换音频。
 export const setPlayQuality = (quality: LX.Quality, resume = false) => {
   const track = playerState.playMusicInfo.musicInfo
-  if (!track || 'progress' in track || track.source == 'local') return
+  if (!track || 'progress' in track || track.source == 'local' || track.offlinePlayback) return
   setMusicInfo({ requestedQuality: quality })
   if (!isInitialized() || (!resume && !playerState.isPlay && !playerState.isPlayPending)) return
   if (pendingPlatform?.track === track) {
@@ -421,7 +422,7 @@ export const setPlayQuality = (quality: LX.Quality, resume = false) => {
 
 export const setPlaybackSource = (selected: LX.Music.MusicInfoOnline | null, resume = false) => {
   const track = playerState.playMusicInfo.musicInfo
-  if (!track || 'progress' in track || track.source == 'local') return
+  if (!track || 'progress' in track || track.source == 'local' || track.offlinePlayback) return
   const target = selected && (selected.source !== track.source || selected.id !== track.id) ? selected : null
   const quality = requestedQuality()
   pendingPlatform = { track, target }
@@ -453,7 +454,7 @@ const loadTrackArtwork = async(selection: typeof playerState.playMusicInfo, retr
   // 恢复播放和重新点播同一首歌也会产生不同的选择，旧请求不能覆盖新封面。
   if (selection !== playerState.playMusicInfo || previous !== playerState.musicInfo.pic) return
   if (!url) {
-    if (retry && !previous && !('progress' in musicInfo) && musicInfo.source != 'local') {
+    if (retry && !previous && !('progress' in musicInfo) && musicInfo.source != 'local' && !musicInfo.offlinePlayback) {
       setTimeout(() => {
         if (!playerState.musicInfo.pic) void loadTrackArtwork(selection, false)
       }, 1000)
@@ -506,6 +507,7 @@ const debouncePlay = debounceBackgroundTimer((musicInfo: LX.Player.PlayMusic, re
 
 // 处理音乐播放
 let playRequest = 0
+let checkedPlaybackPermissions = false
 const handlePlay = async() => {
   musicUrlAbortController.abort()
   cancelPendingPlayback()
@@ -531,13 +533,7 @@ const handlePlay = async() => {
   }
   if (!isInitialized()) {
     try {
-      await withMusicRequestTimeout(playerInitial({
-        volume: settingState.setting['player.volume'],
-        playRate: settingState.setting['player.playbackRate'],
-        cacheSize: settingState.setting['player.cacheSize'] ? parseInt(settingState.setting['player.cacheSize']) : 0,
-        isHandleAudioFocus: settingState.setting['player.isHandleAudioFocus'],
-        isEnableAudioOffload: settingState.setting['player.isEnableAudioOffload'],
-      }), 14000, requestMsg.timeout)
+      await withMusicRequestTimeout(initialForSettings(settingState.setting), 14000, requestMsg.timeout)
     } catch {
       if (request != playRequest) return
       // 播放器本身不可用，换歌无济于事；恢复上次的封面也不算播放尝试。
@@ -548,8 +544,11 @@ const handlePlay = async() => {
       return
     }
     if (request != playRequest) return
+  }
+  // 浏览离线缓存可提前初始化播放器，权限仍只在首次播放时检查。
+  if (!checkedPlaybackPermissions) {
+    checkedPlaybackPermissions = true
     await checkNotificationPermission().catch(() => {})
-    if (request != playRequest) return
     void checkIgnoringBatteryOptimization().catch(() => {})
   }
 

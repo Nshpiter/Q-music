@@ -53,6 +53,63 @@ function loadTracks(file, deps = {}) {
 const trackSearch = loadTracks('src/utils/filterTracks.ts')
 const nodes = node => !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(nodes) : [node, ...[].concat(node.props?.children ?? []).flatMap(nodes)]
 
+test('云端表单不接管横屏全屏键盘，输入密钥只提交一次，显示/隐藏不丢失内容', () => {
+  const changes = [], listeners = []
+  const h = harness('src/screens/Home/Views/Setting/components/InputItem.tsx', {
+    'react-native': { View: 'View', Keyboard: { addListener: event => { listeners.push(event); return { remove() {} } } } },
+    '@/components/common/Input': 'Input', '@/components/common/Text': 'Text',
+    '@/store/theme/hook': { useTheme: () => ({}) }, '@/utils/tools': { createStyle: styles => styles },
+  })
+  const props = { value: '', label: '配置备份密钥', immediate: true, secureTextEntry: true, onChanged: value => { props.value = value; changes.push(value) } }
+  const render = () => nodes(h.render(props)).find(n => n.type == 'Input').props
+  const input = render()
+  assert.equal(input.disableFullscreenUI, true)
+  assert.equal(input.secureTextEntry, true)
+  assert.equal(input.autoCorrect, false)
+  input.onChangeText('示例')
+  input.onBlur?.()
+  input.onActionPress()
+  assert.equal(render().value, '示例')
+  assert.equal(render().secureTextEntry, false)
+  assert.deepEqual(changes, ['示例'])
+  assert.deepEqual(listeners, [])
+  props.value = '生成的新内容'
+  assert.equal(render().value, props.value)
+  props.immediate = false
+  assert.equal(typeof render().onBlur, 'function')
+  assert.deepEqual(listeners, ['keyboardDidHide'])
+})
+
+test('封面和歌词栏保留同名专辑，下载歌曲可选多歌手，关闭选择面板后才跳转', async() => {
+  const lang = require('../src/lang/zh-cn.json')
+  const song = { name: '同名', singer: '甲、乙', source: 'tx', meta: { albumName: '同名' } }
+  const info = { name: song.name, singer: song.singer, album: song.meta.albumName }
+  const calls = []
+  const h = harness('src/screens/PlayDetail/components/SongActions.tsx', {
+    '@/components/common/Button': 'Button', '@/components/common/Text': 'Text', '@/components/common/Image': 'Image',
+    '@/components/common/BottomSheet': 'Sheet', '@/components/common/Icon': { Icon: 'Icon' }, '@/components/SourceLogo': 'Logo',
+    '@/store/theme/hook': { useTheme: () => ({}) }, '@/lang': { useI18n: () => key => lang[key] },
+    '@/store/player/hook': { usePlayerMusicInfo: () => info },
+    '@/store/player/state': { musicInfo: info, playMusicInfo: { musicInfo: { progress: 1, metadata: { musicInfo: song } } } },
+    '@/core/download/selection': {}, '@/core/music/songBrowse': { songArtists: value => value.split('、') },
+    '@/core/search/openSongSearch': { openSongSearch: async(...args) => { calls.push(args) } },
+    '@/utils/tools': {}, '@/store/setting/state': {},
+  }, { requestAnimationFrame: fn => fn() })
+  for (const compact of [false, true]) {
+    const metadata = nodes(h.render({ size: 14, titleSize: 20, compact }, 'SongMetadata'))
+    assert.deepEqual(metadata.filter(n => n.type == 'Button').map(n => n.props.accessibilityLabel), ['歌曲名 · 同名', '歌手 · 甲、乙', '专辑 · 同名'])
+  }
+  const provider = () => h.render({}, 'SongActionsProvider')
+  provider().props.value('artist')
+  const tree = nodes(provider())
+  tree.find(n => n.props?.label == '乙').props.onPress()
+  assert.equal(calls.length, 0)
+  tree.find(n => n.type == 'Sheet').props.onClosed()
+  await new Promise(setImmediate)
+  assert.deepEqual(calls[0].slice(1), ['artist', '乙'])
+  assert.equal(calls[0][0].source, 'tx')
+})
+
 function qualityPanel() {
   const lang = require('../src/lang/zh-cn.json')
   const t = (key, args = {}) => (lang[key] ?? key).replace(/\{(\w+)\}/g, (_, id) => args[id])
@@ -256,6 +313,13 @@ test('歌单索引只查去重后的汉字，数字符号归 #，同组保持原
   assert.equal(english.positions[4999], 4999)
 })
 
+test('假名按罗马音首字母定位，半角、浊音、促音和带音符的拉丁字母可混排', async () => {
+  const tracks = ['サ', 'し', 'ﾊﾞ', 'ば', 'ふ', 'チ', 'じ', 'っか', 'Á', 'ヴ', 'ー'].map(name => ({ name }))
+  const result = await songInitials.buildSongIndex(tracks, () => assert.fail('不需要系统拼音'))
+  assert.deepEqual(Array.from(result.groups, g => g.letter), ['#', 'A', 'B', 'C', 'F', 'J', 'K', 'S', 'V'])
+  assert.deepEqual(Array.from(result.positions), [10, 8, 2, 3, 5, 4, 6, 7, 0, 1, 9])
+})
+
 test('补写封面和时长时字母浏览保留分组并更新歌曲，改名和调整顺序时丢弃旧下标', async () => {
   let lookups = 0
   const h = harness('src/screens/Home/Views/Mylist/MusicList/SongIndex.tsx', {
@@ -324,13 +388,14 @@ test('字母栏按帧合并跳转，反向快划松手立即到最后一组，�
   assert.equal(frames.size, 0)
 })
 
-test('字母浏览只改变显示顺序，点播与长按使用原下标，不覆盖原歌单位置', async () => {
-  const tracks = ['Z', 'A', 'B'].map(name => ({ id: name, name }))
+async function playlistHarness(tracks) {
   const sorted = await songInitials.buildSongIndex(tracks)
-  const plays = [], offsets = [], saves = []
-  const events = { on() {}, off() {} }
+  const plays = [], offsets = [], saves = [], dismissals = []
+  const handlers = {}
+  const events = { on(name, fn) { handlers[name] = fn }, off() {} }
   const h = harness('src/screens/Home/Views/Mylist/MusicList/List.tsx', {
-    'react-native': { FlatList: 'FlatList', View: 'View' },
+    'react-native': { FlatList: 'FlatList', View: 'View', Keyboard: { dismiss: () => dismissals.push(true) } },
+    './ListMusicSearch': { SearchSummary: 'SearchSummary' }, '@/utils/filterTracks': trackSearch,
     './EmptyList': 'EmptyList', '@/components/common/ListSkeleton': 'Skeleton', './ListItem': 'ListItem',
     './SongIndex': { __esModule: true, default: 'SongIndex', IndexHeading: 'IndexHeading', useSongIndex: list => list.length ? sorted : null },
     '@/core/player/selection': { playFromList: (id, index) => plays.push([id, index]) },
@@ -343,9 +408,73 @@ test('字母浏览只改变显示顺序，点播与长按使用原下标，不�
     '@/store/list/hook': { useActiveListId: () => 'love' }, '@/store/setting/hook': { useSettingValue: () => true },
     '@/components/common/DockInset': { useDockInset: () => 70 },
   }, { global: { lx: { homePagerIdle: true }, state_event: events, app_event: events }, requestAnimationFrame: cb => cb() })
-  const render = () => nodes(h.render({ onSelectAll() {}, onMuiltSelectMode() {} }))
+  const onExitSearch = () => h.ref.current.search(null)
+  const render = () => nodes(h.render({ onSelectAll() {}, onMuiltSelectMode() {}, onExitSearch }))
   render().find(n => n.type === 'FlatList').props.ref.current = { scrollToOffset: e => offsets.push(e.offset) }
   await new Promise(resolve => setImmediate(resolve))
+  return { render, h, offsets, plays, saves, dismissals, handlers }
+}
+
+test('搜索歌单保留原始下标，名称和译名优先，支持歌手、专辑、多关键词与模糊查找', () => {
+  const tracks = [
+    { name: 'test', singer: 'ABC', meta: { albumName: 'First' } },
+    { name: 'test', singer: 'B', meta: { albumName: 'ABC' } },
+    { name: 'test', singer: 'C', meta: { alias: 'abc' } },
+    { name: 'Abc', singer: 'B', meta: {} },
+  ]
+  const find = text => Array.from(trackSearch.searchListMusic(tracks, text).positions)
+  assert.deepEqual(find(' ABC '), [2, 3, 0, 1])
+  assert.deepEqual(find('First tst'), [0])
+  assert.deepEqual(find('a'.repeat(500) + '*'), [])
+  assert.equal(trackSearch.searchListMusic(tracks, ' '), undefined)
+})
+
+test('歌单筛选可连续点歌，更新封面保留搜索位置，退出恢复原偏移，定位与多选使用原下标', async () => {
+  const tracks = ['A', 'B', 'C', 'D'].map((name, i) => ({ id: name, name, singer: i === 2 || i === 0 ? 'Singer' : 'Other', meta: {} }))
+  const { render, h, plays, saves, offsets, handlers, dismissals } = await playlistHarness(tracks)
+  const list = () => render().find(n => n.type === 'FlatList').props
+  const row = index => {
+    const props = list()
+    return props.renderItem({ item: props.data[index], index }).props
+  }
+  const first = row(0)
+  h.ref.current.search('singer')
+  assert.equal(render().some(n => n.type === 'SongIndex'), false)
+  assert.equal(list().data.length, 2)
+  first.onPress(first.item, first.index)
+  const second = row(1)
+  second.onPress(second.item, second.index)
+  assert.deepEqual(plays, [['love', 0], ['love', 2]])
+  assert.equal(dismissals.length, 2)
+  list().onScroll({ nativeEvent: { contentOffset: { y: 60 } } })
+  const calls = offsets.length
+  tracks[2] = { ...tracks[2], meta: { picUrl: 'cover' } }
+  handlers.myListMusicUpdate(['love'])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(row(1).item.meta.picUrl, 'cover')
+  assert.equal(offsets.length, calls)
+  assert.deepEqual(saves, [])
+  h.ref.current.search('missing')
+  assert.equal(list().data.length, 0)
+  assert.equal(render().find(n => n.type === 'SearchSummary').props.count, 0)
+  h.ref.current.search('')
+  assert.equal(list().data.length, 4)
+  assert.equal(offsets.at(-1), 36)
+  h.ref.current.search('singer')
+  const selected = row(1)
+  selected.onLongPress(selected.item, selected.index)
+  assert.equal(list().data.length, 4)
+  assert.equal(offsets.at(-1), 120)
+  assert.equal(h.ref.current.getSelectedList()[0], tracks[2])
+  h.ref.current.search('singer')
+  render().find(n => n.type === 'SearchSummary').props.onLocate()
+  assert.equal(list().data.length, 4)
+  assert.equal(offsets.at(-1), 0)
+})
+
+test('字母浏览只改变显示顺序，点播与长按使用原下标，不覆盖原歌单位置', async () => {
+  const tracks = ['Z', 'A', 'B'].map(name => ({ id: name, name }))
+  const { render, h, offsets, plays, saves } = await playlistHarness(tracks)
   const rail = render().find(n => n.type === 'SongIndex').props
   let highlighted = -1
   rail.ref.current = { highlight: group => { highlighted = group } }
@@ -414,6 +543,8 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
   })
   let entries = [entry('r', '夜曲 A', 'November', 1, 30), entry('x', 'other', 'Other', 100, 20), entry('p', '夜曲 B', 'November', 2, 10)]
   let notify
+  const offline = new Map([['p', '/p'], ['x', '/x'], ['lost', '/lost'], ['dup', '/p']])
+  const queues = []
   const calls = []
   const songRow = songRowHarness()
   const h = harness('src/screens/PlayHistory/index.tsx', {
@@ -425,19 +556,24 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
     '@/core/player/tempPlayList': { addTempPlayList: () => {} },
     '@/components/OnlineList/listAction': { handleDislikeMusic: () => {}, handleShare: () => {}, handleShowMusicSourceDetail: () => {} },
     '@/utils/playHistory': loadTracks('src/utils/playHistory.ts'),
+    '@/core/music/offlinePlayback': {
+      subscribeOfflineDownloads: () => () => {},
+      resolveOfflinePlayback: async tracks => new Map(tracks.filter(t => offline.has(t.id)).map(t => [t, { url: offline.get(t.id) }])),
+    },
     '@/utils/songMenu': loadTracks('src/utils/songMenu.ts'),
     '@/core/playHistory': { playHistory: { snapshot: () => ({ entries }), subscribe: fn => { notify = fn }, load: async() => {},
       remove: async track => { calls.push(['remove', track.id]); entries = entries.filter(entry => entry.track !== track); notify() } } },
     '@/core/player/selection': {
-      playFromPage: async (_, tracks, index) => calls.push(['play', ...tracks.map(track => track.id), index]),
-      playAllFromPage: async (_, tracks) => calls.push(['all', ...tracks.map(track => track.id)]),
+      playFromPage: async (_, tracks, index, continuous) => { if (continuous) queues.push(tracks); calls.push(['play', ...tracks.map(track => track.id), index]) },
+      playAllFromPage: async (_, tracks, continuous) => { if (continuous) queues.push(tracks); calls.push(['all', ...tracks.map(track => track.id)]) },
     },
     '@/store/player/hook': { usePlayMusicInfo: () => ({}) }, '@/store/theme/hook': { useTheme: () => ({}) },
     '@/lang': { useI18n: () => key => key }, '@/navigation': {}, '@/utils/tools': {}, '@/utils/filterTracks': trackSearch,
     '@/theme/ui': { Q_UI: { motion: { settle: {} }, radius: { control: 12 } } },
     'react-native': { View: 'View', FlatList: 'List', useWindowDimensions: () => ({ width: 360, fontScale: 1 }), Keyboard: { dismiss() {} }, StyleSheet: { create: value => value, hairlineWidth: 0.5 },
+      AppState: { addEventListener: () => ({ remove() {} }) },
       Animated: { Value: class { stopAnimation() {} }, spring: () => ({ start() {} }) } },
-  })
+  }, { AbortController })
   const tree = () => nodes(h.render({ componentId: 'history' }))
   const list = () => tree().find(node => node.type === 'List').props
   const button = key => tree().find(node => node.type === 'Button' && (node.props.accessibilityLabel === key || nodes(node).some(child => child.props?.children === key)))
@@ -489,6 +625,28 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
   assert.deepEqual(Array.from(failed.data, row => row.track.id), ['lost'])
   failed.renderItem({ item: failed.data[0], index: 0 }).props.onPress()
   assert.deepEqual(calls.at(-1), ['play', 'lost', 0])
+  entries.push({ ...entry('dup', 'old', 'November', 1, 3), failedAt: 999 })
+  button('play_history_offline').props.onPress()
+  assert.equal(list().data.length, 0)
+  await new Promise(setImmediate)
+  const downloaded = list()
+  assert.deepEqual(Array.from(downloaded.data, row => row.track.id), ['x', 'p'])
+  assert.equal(button('play_history_clear'), undefined)
+  const selected = downloaded.renderItem({ item: downloaded.data[1], index: 1 })
+  selected.props.onPress()
+  button('play_all').props.onPress()
+  assert.deepEqual(calls.slice(-2), [['play', 'x', 'p', 1], ['all', 'x', 'p']])
+  assert.equal(queues.length, 2)
+  assert.ok(queues.every(list => list.every(track => track.offlinePlayback)))
+  assert.ok(entries.every(({ track }) => !track.offlinePlayback))
+  selected.props.onMore()
+  menu().onSelect(remove)
+  assert.deepEqual(calls.at(-1), ['remove', 'p'])
+  offline.clear()
+  list().onRefresh()
+  list()
+  await new Promise(setImmediate)
+  assert.ok(nodes(list().ListEmptyComponent).some(node => node.props?.children === 'play_history_offline_empty'))
 })
 
 test('安卓队列搜索保留原序号，普通、重复插播和下载歌曲会播放所点条目', async () => {

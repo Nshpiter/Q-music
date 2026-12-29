@@ -3,6 +3,17 @@ import { weapi } from './utils/crypto'
 import { formatPlayTime, sizeFormate } from '../../index'
 // https://github.com/Binaryify/NeteaseCloudMusicApi/blob/master/module/song_detail.js
 
+// 歌单与详情接口的 ID 可能分别为字符串和数字，权限数组也不一定按曲目排序。
+export const indexPrivileges = privileges => {
+  const byId = new Map()
+  if (Array.isArray(privileges)) {
+    for (const privilege of privileges) {
+      if (privilege?.id != null && privilege.id !== '') byId.set(String(privilege.id), privilege)
+    }
+  }
+  return byId
+}
+
 export default {
   getSinger(singers) {
     let arr = []
@@ -12,15 +23,15 @@ export default {
     return arr.join('、')
   },
   filterList({ songs, privileges }) {
-    // console.log(songs, privileges)
+    const byId = indexPrivileges(privileges)
     const list = []
-    songs.forEach((item, index) => {
+    songs.forEach(item => {
+      if (item?.id == null) return
+      const privilege = byId.get(String(item.id))
+      if (!privilege) return
       const types = []
       const _types = {}
       let size
-      let privilege = privileges[index]
-      if (privilege.id !== item.id) privilege = privileges.find(p => p.id === item.id)
-      if (!privilege) return
 
       if (privilege.maxBrLevel == 'hires') {
         size = item.hr ? sizeFormate(item.hr.size) : null

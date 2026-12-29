@@ -2,10 +2,11 @@ export interface HistoryTrack { id: string, source: string, name: string, singer
 export interface HistoryEntry<T> { track: T, playedAt: number, playCount: number, failedAt?: number }
 export interface HistorySnapshot<T> { entries: Array<HistoryEntry<T>>, limit: number }
 
-export const historyViews = ['play_history_recent', 'play_history_rank', 'play_history_rediscover', 'play_history_unplayed'] as const
+export const historyViews = ['play_history_recent', 'play_history_offline', 'play_history_rank', 'play_history_rediscover', 'play_history_unplayed'] as const
 export type HistoryView = typeof historyViews[number]
 export const historyTime = <T>(entry: HistoryEntry<T>) => entry.failedAt ?? entry.playedAt
 export const historyRows = <T extends HistoryTrack>(entries: Array<HistoryEntry<T>>, view: HistoryView, now = Date.now()) => {
+  if (view === 'play_history_offline') return entries.filter(entry => entry.playCount > 0).sort((a, b) => b.playedAt - a.playedAt)
   if (view === 'play_history_unplayed') return entries.filter(entry => entry.failedAt != null)
   if (view === 'play_history_rank') return entries.filter(entry => entry.playCount > 0).sort((a, b) => b.playCount - a.playCount || b.playedAt - a.playedAt)
   if (view === 'play_history_rediscover') {

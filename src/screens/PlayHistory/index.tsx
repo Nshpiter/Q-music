@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Animated, FlatList, Keyboard, StyleSheet, useWindowDimensions, View } from 'react-native'
+import { Animated, AppState, FlatList, Keyboard, StyleSheet, useWindowDimensions, View } from 'react-native'
 import PageContent from '@/components/PageContent'
 import StatusBar from '@/components/common/StatusBar'
 import Text from '@/components/common/Text'
@@ -13,6 +13,7 @@ import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/Confirm
 import MusicAddModal, { type MusicAddModalType } from '@/components/MusicAddModal'
 import SongMenuSheet, { type SongMenuActionItem } from '@/components/SongMenuSheet'
 import { playHistory } from '@/core/playHistory'
+import { resolveOfflinePlayback, subscribeOfflineDownloads } from '@/core/music/offlinePlayback'
 import { historyRows, historyTime, historyViews, type HistoryView } from '@/utils/playHistory'
 import { playFromPage, playAllFromPage } from '@/core/player/selection'
 import { addTempPlayList } from '@/core/player/tempPlayList'
@@ -47,6 +48,11 @@ export default ({ componentId }: { componentId: string }) => {
   const [entries, setEntries] = useState(playHistory.snapshot().entries)
   const [view, setView] = useState<HistoryView>('play_history_recent')
   const ranked = view === 'play_history_rank'
+  const offline = view === 'play_history_offline'
+  const [available, setAvailable] = useState<Set<string> | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const refreshOffline = () => { setRevision(value => value + 1) }
   const viewIndex = historyViews.indexOf(view)
   const { width, fontScale } = useWindowDimensions()
   const compact = width / Math.max(fontScale, 1) < 440
@@ -95,19 +101,56 @@ export default ({ componentId }: { componentId: string }) => {
     return () => { segmentProgress.stopAnimation() }
   }, [motion, viewIndex, segmentProgress])
 
+  useEffect(() => {
+    if (!offline) return
+    const unsubscribe = subscribeOfflineDownloads(refreshOffline)
+    const listener = AppState.addEventListener('change', state => { if (state == 'active') refreshOffline() })
+    return () => { unsubscribe(); listener.remove() }
+  }, [offline])
+
+  useEffect(() => {
+    if (!offline) { setAvailable(null); setRefreshing(false); return }
+    const controller = new AbortController()
+    const tracks = historyRows(entries, 'play_history_offline').map(entry => entry.track)
+    void resolveOfflinePlayback(tracks, controller.signal).then(files => {
+      if (controller.signal.aborted) return
+      const seen = new Set<string>()
+      const keys = new Set<string>()
+      for (const track of tracks) {
+        const file = files.get(track)
+        if (!file || seen.has(file.url)) continue
+        seen.add(file.url)
+        keys.add(`${track.source}:${track.id}`)
+      }
+      setAvailable(keys)
+    }).catch(() => { if (!controller.signal.aborted) setAvailable(new Set()) })
+      .finally(() => { if (!controller.signal.aborted) setRefreshing(false) })
+    return () => { controller.abort() }
+  }, [offline, entries, revision])
+
   const orderedRows = useMemo(() => {
     const list = historyRows(entries, view)
-    return list.map((entry, index) => ({ ...entry, rank: index + 1, key: `${entry.track.source}:${entry.track.id}` }))
-  }, [entries, view])
+    const visible = offline ? list.filter(({ track }) => available?.has(`${track.source}:${track.id}`)) : list
+    return visible.map((entry, index) => ({
+      ...entry,
+      failedAt: offline ? undefined : entry.failedAt,
+      rank: index + 1,
+      key: `${entry.track.source}:${entry.track.id}`,
+    }))
+  }, [entries, view, offline, available])
 
   const rows = useMemo(() => filterTracks(orderedRows, query ?? '', row => row.track), [orderedRows, query])
+  const forPlayback = (track: LX.Music.MusicInfo): LX.Music.MusicInfo => offline ? { ...track, offlinePlayback: true } : track
+  const queue = () => rows.map(row => forPlayback(row.track))
+  const playRow = (index: number) => { run(playFromPage('play-history', queue(), index, offline)) }
   const listRef = useRef<FlatList<typeof rows[number]>>(null)
   const filtered = !!query?.trim()
   const maxPlayCount = orderedRows[0]?.playCount || 1
   const thumbWidth = Math.max(0, (segmentWidth - 6 - 2 * StyleSheet.hairlineWidth) / historyViews.length)
   const playLabel = t(filtered ? 'play_history_play_results' : 'play_all')
-  const emptyLabel = !entries.length ? 'play_history_empty' : filtered ? 'play_history_search_empty'
-    : ranked ? 'play_history_rank_empty' : view === 'play_history_rediscover' ? 'play_history_rediscover_empty' : 'play_history_unplayed_empty'
+  const emptyLabel = !entries.length ? 'play_history_empty' : offline && available == null ? 'loading' : filtered ? 'play_history_search_empty'
+    : offline ? 'play_history_offline_empty'
+      : ranked ? 'play_history_rank_empty' : view === 'play_history_rediscover' ? 'play_history_rediscover_empty' : 'play_history_unplayed_empty'
 
   return <PageContent>
     <StatusBar />
@@ -132,13 +175,13 @@ export default ({ componentId }: { componentId: string }) => {
         </> : <><View style={styles.titleWrap}>
           <Text size={20} style={styles.title} color={theme['q-text-primary']} numberOfLines={1}>{t('play_history_title')}</Text>
           {entries.length > 0 ? <View style={[styles.countBadge, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
-            <Text size={11} style={styles.countBadgeText} color={theme['q-accent-text']}>{entries.length}</Text>
+            <Text size={11} style={styles.countBadgeText} color={theme['q-accent-text']}>{offline ? rows.length : entries.length}</Text>
           </View> : null}
         </View>
         {entries.length > 0 && <IconButton name="search-2" accessibilityLabel={t('track_search_hint')} size={44} iconSize={20} iconColor={theme['q-text-secondary']} onPress={() => { setQuery('') }} />}
-        <Button pressScale={0.96} disabled={!entries.length} onPress={() => confirmRef.current?.setVisible(true)} style={styles.clearBtn}>
+        {!offline && <Button pressScale={0.96} disabled={!entries.length} onPress={() => confirmRef.current?.setVisible(true)} style={styles.clearBtn}>
           <Text size={13} style={styles.clearBtnText} color={entries.length ? theme['q-text-secondary'] : theme['c-font-label']}>{t('play_history_clear')}</Text>
-        </Button></>}
+        </Button>}</>}
       </View>
     </View>
 
@@ -164,7 +207,7 @@ export default ({ componentId }: { componentId: string }) => {
             accessibilityRole="tab"
             accessibilityState={{ selected: view === key }}
             style={styles.segmentBtn}
-            onPress={() => { setView(key) }}
+            onPress={() => { if (offline && key === view) refreshOffline(); else setView(key) }}
           >
             <Text size={12.5} style={view === key ? styles.segmentActiveText : styles.segmentText} color={view === key ? theme['q-accent-text'] : theme['q-text-secondary']} numberOfLines={1} adjustsFontSizeToFit>{t(key)}</Text>
           </Button>)}
@@ -174,7 +217,7 @@ export default ({ componentId }: { componentId: string }) => {
           disabled={!rows.length}
           accessibilityLabel={playLabel}
           style={[styles.playAll, compact && styles.compactPlayAll, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'], opacity: rows.length ? 1 : 0.45 }]}
-          onPress={() => { run(playAllFromPage('play-history', rows.map(item => item.track))) }}
+          onPress={() => { run(playAllFromPage('play-history', queue(), offline)) }}
         >
           <Icon accessible={false} name="play-outline" size={16} color={theme['q-accent-text']} />
           {!compact && <Text size={13} style={styles.playAllText} color={theme['q-accent-text']} numberOfLines={1}>{playLabel}</Text>}
@@ -184,6 +227,8 @@ export default ({ componentId }: { componentId: string }) => {
       <FlatList
         ref={listRef}
         data={rows}
+        refreshing={offline && refreshing}
+        onRefresh={offline ? () => { setRefreshing(true); refreshOffline() } : undefined}
         keyboardShouldPersistTaps="handled"
         key={view}
         keyExtractor={item => item.key}
@@ -204,7 +249,7 @@ export default ({ componentId }: { componentId: string }) => {
             active={playing}
             ranked={ranked}
             isShowAlbumName={isShowAlbumName}
-            onPress={() => { run(playFromPage('play-history', rows.map(row => row.track), index)) }}
+            onPress={() => { playRow(index) }}
             onLongPress={showMenu}
             onMore={showMenu}
           >
@@ -242,14 +287,14 @@ export default ({ componentId }: { componentId: string }) => {
         switch (item.action) {
           case 'play': {
             const index = rows.findIndex(row => row.track.source == track.source && row.track.id == track.id)
-            if (index >= 0) run(playFromPage('play-history', rows.map(row => row.track), index))
+            if (index >= 0) playRow(index)
             break
           }
           case 'playNext':
-            addTempPlayList([{ listId: '', musicInfo: track, isTop: true }])
+            addTempPlayList([{ listId: '', musicInfo: forPlayback(track), isTop: true }])
             break
           case 'playLater':
-            addTempPlayList([{ listId: '', musicInfo: track }])
+            addTempPlayList([{ listId: '', musicInfo: forPlayback(track) }])
             break
           case 'add':
             addRef.current?.show({ musicInfo: track, listId: '', isMove: false })
@@ -365,7 +410,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   segmentText: {
     fontWeight: '500',

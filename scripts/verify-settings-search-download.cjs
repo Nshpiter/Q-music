@@ -113,6 +113,7 @@ test('设置搜索命中实际控件：目录、双语、后台、音源及多�
       ['备用源', 'Basic/Source'], ['备用音源', 'Basic/Source'], ['自定义音源', 'Basic/Source'],
       ['自动换源', 'Player/PlaybackFallback'], ['切源', 'Player/PlaybackFallback'], ['音质优先', 'Player/PlaybackFallback'],
       ['逐字歌词', 'Player/IsWordLyric'], ['音乐缓存', 'Player/MaxCache'], ['风格预设', 'Theme/StylePresets'],
+      ['混音', 'Player/IsHandleAudioFocus'], ['同时播放', 'Player/IsHandleAudioFocus'], ['不自动暂停', 'Player/IsHandleAudioFocus'],
     ]) assert.equal(matchSettings(query, items, t)[0]?.id, id, language + ': ' + query)
     for (const query of ['系统托盘', '全局快捷键', '窗口置顶']) assert.equal(matchSettings(query, items, t).length, 0)
     for (const [query, expected] of [['预测性返回', 'Basic/PredictiveBack'], ['gesture', 'Basic/PredictiveBack'], ['保存位置', 'Download'], ['下载位置', 'Download'], ['雙語', 'Player/IsShowLyricTranslation'], ['后台', 'Player/BackgroundPlayback'], ['备用 音源', 'Basic/Source'], ['  ＦＬＡＣ  ', 'Player/PlayHighQuality']]) {

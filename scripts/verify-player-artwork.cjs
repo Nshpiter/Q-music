@@ -41,7 +41,7 @@ function player(getPicPath, getLyricInfo = () => new Promise(noop)) {
     '@/core/player/playStatus': { setIsPlay: noop, setIsPlayPending: noop, setStatusText: text => { state.statusText = text } },
     '@/core/player/playedList': { clearPlayedList: noop }, '@/core/player/tempPlayList': { clearTempPlayeList: noop },
     '@/plugins/player': { isInitialized: () => true, initTrackInfo: noop },
-    '@/utils/tools': { debounceBackgroundTimer: () => noop },
+    '@/utils/tools': { debounceBackgroundTimer: () => noop, checkNotificationPermission: async() => {}, checkIgnoringBatteryOptimization: async() => {} },
     '@/core/music': { getPicPath, getLyricInfo },
     '@/core/music/online': { findMatchedTranslation: async() => null },
   }

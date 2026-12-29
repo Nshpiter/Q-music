@@ -40,6 +40,7 @@ declare namespace LX {
 
     interface MusicInfoBase<S = LX.Source> {
       id: string
+      offlinePlayback?: true // 仅在离线播放队列中使用
       name: string // 歌曲名
       singer: string // 艺术家名
       source: S // 源

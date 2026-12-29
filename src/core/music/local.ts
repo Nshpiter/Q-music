@@ -108,6 +108,7 @@ export const getPicUrl = async({ musicInfo, listId, isRefresh, skipFilePic, onTo
 
     if (musicInfo.meta.picUrl) return musicInfo.meta.picUrl
   }
+  if (musicInfo.offlinePlayback) return ''
 
   try {
     return await getOnlineOtherSourcePicByLocal(musicInfo).then(({ url }) => {
@@ -201,6 +202,7 @@ export const getLyricInfo = async({ musicInfo, isRefresh, skipFileLyric, onToggl
     const lyricInfo = await getCachedLyricInfo(musicInfo)
     if (lyricInfo?.lyric) return buildLyricInfo(lyricInfo)
   }
+  if (musicInfo.offlinePlayback) return buildLyricInfo({ lyric: '' })
 
   try {
     // eslint-disable-next-line @typescript-eslint/promise-function-async

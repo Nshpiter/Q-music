@@ -59,7 +59,8 @@ assert.equal(utils.toNewMusicInfo({ source: 'wy', songmid: 41, name: 'Lemon', si
 assert.equal('alias' in utils.toNewMusicInfo({ source: 'tx', songmid: 'm', name: 'x', singer: '', alias: '', types: [], _types: {} }).meta, false)
 const sdkDeps = { '../../request': {}, '../../index': { formatPlayTime: value => String(value), sizeFormate: value => String(value) }, '../utils': { formatSingerName: rows => rows.map(row => row.name).join('、') } }
 const qq = load('utils/musicSdk/tx/songList.js', sdkDeps)
-const wy = load('utils/musicSdk/wy/songList.js', { ...sdkDeps, './utils/crypto': {}, './musicDetail': {}, './utils/index': {} })
+const detail = load('utils/musicSdk/wy/musicDetail.js', { ...sdkDeps, './utils/crypto': {} })
+const wy = load('utils/musicSdk/wy/songList.js', { ...sdkDeps, './utils/crypto': {}, './musicDetail': detail, './utils/index': {} })
 let handler
 const requests = load('core/musicAccount/requests.ts', { './cookies': cookies, '@/utils/musicSdk/wy/utils/crypto': encryption }, {
   fetch: async (url, init) => {
@@ -130,6 +131,30 @@ async function main() {
   assert.equal(storage.get(first.id)[0].id, 'wy_1')
   assert.equal(storage.get(first.id)[204].id, 'wy_205')
   assert.equal(storage.get(first.id)[0].meta.albumName, '专辑')
+  // #72：同一首歌在歌曲详情与权限记录中可能使用不同的 ID 类型。
+  handler = (url, init) => {
+    const response = neteaseHandler(url, init)
+    if (response.privileges) {
+      for (const item of response.privileges) if (item.id % 2) item.id = String(item.id)
+    }
+    return response
+  }
+  const mixed = await api.getAccountPlaylistTracks(session, '1')
+  assert.equal(mixed.length, 205)
+  assert.equal(mixed[200].id, 'wy_201')
+  const songs = [wyTrack(1), wyTrack('2'), wyTrack(3)]
+  const privileges = [{ id: 2, maxbr: 320000 }, null, { id: '1', maxbr: 128000 }]
+  for (const result of [wy.default.filterListDetail({ playlist: { tracks: songs }, privileges }), detail.default.filterList({ songs, privileges })]) {
+    assert.deepEqual(Array.from(result, row => [row.songmid, row.types.at(-1).type]), [[1, '128k'], ['2', '320k']])
+  }
+  handler = (url, init) => {
+    const response = neteaseHandler(url, init)
+    response.privileges?.pop()
+    return response
+  }
+  await assert.rejects(sync.syncAccountPlaylist(session, lists[0]), /incomplete/)
+  assert.equal(storage.get(first.id).length, 205, '缺少权限记录不能覆盖完整歌单')
+  handler = neteaseHandler
   await sync.syncAccountPlaylist(session, lists[0])
   assert.equal(state.userList.length, 1, '重复同步不新建')
   const ongoing = sync.syncAccountPlaylist(session, lists[0])

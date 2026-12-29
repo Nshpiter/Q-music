@@ -114,6 +114,11 @@ export default () => {
     if (!music) return
     endPlaybackRun()
     clearLoadingTimeout()
+    if (!('progress' in music) && music.offlinePlayback) {
+      if (!isEmpty()) void setPause().catch(() => {})
+      handlePlaybackFailure(global.i18n.t('play_history_offline_missing'))
+      return
+    }
     evictFailedPlaybackCache()
     const stream = playerState.musicInfo.streamUrl ?? ''
     const now = Date.now()
