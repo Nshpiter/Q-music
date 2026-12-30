@@ -33,7 +33,7 @@ test('酷我昵称支持双重编码与 %uXXXX 转义，不再显示乱码', () 
     '@/utils/musicSdk/kw/songList': {},
     './cookies': { buildCookieHeader: () => '' },
   })
-  assert.equal(kuwo.getKuwoLoginInfo({ userid: '123456', t3: 'token', uname3: '%25u51C4%25u51C9' }).nickname, '凄凉')
+  assert.equal(kuwo.getKuwoLoginInfo({ userid: '123456', t3: 'token', uname3: '%25u6D4B%25u8BD5%25u6635%25u79F0' }).nickname, '测试昵称')
   assert.equal(kuwo.getKuwoLoginInfo({ userid: '123456', t3: 'token', uname3: '%u6D4B%u8BD5' }).nickname, '测试')
   assert.equal(kuwo.getKuwoLoginInfo({ userid: '123456', t3: 'token', uname3: '%25E6%25B5%258B%25E8%25AF%2595' }).nickname, '测试')
 })
