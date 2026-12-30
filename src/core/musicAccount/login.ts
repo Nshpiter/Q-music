@@ -38,8 +38,39 @@ export const getQQCallbackUrl = (url: string, provider: 'tx' | 'wy' | 'kg' | 'bi
   return official && !/[\s\\]/.test(target) ? target : null
 }
 
+const KUWO_QQ_CLIENT_ID = '100243533'
+
+const parseQuery = (query: string) => {
+  const params = new Map<string, string>()
+  for (const part of query.split('&')) {
+    const eq = part.indexOf('=')
+    if (eq < 1) continue
+    try {
+      const key = decodeURIComponent(part.slice(0, eq))
+      if (!params.has(key)) params.set(key, decodeURIComponent(part.slice(eq + 1)))
+    } catch {}
+  }
+  return params
+}
+
+// 酷我网页的 QQ 登录默认打开 PC 版授权弹窗（只显示网页扫码）；转成 QQ 官方移动授权入口，
+// 后续由 QQ_AUTH_BRIDGE 走移动端登录流程并唤起手机 QQ 客户端。
+export const normalizeKuwoQQAuthUrl = (url: string): string | null => {
+  const match = /^https:\/\/graph\.qq\.com\/oauth2\.0\/(?:show|authorize)\?([^#]*)/i.exec(url)
+  if (!match) return null
+  const params = parseQuery(match[1])
+  if (params.get('client_id') !== KUWO_QQ_CLIENT_ID) return null
+  const redirectUri = params.get('redirect_uri') ?? ''
+  if (!/^https?:\/\/i\.kuwo\.cn\/US\/platform\/qq\.jsp\?/i.test(redirectUri)) return null
+  const responseType = params.get('response_type') ?? 'code'
+  const scope = params.get('scope') ?? 'get_user_info,add_share'
+  return `https://graph.qq.com/oauth2.0/authorize?client_id=${KUWO_QQ_CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=${encodeURIComponent(responseType)}&scope=${encodeURIComponent(scope)}&display=mobile`
+}
+
+export const isKuwoCallbackUrl = (url: string) => /^https:\/\/www\.kuwo\.cn\/callback(?:[/?#]|$)/i.test(url)
+
 export const getLoginAppUrl = (url: string, provider: 'tx' | 'wy' | 'kg' | 'bi' | 'kw'): string | null => {
-  if (provider == 'kg' || provider == 'bi' || provider == 'kw') return null
+  if (provider == 'kg' || provider == 'bi') return null
   if (provider == 'wy' && /^orpheus:\/\//i.test(url)) return url
   if (!/^wtloginmqq:\/\/ptlogin\/qlogin\?/i.test(url)) return null
   // 二维码授权由原 WebView 轮询结果，回跳只负责唤醒应用，不携带登录凭证。

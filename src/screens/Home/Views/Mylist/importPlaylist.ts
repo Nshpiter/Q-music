@@ -106,7 +106,7 @@ const fetchNativeList = async(
     const code = error instanceof Error ? error.message : ''
     if (code == 'invalid_link' || code == 'login_required' || code == 'verification_required' || code == 'cancelled') throw new ExternalImportError(code)
     if (code == 'incomplete') throw new ExternalImportError('playlist_incomplete')
-    if (source == 'kw' && (code == 'try max num' || code == 'source not found')) throw new ExternalImportError('invalid_link')
+    if (source == 'kw' && code == 'source not found') throw new ExternalImportError('invalid_link')
     throw error
   })
   const detail = await readPage(1)

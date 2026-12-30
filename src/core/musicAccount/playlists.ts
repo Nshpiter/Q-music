@@ -12,7 +12,7 @@ import { bilibiliClient } from '@/utils/musicSdk/bi'
 import { assertKugouSession, kugouApi, requireKugouSession } from './kugou'
 import type { KugouSession } from './kugouApi'
 import { assertBilibiliSession, requireBilibiliSession, type BilibiliSession } from './bilibili'
-import { fetchKuwoUserPlaylists, getKuwoLoginInfo, getKuwoPlaylistTracks } from './kuwo'
+import { fetchKuwoUserPlaylists, getKuwoLoginInfo, getKuwoPlaylistTracks, isKuwoCookieValid } from './kuwo'
 
 export interface AccountPlaylist {
   writable?: boolean
@@ -38,7 +38,7 @@ export const openPlaylistSession = async(provider: MusicAccountProvider, signal?
   if (provider == 'kw') {
     const cookies = await getProviderCookies('kw')
     const info = getKuwoLoginInfo(cookies)
-    if (!info) return fail('login_required')
+    if (!info || !isKuwoCookieValid(cookies)) return fail('login_required')
     return { provider, owner: info.uid, cookies, encryptedUin: '' }
   }
   if (provider == 'kg') {
@@ -88,7 +88,7 @@ export const assertPlaylistSession = async(session: PlaylistSession) => {
     const current = await getProviderCookies('kw')
     const currentInfo = getKuwoLoginInfo(current)
     const sessionInfo = getKuwoLoginInfo(session.cookies)
-    if (!currentInfo) return fail('login_required')
+    if (!currentInfo || !isKuwoCookieValid(current)) return fail('login_required')
     if (!sessionInfo || currentInfo.uid != sessionInfo.uid || session.owner != currentInfo.uid) return fail('account_changed')
   } else await assertAccountSession(session)
 }
@@ -202,7 +202,7 @@ export const getAccountPlaylistTracks = async(session: PlaylistSession, id: stri
   if (!/^(?:dir:|season:\d+:)?\d+$/.test(id)) fail()
   const tracks: LX.Music.MusicInfoOnline[] = []
   if (session.provider == 'kw') {
-    return getKuwoPlaylistTracks(id, signal, progress)
+    return getKuwoPlaylistTracks(id, session.cookies, signal, progress)
   }
   if (session.provider == 'bi') {
     if (!session.bilibili) fail('login_required')

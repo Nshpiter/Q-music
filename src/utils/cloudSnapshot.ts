@@ -1,7 +1,7 @@
 // PC、安卓共用配置快照协议；只迁移兼容偏好，不携带设备路径、权限或同步服务密钥。
 export const SNAPSHOT_LIMIT = 8 * 1024 * 1024
 export const SNAPSHOT_ROOT = 'qmusic-cloud/config/v1/'
-export type SnapshotProvider = 'tx' | 'wy' | 'kg'
+export type SnapshotProvider = 'tx' | 'wy' | 'kg' | 'kw'
 export interface SnapshotSelection { settings: boolean, sources: boolean, accounts: boolean }
 export interface SnapshotSource { id: string, name: string, script: string }
 export interface CloudSnapshot {
@@ -83,6 +83,7 @@ export const parseSnapshotAccounts = (value: unknown): NonNullable<CloudSnapshot
     tx: ['qqmusic_key', 'musickey', 'qqmusic_uin', 'musicid', 'login_type', 'wxuin', 'uin'],
     wy: ['MUSIC_U', '__csrf'],
     kg: ['userId', 'token', 'mid', 'nickname', 'avatar'],
+    kw: ['userid', 'uid', 'uname3', 'username', 'nickName', 'pic3', 'pic', 'sid', 't3', 't3kwid', 'websid', 'logintype'],
   }
   for (const [provider, fields] of Object.entries(value)) {
     if (!Object.prototype.hasOwnProperty.call(allowed, provider) || !record(fields)) return fail()
@@ -95,6 +96,7 @@ export const parseSnapshotAccounts = (value: unknown): NonNullable<CloudSnapshot
     if (provider == 'tx' && (!/^[1-9]\d*$/.test(data.qqmusic_uin) || !data.qqmusic_key || !['1', '2'].includes(data.login_type))) return fail()
     if (provider == 'wy' && !data.MUSIC_U) return fail()
     if (provider == 'kg' && (!/^[1-9]\d*$/.test(data.userId) || !data.token || !/^[a-f0-9]{32}$/i.test(data.mid))) return fail()
+    if (provider == 'kw' && (!/^[1-9]\d{2,19}$/.test(data.userid ?? data.uid ?? '') || !['t3', 'sid', 'websid', 't3kwid'].some(key => Boolean(data[key])))) return fail()
     result[provider as SnapshotProvider] = data
   }
   return result

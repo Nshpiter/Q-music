@@ -8,13 +8,27 @@ import { Icon } from '@/components/common/Icon'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import type { MusicAccountProvider } from '@/core/musicAccount'
-import { getLoginAppUrl, getQQCallbackUrl, isQQCallback, LOGIN_URLS, normalizeLoginNavigation } from '@/core/musicAccount/login'
+import { getLoginAppUrl, getQQCallbackUrl, isKuwoCallbackUrl, isQQCallback, LOGIN_URLS, normalizeLoginNavigation, normalizeKuwoQQAuthUrl } from '@/core/musicAccount/login'
 import { isQQLoginPage, QQ_AUTH_BRIDGE, QQ_RESUME_AUTH, QQ_START_AUTH, QQ_STOP_AUTH } from '@/core/musicAccount/qqAuthorization'
 import { isQQDailyOrigin, QQ_DAILY_BRIDGE, QQ_DAILY_USER_AGENT } from '@/core/musicAccount/dailyAuthorization'
 import { isWechatLoginPage, getWechatAppUrl, getWechatQrScript } from '@/core/musicAccount/wechatAuthorization'
 
 const DESKTOP_LOGIN_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-const KW_LOGIN_STYLE = '(function(){var s=document.createElement("style");s.textContent=".reg_login .inner{transform:translate(-50%,-50%) scale(.88)!important}";document.head.appendChild(s)})()'
+const KW_LOGIN_SCRIPT = `(function(){
+  var s=document.createElement('style');
+  s.textContent='.reg_login .inner{transform:translate(-50%,-50%) scale(.88)!important}';
+  document.head.appendChild(s);
+  if (window.__qmusicKwAutoLogin) return;
+  window.__qmusicKwAutoLogin = true;
+  if (!/[?&]login=open(?:&|$)/.test(window.location.search)) return;
+  var tries=0;
+  var timer=setInterval(function(){
+    if (document.querySelector('.reg_login')) { clearInterval(timer); return; }
+    var button=document.querySelector('.reg_text');
+    if (button) button.click();
+    if (++tries >= 24) clearInterval(timer);
+  }, 250);
+})(); true;`
 
 
 // 独立挂载每个平台，避免切换账号页时遗留网页历史、加载状态或回跳计时器。
@@ -41,7 +55,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
   const lastLaunch = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout>>()
   const wechatLogin = provider == 'tx' && isWechatLoginPage(initialUrl)
-  const supportsQQ = provider == 'tx' || provider == 'wy'
+  const supportsQQ = provider == 'tx' || provider == 'wy' || provider == 'kw'
   const [wechatBusy, setWechatBusy] = useState(false)
   const [wechatNotice, setWechatNotice] = useState('')
   const exportingQR = useRef(false)
@@ -226,6 +240,15 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
             refreshConnection()
             return false
           }
+          if (provider == 'kw') {
+            const mobileAuthUrl = normalizeKuwoQQAuthUrl(request.url)
+            if (mobileAuthUrl) {
+              setUrl(mobileAuthUrl)
+              setFailed(false)
+              setAppError(false)
+              return false
+            }
+          }
           const normalized = normalizeLoginNavigation(request.url, provider)
           if (normalized != request.url) { setUrl(normalized); setFailed(false); return false }
           if (/^https?:/i.test(request.url) || request.url == 'about:blank') return true
@@ -234,6 +257,15 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
         }}
         onOpenWindow={event => {
           const target = event.nativeEvent.targetUrl
+          if (provider == 'kw') {
+            const mobileAuthUrl = normalizeKuwoQQAuthUrl(target)
+            if (mobileAuthUrl) {
+              setUrl(mobileAuthUrl)
+              setFailed(false)
+              setAppError(false)
+              return
+            }
+          }
           // 授权和 Cookie 留在同一个 WebView 中，避免跳到外部浏览器丢失登录态。
           if (/^https?:\/\//i.test(target)) setUrl(normalizeLoginNavigation(target, provider))
           else openApp(target)
@@ -272,10 +304,22 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
         }}
         onLoadStart={() => { setLoading(true) }}
         onNavigationStateChange={state => { pageUrl.current = state.url }}
-        onLoadEnd={() => {
+        onLoadEnd={event => {
+          const loadedUrl = event.nativeEvent.url
+          if (provider == 'kw' && isKuwoCallbackUrl(loadedUrl)) {
+            pageUrl.current = LOGIN_URLS.kw
+            setLoading(false)
+            setFailed(false)
+            setUrl('https://www.kuwo.cn/')
+            refreshConnection()
+            return
+          }
           if (supportsQQ) webview.current?.injectJavaScript(QQ_AUTH_BRIDGE)
           if (onDailyKey) webview.current?.injectJavaScript(QQ_DAILY_BRIDGE)
-          if (provider == 'kw') webview.current?.injectJavaScript(KW_LOGIN_STYLE)
+          if (provider == 'kw') {
+            webview.current?.injectJavaScript(KW_LOGIN_SCRIPT)
+            if (isQQLoginPage(loadedUrl)) webview.current?.injectJavaScript(QQ_START_AUTH)
+          }
           setLoading(false)
           refreshConnection()
         }}
