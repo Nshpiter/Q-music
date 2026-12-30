@@ -16,16 +16,25 @@ import { isWechatLoginPage, getWechatAppUrl, getWechatQrScript } from '@/core/mu
 const DESKTOP_LOGIN_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 const KW_LOGIN_SCRIPT = `(function(){
   var s=document.createElement('style');
-  s.textContent='.reg_login .inner{transform:translate(-50%,-50%) scale(.88)!important}';
+  s.textContent='html,body{min-width:0!important;overflow-x:hidden!important}.reg_login{position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important}.reg_login .inner{position:fixed!important;left:50vw!important;top:50vh!important;right:auto!important;bottom:auto!important;margin:0!important;transform:translate(-50%,-50%) scale(.88)!important}';
   document.head.appendChild(s);
   if (window.__qmusicKwAutoLogin) return;
   window.__qmusicKwAutoLogin = true;
   if (!/[?&]login=open(?:&|$)/.test(window.location.search)) return;
   var tries=0;
   var timer=setInterval(function(){
-    if (document.querySelector('.reg_login')) { clearInterval(timer); return; }
-    var button=document.querySelector('.reg_text');
-    if (button) button.click();
+    var modal=document.querySelector('.reg_login');
+    if (modal) {
+      var check=modal.querySelector('#check1');
+      if (check) {
+        if (!check.checked) check.click();
+        clearInterval(timer);
+        return;
+      }
+    } else {
+      var button=document.querySelector('.reg_text');
+      if (button) button.click();
+    }
     if (++tries >= 24) clearInterval(timer);
   }, 250);
 })(); true;`

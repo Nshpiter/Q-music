@@ -53,8 +53,6 @@ const parseQuery = (query: string) => {
   return params
 }
 
-// 酷我网页的 QQ 登录默认打开 PC 版授权弹窗（只显示网页扫码）；转成 QQ 官方移动授权入口，
-// 后续由 QQ_AUTH_BRIDGE 走移动端登录流程并唤起手机 QQ 客户端。
 export const normalizeKuwoQQAuthUrl = (url: string): string | null => {
   const match = /^https:\/\/graph\.qq\.com\/oauth2\.0\/(?:show|authorize)\?([^#]*)/i.exec(url)
   if (!match) return null

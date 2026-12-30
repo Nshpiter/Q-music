@@ -53,7 +53,6 @@ const hasKuwoSessionCookie = (cookies: Record<string, string>) => {
 
 export const getKuwoLoginInfo = (cookies: Record<string, string>): KuwoLoginInfo | null => {
   const uid = getCookieValue(cookies, 'userid', 'uid')
-  // 游客与失效 Cookie 可能带 userid=0 或只有 userid；必须同时存在登录会话 Cookie。
   if (!/^[1-9]\d{2,19}$/.test(uid) || !hasKuwoSessionCookie(cookies)) return null
   const rawName = getCookieValue(cookies, 'uname3', 'username', 'nickName')
   const rawAvatar = getCookieValue(cookies, 'pic3', 'pic')
@@ -164,7 +163,6 @@ export const fetchKuwoUserPlaylists = async(cookies: Record<string, string>, sig
       })
     }
     if (expected == null || seenRows.size >= expected) break
-    // 接口忽略 pn 分页时第二页不会产生新条目，直接判定为不完整。
     if (!addedRows) throw new Error('incomplete')
   }
   if (expected != null && seenRows.size < expected) throw new Error('incomplete')
