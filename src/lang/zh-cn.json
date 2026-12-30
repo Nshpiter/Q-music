@@ -994,6 +994,7 @@
   "list_create_failed": "创建歌单失败，请重试。输入内容已保留。",
   "list_create_saving": "正在保存…",
   "setting_music_account_kugou": "酷狗音乐",
+  "setting_music_account_kuwo": "酷我音乐",
   "setting_music_account_bilibili": "哔哩哔哩",
   "daily_kugou_daily": "酷狗 · 账号每日推荐",
   "daily_kg_explanation": "登录酷狗后获取账号每日推荐，无需额外授权；可在账号页导入默认收藏、我喜欢和自己的歌单。",

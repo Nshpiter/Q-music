@@ -13,6 +13,9 @@ import { isQQLoginPage, QQ_AUTH_BRIDGE, QQ_RESUME_AUTH, QQ_START_AUTH, QQ_STOP_A
 import { isQQDailyOrigin, QQ_DAILY_BRIDGE, QQ_DAILY_USER_AGENT } from '@/core/musicAccount/dailyAuthorization'
 import { isWechatLoginPage, getWechatAppUrl, getWechatQrScript } from '@/core/musicAccount/wechatAuthorization'
 
+const DESKTOP_LOGIN_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+const KW_LOGIN_STYLE = '(function(){var s=document.createElement("style");s.textContent=".reg_login .inner{transform:translate(-50%,-50%) scale(.88)!important}";document.head.appendChild(s)})()'
+
 
 // 独立挂载每个平台，避免切换账号页时遗留网页历史、加载状态或回跳计时器。
 const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[provider], onDailyKey, onVerifyNow }: {
@@ -215,7 +218,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
         style={styles.webview}
         originWhitelist={['*']}
         injectedJavaScriptBeforeContentLoaded={onDailyKey ? QQ_DAILY_BRIDGE : undefined}
-        userAgent={onDailyKey ? QQ_DAILY_USER_AGENT : 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'}
+        userAgent={onDailyKey ? QQ_DAILY_USER_AGENT : provider == 'kw' ? DESKTOP_LOGIN_UA : 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'}
         onShouldStartLoadWithRequest={request => {
           if (isQQCallback(request.url)) {
             const target = awaitingQQ.current && provider == 'wy' ? getQQCallbackUrl(request.url, provider) : null
@@ -272,6 +275,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
         onLoadEnd={() => {
           if (supportsQQ) webview.current?.injectJavaScript(QQ_AUTH_BRIDGE)
           if (onDailyKey) webview.current?.injectJavaScript(QQ_DAILY_BRIDGE)
+          if (provider == 'kw') webview.current?.injectJavaScript(KW_LOGIN_STYLE)
           setLoading(false)
           refreshConnection()
         }}

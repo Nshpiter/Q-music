@@ -2,6 +2,7 @@ import { getProviderCookies, isNeteaseLoginCookieValid, isQQLoginCookieValid } f
 import { kugouApi, readKugouSession } from './kugou'
 import { getBilibiliSessionRevision, readBilibiliSession } from './bilibili'
 import { bilibiliClient } from '@/utils/musicSdk/bi'
+import { getKuwoLoginInfo, verifyKuwoCookie } from './kuwo'
 import { getQQCredentials } from './qqCredentials'
 import { qqRequest, wyRequest } from './requests'
 import type { MusicAccountProvider } from './types'
@@ -136,6 +137,31 @@ export const verifyMusicAccountConnection = async(
         return nav.connected
       } catch {
         if (revision == getBilibiliSessionRevision()) validationCache.set('bi', { identity, connected: false, expiresAt: Date.now() + 3_000 })
+        return false
+      }
+    }
+
+    if (provider == 'kw') {
+      const cookies = await getProviderCookies('kw')
+      const info = getKuwoLoginInfo(cookies)
+      if (!info) {
+        validationCache.delete('kw')
+        return false
+      }
+      const identity = `kw:${info.uid}:${JSON.stringify(cookies)}`
+      const cached = validationCache.get('kw')
+      if (!force && cached && cached.identity == identity && cached.expiresAt > Date.now()) return cached.connected
+      try {
+        await verifyKuwoCookie(cookies)
+        validationCache.set('kw', { identity, connected: true, expiresAt: Date.now() + 30_000 })
+        return true
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : ''
+        validationCache.set('kw', {
+          identity,
+          connected: false,
+          expiresAt: Date.now() + (reason == 'login_required' ? 10_000 : 3_000),
+        })
         return false
       }
     }

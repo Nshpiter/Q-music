@@ -9,7 +9,7 @@ import { assertPlaylistSession, getAccountPlaylistTracks, type AccountPlaylist, 
 // 来源包含账号 ID，避免切换账号后将两个“我喜欢”写进同一个列表。
 export const accountSourceId = (owner: string, id: string) => `account:${owner}:${id}`
 export const parseAccountSourceId = (sourceId: string) => {
-  const match = /^account:(\d+):((?:dir:|season:\d+:)?\d+)$/.exec(sourceId)
+  const match = /^account:([^:]+):((?:dir:|season:\d+:)?\d+)$/.exec(sourceId)
   return match ? { owner: match[1], id: match[2] } : null
 }
 export const findAccountList = (session: PlaylistSession, id: string) => listState.userList.find(item => item.source == session.provider && item.sourceListId == accountSourceId(session.owner, id))

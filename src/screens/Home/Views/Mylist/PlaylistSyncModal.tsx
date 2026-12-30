@@ -26,8 +26,8 @@ type UpdateInfo = LX.List.ListUpdateInfo[string]
 type Translate = ReturnType<typeof useI18n>
 
 // 平台分组顺序与歌单页分组栏一致，未知平台排在最后。
-const PLATFORM_ORDER = ['tx', 'wy', 'kg', 'bi']
-const LOGIN_PROVIDERS = ['tx', 'wy', 'kg']
+const PLATFORM_ORDER = ['tx', 'wy', 'kg', 'kw', 'bi']
+const LOGIN_PROVIDERS = ['tx', 'wy', 'kg', 'kw']
 
 const isSyncList = (list: LX.List.MyListInfo): list is SyncList => 'source' in list && !!list.source && !!list.sourceListId
 
@@ -136,7 +136,7 @@ export default forwardRef<PlaylistSyncModalType>((props, ref) => {
   }
   const relogin = async(list: SyncList) => {
     const provider = list.source
-    if (busy || !commonState.componentIds.home || (provider != 'tx' && provider != 'wy' && provider != 'kg')) return
+    if (busy || !commonState.componentIds.home || (provider != 'tx' && provider != 'wy' && provider != 'kg' && provider != 'kw')) return
     setBusy(true)
     try {
       // 用户明确点击重新登录后清除失效会话，避免账号页仅凭旧 Cookie 又显示已登录。

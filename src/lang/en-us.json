@@ -994,6 +994,7 @@
   "list_create_failed": "Could not create the playlist. Your name is preserved; please try again.",
   "list_create_saving": "Saving…",
   "setting_music_account_kugou": "Kugou Music",
+  "setting_music_account_kuwo": "Kuwo Music",
   "setting_music_account_bilibili": "Bilibili",
   "daily_kugou_daily": "Kugou · Personal daily recommendations",
   "daily_kg_explanation": "Sign in to Kugou for personal daily recommendations. Import saved songs and playlists from the account screen. No extra authorization needed.",

@@ -8,6 +8,7 @@ import { setNavActiveId } from '@/core/common'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { pushMusicAccountScreen } from '@/navigation/navigation'
+import type { MusicAccountProvider } from '@/core/musicAccount'
 import commonState from '@/store/common/state'
 import listState from '@/store/list/state'
 import { LIST_IDS } from '@/config/constant'
@@ -52,14 +53,20 @@ export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum, focu
     lastCategory = next
     setCategoryState(next)
   }
-  const platformGroups = new Set<string>(['tx', 'wy', 'kg', 'bi'])
+  const platformGroups = new Set<string>(['tx', 'wy', 'kg', 'bi', 'kw'])
   for (const list of allLists) {
     const source = getPlaylistSource(list)
     if (source) platformGroups.add(source)
   }
   const activeGroup = category == 'all' || category == 'love' || category == 'local' || platformGroups.has(category) ? category : 'all'
-  const accountProvider = activeGroup == 'tx' || activeGroup == 'wy' || activeGroup == 'kg' ? activeGroup : undefined
-  const importProvider: ExternalImportSource | undefined = activeGroup == 'bi' ? 'bi' : accountProvider
+  const accountProvider: MusicAccountProvider | undefined = activeGroup == 'tx' || activeGroup == 'wy' || activeGroup == 'kg' || activeGroup == 'kw'
+    ? activeGroup
+    : undefined
+  const importProvider: ExternalImportSource | undefined = activeGroup == 'bi'
+    ? 'bi'
+    : activeGroup == 'tx' || activeGroup == 'wy' || activeGroup == 'kg' || activeGroup == 'kw'
+      ? activeGroup
+      : undefined
   // “全部”分组可一次同步所有平台歌单；平台分组只同步该平台。
   const canSyncGroup = allLists.some(list => 'source' in list && !!list.sourceListId && (activeGroup == 'all' || list.source == activeGroup))
   const [sorting, setSorting] = useState(false)

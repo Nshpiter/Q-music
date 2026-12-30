@@ -9,6 +9,7 @@ const { UtilsModule } = NativeModules
 const COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
   bi: [],
   kg: [],
+  kw: ['https://www.kuwo.cn', 'https://m.kuwo.cn', 'https://passport.kuwo.cn'],
   tx: ['https://y.qq.com', 'https://u.y.qq.com', 'https://c6.y.qq.com'],
   wy: ['https://music.163.com'],
 }
@@ -16,6 +17,7 @@ const COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
 const CLEAR_COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
   bi: ['https://www.bilibili.com', 'https://api.bilibili.com', 'https://passport.bilibili.com'],
   kg: [],
+  kw: ['https://www.kuwo.cn', 'https://m.kuwo.cn', 'https://passport.kuwo.cn', 'https://nplserver.kuwo.cn'],
   tx: [
     'https://y.qq.com',
     'https://u.y.qq.com',

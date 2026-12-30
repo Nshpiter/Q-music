@@ -2,6 +2,7 @@ import { getProviderCookies, isNeteaseLoginCookieValid, isQQLoginCookieValid } f
 import { kugouApi, readKugouSession } from './kugou'
 import { readBilibiliSession, getBilibiliSessionRevision } from './bilibili'
 import { bilibiliClient } from '@/utils/musicSdk/bi'
+import { getKuwoLoginInfo, verifyKuwoCookie } from './kuwo'
 import { getQQCredentials, getQQRequestComm, getQQWebCsrfTokens } from './qqCredentials'
 import { request, wyRequest } from './requests'
 import type { MusicAccountProvider } from './types'
@@ -258,6 +259,25 @@ export const peekMusicAccountProfile = async(provider: MusicAccountProvider): Pr
       }
     }
 
+    if (provider == 'kw') {
+      const cookies = await getProviderCookies('kw')
+      const info = getKuwoLoginInfo(cookies)
+      if (!info) return disconnectedProfile('kw')
+      const identity = `kw:${info.uid}:${JSON.stringify(cookies)}`
+      const saved = lastValidProfiles.get('kw')
+      if (saved && saved.identity == identity) return saved.profile
+      return {
+        provider: 'kw',
+        connected: true,
+        displayName: info.nickname,
+        avatar: normalizeRemoteImageUrl(info.avatar),
+        accountHint: `酷我 · ${maskAccountId(info.uid)}`,
+        vipLabel: '',
+        isVip: false,
+        checkedAt: 0,
+      }
+    }
+
     const cookies = await getProviderCookies(provider)
     const hasLocal = provider == 'tx' ? isQQLoginCookieValid(cookies) : isNeteaseLoginCookieValid(cookies)
     if (!hasLocal) return disconnectedProfile(provider)
@@ -406,6 +426,56 @@ export const getMusicAccountProfile = async(
               checkedAt: Date.now(),
             }
         profileCache.set('bi', { identity, profile: fallback, expiresAt: Date.now() + 4_000 })
+        return fallback
+      }
+    }
+
+    if (provider == 'kw') {
+      const cookies = await getProviderCookies('kw')
+      const info = getKuwoLoginInfo(cookies)
+      if (!info) {
+        profileCache.delete('kw')
+        lastValidProfiles.delete('kw')
+        return disconnectedProfile('kw')
+      }
+      const identity = `kw:${info.uid}:${JSON.stringify(cookies)}`
+      const cached = profileCache.get('kw')
+      if (!force && cached && cached.identity == identity && cached.expiresAt > Date.now()) return cached.profile
+      try {
+        await verifyKuwoCookie(cookies)
+        const profile: MusicAccountProfile = {
+          provider: 'kw',
+          connected: true,
+          displayName: info.nickname || '酷我音乐账号',
+          avatar: normalizeRemoteImageUrl(info.avatar),
+          accountHint: `酷我 · ${maskAccountId(info.uid)}`,
+          vipLabel: '',
+          isVip: false,
+          checkedAt: Date.now(),
+        }
+        profileCache.set('kw', { identity, profile, expiresAt: Date.now() + 30_000 })
+        lastValidProfiles.set('kw', { identity, profile })
+        return profile
+      } catch (error) {
+        if (isAuthRejectedError(error)) {
+          lastValidProfiles.delete('kw')
+          const result = disconnectedProfile('kw')
+          profileCache.set('kw', { identity, profile: result, expiresAt: Date.now() + 5_000 })
+          return result
+        }
+        const fallback = lastValidProfiles.get('kw')?.identity == identity
+          ? lastValidProfiles.get('kw')!.profile
+          : {
+              provider: 'kw' as const,
+              connected: true,
+              displayName: info.nickname || '酷我音乐账号',
+              avatar: normalizeRemoteImageUrl(info.avatar),
+              accountHint: `酷我 · ${maskAccountId(info.uid)}`,
+              vipLabel: '',
+              isVip: false,
+              checkedAt: Date.now(),
+            }
+        profileCache.set('kw', { identity, profile: fallback, expiresAt: Date.now() + 4_000 })
         return fallback
       }
     }
