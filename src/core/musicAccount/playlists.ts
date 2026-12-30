@@ -1,4 +1,4 @@
-import { getQQCredentials } from './cookies'
+import { getQQCredentials, getProviderCookies } from './cookies'
 import { getQQWebCsrfTokens } from './qqCredentials'
 import { getQQAccountCatalog } from '@/utils/qqAccountCatalog'
 import { resolveQQPlaylistReadTarget, getQQPlaylistReadPage } from '@/utils/qqPlaylistTarget'
@@ -12,6 +12,7 @@ import { bilibiliClient } from '@/utils/musicSdk/bi'
 import { assertKugouSession, kugouApi, requireKugouSession } from './kugou'
 import type { KugouSession } from './kugouApi'
 import { assertBilibiliSession, requireBilibiliSession, type BilibiliSession } from './bilibili'
+import { fetchKuwoUserPlaylists, getKuwoLoginInfo, getKuwoPlaylistTracks } from './kuwo'
 
 export interface AccountPlaylist {
   writable?: boolean
@@ -34,6 +35,12 @@ type Row = Record<string, any>
 const MAX_PAGES = 1000
 const more = (value: unknown) => value === true || value === 1 || value === '1'
 export const openPlaylistSession = async(provider: MusicAccountProvider, signal?: AbortSignal): Promise<PlaylistSession> => {
+  if (provider == 'kw') {
+    const cookies = await getProviderCookies('kw')
+    const info = getKuwoLoginInfo(cookies)
+    if (!info) return fail('login_required')
+    return { provider, owner: info.uid, cookies, encryptedUin: '' }
+  }
   if (provider == 'kg') {
     const kugou = await requireKugouSession()
     return { provider, owner: kugou.userId, cookies: {}, encryptedUin: '', kugou }
@@ -77,6 +84,12 @@ export const assertPlaylistSession = async(session: PlaylistSession) => {
   } else if (session.provider == 'bi') {
     if (!session.bilibili) fail('login_required')
     await assertBilibiliSession(session.bilibili!)
+  } else if (session.provider == 'kw') {
+    const current = await getProviderCookies('kw')
+    const currentInfo = getKuwoLoginInfo(current)
+    const sessionInfo = getKuwoLoginInfo(session.cookies)
+    if (!currentInfo) return fail('login_required')
+    if (!sessionInfo || currentInfo.uid != sessionInfo.uid || session.owner != currentInfo.uid) return fail('account_changed')
   } else await assertAccountSession(session)
 }
 
@@ -132,6 +145,9 @@ const readQQFavoriteWebPage = async(session: PlaylistSession, offset: number, si
 }
 
 export const getAccountPlaylists = async(session: PlaylistSession, signal?: AbortSignal): Promise<AccountPlaylist[]> => {
+  if (session.provider == 'kw') {
+    return fetchKuwoUserPlaylists(session.cookies, signal)
+  }
   if (session.provider == 'kg') {
     if (!session.kugou) fail('login_required')
     const lists = await kugouApi.getPlaylists(session.kugou!, signal)
@@ -185,6 +201,9 @@ export const getAccountPlaylists = async(session: PlaylistSession, signal?: Abor
 export const getAccountPlaylistTracks = async(session: PlaylistSession, id: string, signal?: AbortSignal, progress?: (current: number, total: number) => void): Promise<LX.Music.MusicInfoOnline[]> => {
   if (!/^(?:dir:|season:\d+:)?\d+$/.test(id)) fail()
   const tracks: LX.Music.MusicInfoOnline[] = []
+  if (session.provider == 'kw') {
+    return getKuwoPlaylistTracks(id, signal, progress)
+  }
   if (session.provider == 'bi') {
     if (!session.bilibili) fail('login_required')
     const seasonMatch = /^season:(\d+):(\d+)$/.exec(id)

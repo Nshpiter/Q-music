@@ -1,4 +1,4 @@
-export type MusicAccountProvider = 'tx' | 'wy' | 'kg' | 'bi'
+export type MusicAccountProvider = 'tx' | 'wy' | 'kg' | 'bi' | 'kw'
 
 export type MusicAccountConnectionState = 'connected' | 'expired' | 'disconnected'
 

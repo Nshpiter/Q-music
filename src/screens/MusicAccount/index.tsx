@@ -31,7 +31,7 @@ import DailySettings from '@/screens/Home/Views/Search/BlankView/DailySettings'
 import { getDailyProvider, setDailyProvider, type DailyProvider } from '@/core/musicAccount/daily'
 import { toast } from '@/utils/tools'
 
-const PROVIDERS: MusicAccountProvider[] = ['tx', 'wy', 'kg', 'bi']
+const PROVIDERS: MusicAccountProvider[] = ['tx', 'wy', 'kg', 'kw', 'bi']
 
 const AVATAR_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
@@ -53,7 +53,9 @@ const HeroAvatar = ({ provider, avatar }: { provider: MusicAccountProvider, avat
         ? 'https://music.163.com/'
         : provider == 'bi'
           ? 'https://www.bilibili.com/'
-          : 'https://www.kugou.com/',
+          : provider == 'kw'
+            ? 'https://www.kuwo.cn/'
+            : 'https://www.kugou.com/',
     'User-Agent': AVATAR_UA,
   }
   return (
@@ -75,8 +77,8 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const t = useI18n()
   const statusBarHeight = useStatusbarHeight()
   const [provider, setProvider] = useState<MusicAccountProvider>(initialProvider)
-  const [connected, setConnected] = useState<Record<MusicAccountProvider, boolean | null>>({ tx: null, wy: null, kg: null, bi: null })
-  const [profiles, setProfiles] = useState<Record<MusicAccountProvider, MusicAccountProfile | null>>({ tx: null, wy: null, kg: null, bi: null })
+  const [connected, setConnected] = useState<Record<MusicAccountProvider, boolean | null>>({ tx: null, wy: null, kg: null, bi: null, kw: null })
+  const [profiles, setProfiles] = useState<Record<MusicAccountProvider, MusicAccountProfile | null>>({ tx: null, wy: null, kg: null, bi: null, kw: null })
   const [refreshingStatus, setRefreshingStatus] = useState(false)
   const [dailyProvider, setSelectedDailyProvider] = useState<DailyProvider>('tx')
   const [dailySettings, setDailySettings] = useState(false)
@@ -215,7 +217,15 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const vipBg = theme.isDark ? 'rgba(245, 184, 65, 0.20)' : 'rgba(217, 138, 18, 0.14)'
   const vipColor = theme.isDark ? '#fbbf24' : '#b45309'
   const providerTitle = (p: MusicAccountProvider) =>
-    t(p == 'bi' ? 'setting_music_account_bilibili' : p == 'kg' ? 'setting_music_account_kugou' : p == 'tx' ? 'setting_music_account_qq' : 'setting_music_account_netease')
+    t(p == 'bi'
+      ? 'setting_music_account_bilibili'
+      : p == 'kg'
+        ? 'setting_music_account_kugou'
+        : p == 'kw'
+          ? 'setting_music_account_kuwo'
+          : p == 'tx'
+            ? 'setting_music_account_qq'
+            : 'setting_music_account_netease')
 
   return (
     <View style={[styles.container, { paddingTop: statusBarHeight, backgroundColor: theme['c-content-background'] }]}>
@@ -327,10 +337,12 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
             </View>
           </View>
           <View style={styles.connectedActions}>
-            {provider == 'bi' ? (
+            {provider == 'bi' || provider == 'kw' ? (
               <View style={[styles.actionChip, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
                 <Text size={11.5} color={theme['q-accent-text']} style={{ fontWeight: '600' }}>
-                  {currentProfile?.isVip ? '大会员 · 部分视频支持 Hi-Res 音质' : '已连接 · 支持同步公开/私密收藏夹'}
+                  {provider == 'bi'
+                    ? (currentProfile?.isVip ? '大会员 · 部分视频支持 Hi-Res 音质' : '已连接 · 支持同步公开/私密收藏夹')
+                    : '已连接 · 支持将酷我歌单导入到本地歌单'}
                 </Text>
               </View>
             ) : (
@@ -379,7 +391,12 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
         </View>
       ) : null}
 
-      <DailySettings visible={dailySettings} provider={provider == 'bi' ? 'tx' : provider} onClose={() => { setDailySettings(false) }} onChanged={checkConnections} />
+      <DailySettings
+        visible={dailySettings}
+        provider={provider == 'tx' || provider == 'wy' || provider == 'kg' ? provider : 'tx'}
+        onClose={() => { setDailySettings(false) }}
+        onChanged={checkConnections}
+      />
 
       {isConnected ? (
         <Playlists
@@ -479,13 +496,15 @@ const styles = StyleSheet.create({
   backBtn: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
   providerGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     paddingHorizontal: 14,
     paddingTop: 4,
     paddingBottom: 10,
     gap: 6,
   },
   providerCard: {
-    flex: 1,
+    width: '31%',
+    flexGrow: 1,
     minWidth: 0,
     paddingVertical: 10,
     paddingHorizontal: 6,

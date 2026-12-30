@@ -30,6 +30,7 @@ const SOURCE_OPTIONS: Array<{ id: ExternalImportSource, name: string }> = [
   { id: 'tx', name: 'QQ音乐' },
   { id: 'wy', name: '网易云' },
   { id: 'kg', name: '酷狗' },
+  { id: 'kw', name: '酷我' },
 ]
 
 const ERROR_MESSAGE_KEYS: Partial<Record<ExternalImportError['code'], keyof Message>> = {

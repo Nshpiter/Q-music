@@ -5,7 +5,7 @@ import settingState from '@/store/setting/state'
 import { filterMusicList, toNewMusicInfo } from '@/utils'
 import { bilibiliClient } from '@/utils/musicSdk/bi'
 
-export type ExternalImportSource = 'tx' | 'wy' | 'kg' | 'bi'
+export type ExternalImportSource = 'tx' | 'wy' | 'kg' | 'bi' | 'kw'
 export type ExternalImportTarget = 'new' | 'current' | 'love'
 
 export type ExternalImportErrorCode = 'invalid_link' | 'no_match' | 'cancelled' | 'login_required' | 'verification_required' | 'playlist_incomplete'
@@ -49,6 +49,7 @@ const SOURCE_NAMES: Record<ExternalImportSource, string> = {
   wy: '网易云音乐',
   kg: '酷狗音乐',
   bi: '哔哩哔哩',
+  kw: '酷我音乐',
 }
 
 const NATIVE_MAX_FETCH_PAGES = 500
@@ -69,6 +70,19 @@ const getNeteaseInput = (text: string, token?: string) => {
   return `${text}###${trimmedToken}`
 }
 
+const getKuwoInput = (text: string) => {
+  const trimmed = text.trim()
+  const url = trimmed.match(/https?:\/\/[^\s<>"'，。！）】]+/i)?.[0]
+  const source = url ?? trimmed
+  if (source.includes('/bodian/')) return source
+  const match = source.match(/\/(?:playlist_detail|playlist)\/(\d+)/) ??
+    source.match(/[?&](?:pid|playlistId)=(\d+)/) ??
+    trimmed.match(/^(\d+)$/)
+  if (match) return match[1]
+  if (/^digest-/.test(trimmed)) return trimmed
+  throw new ExternalImportError('invalid_link')
+}
+
 const fetchNativeList = async(
   params: ExternalImportParams,
   onProgress?: (progress: ExternalImportProgress) => void,
@@ -83,11 +97,16 @@ const fetchNativeList = async(
     })
     return { sourceListId: params.text.trim(), listName: result.name, list: result.list.map(item => toNewMusicInfo(item as unknown as LX.Music.MusicInfoOnline)), unmatched: 0, sourceTotal: result.total }
   }
-  const text = source == 'wy' ? getNeteaseInput(params.text, params.neteaseToken) : params.text
+  const text = source == 'wy'
+    ? getNeteaseInput(params.text, params.neteaseToken)
+    : source == 'kw'
+      ? getKuwoInput(params.text)
+      : params.text
   const readPage = async(page: number) => getListDetail(text, source, page, page == 1).catch((error: unknown) => {
     const code = error instanceof Error ? error.message : ''
     if (code == 'invalid_link' || code == 'login_required' || code == 'verification_required' || code == 'cancelled') throw new ExternalImportError(code)
     if (code == 'incomplete') throw new ExternalImportError('playlist_incomplete')
+    if (source == 'kw' && (code == 'try max num' || code == 'source not found')) throw new ExternalImportError('invalid_link')
     throw error
   })
   const detail = await readPage(1)
@@ -114,7 +133,7 @@ const fetchNativeList = async(
   }
 
   return {
-    sourceListId: detail.id || text.split('###')[0].trim(),
+    sourceListId: source == 'kw' ? text : (detail.id || text.split('###')[0].trim()),
     listName: detail.info?.name ?? getDefaultImportListName(source),
     list: filterMusicList(list),
     unmatched: 0,

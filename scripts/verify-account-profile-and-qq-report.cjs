@@ -57,6 +57,7 @@ test('三平台账号资料与会员标识解析、缓存失效及匿名态拒�
       },
     },
     './bilibili': { readBilibiliSession: async() => null, saveBilibiliSession: async s => s },
+    './kuwo': { getKuwoLoginInfo: () => null, verifyKuwoCookie: async() => {} },
     '@/utils/musicSdk/bi': { bilibiliClient: { getNavProfile: async() => ({ connected: false }) } },
     './qqCredentials': qqCredentials,
     './requests': {
@@ -185,6 +186,7 @@ test('退出单一平台 Cookie 严格按域名隔离，绝不误清其他平台
     },
     './kugou': { readKugouSession: async() => null, kugouApi: {} },
     './bilibili': { readBilibiliSession: async() => null, saveBilibiliSession: async s => s },
+    './kuwo': { getKuwoLoginInfo: () => null, verifyKuwoCookie: async() => {} },
     '@/utils/musicSdk/bi': { bilibiliClient: { getNavProfile: async() => ({ connected: false }) } },
     './qqCredentials': qqCredentials,
     './requests': {

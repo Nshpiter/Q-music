@@ -75,6 +75,7 @@ const api = load('core/musicAccount/playlists.ts', {
   './requests': requests,
   './cookies': cookies,
   './bilibili': { assertBilibiliSession: async() => {}, requireBilibiliSession: async() => null, saveBilibiliSession: async s => s },
+  './kuwo': { fetchKuwoUserPlaylists: async() => [], getKuwoLoginInfo: () => null, getKuwoPlaylistTracks: async() => [] },
   '@/utils/musicSdk/bi': { bilibiliClient: {} },
   '@/utils/musicSdk/tx/songList': qq,
   '@/utils/musicSdk/wy/songList': wy,

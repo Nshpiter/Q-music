@@ -26,6 +26,18 @@ const qr = { key: 'test-code', mid: session.mid, expiresAt: Date.now() + 120000 
 const response = data => ({ ok: true, status: 200, json: async () => ({ status: 1, error_code: 0, data }) })
 const hash = n => n.toString(16).padStart(32, '0').toUpperCase()
 
+test('酷我昵称支持双重编码与 %uXXXX 转义，不再显示乱码', () => {
+  const kuwo = load('src/core/musicAccount/kuwo.ts', {
+    '@/utils/request': { httpFetch: () => null },
+    '@/utils': { decodeName: value => value, toNewMusicInfo: value => value },
+    '@/utils/musicSdk/kw/songList': {},
+    './cookies': { buildCookieHeader: () => '' },
+  })
+  assert.equal(kuwo.getKuwoLoginInfo({ userid: '1', uname3: '%25u51C4%25u51C9' }).nickname, '凄凉')
+  assert.equal(kuwo.getKuwoLoginInfo({ userid: '1', uname3: '%u6D4B%u8BD5' }).nickname, '测试')
+  assert.equal(kuwo.getKuwoLoginInfo({ userid: '1', uname3: '%25E6%25B5%258B%25E8%25AF%2595' }).nickname, '测试')
+})
+
 test('B 站凭据只使用原生加密存储，退出使旧登录失效，清除失败可重试', async () => {
   const modules = {}
   let stored = null, canClear = false
@@ -80,7 +92,7 @@ test('B 站资料刷新期间退出，迟到的响应不会恢复登录和资料
   let finish, start
   const pending = new Promise(resolve => { start = resolve })
   const profile = load('src/core/musicAccount/profile.ts', {
-    './cookies': {}, './kugou': {}, './qqCredentials': {}, './requests': {}, './verify': {},
+    './cookies': {}, './kugou': {}, './kuwo': {}, './qqCredentials': {}, './requests': {}, './verify': {},
     './bilibili': { readBilibiliSession: async () => session, getBilibiliSessionRevision: () => revision },
     '@/utils/musicSdk/bi': { bilibiliClient: { getNavProfile: async () => {
       start()
@@ -203,7 +215,7 @@ test('账号导入和日推使用逐曲完整性校验，合法音质合并可�
       '@/utils/musicSdk/tx/songList': {}, '@/utils/musicSdk/wy/songList': {}, '@/utils/musicSdk/kg/songList': songList,
       '@/utils/musicSdk/bi': { bilibiliClient: {} },
       './bilibili': { assertBilibiliSession: async () => {}, requireBilibiliSession: async () => null, saveBilibiliSession: async s => s },
-      '@/utils': { toNewMusicInfo: row => row }, './kugou': {
+      '@/utils': { toNewMusicInfo: row => row }, './kuwo': {}, './kugou': {
         assertKugouSession: async () => {},
         kugouApi: { getPlaylistHashes: async () => [hash(1), hash(2)] },
       },

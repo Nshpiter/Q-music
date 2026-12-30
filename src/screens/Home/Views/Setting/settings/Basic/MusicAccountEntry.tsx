@@ -20,9 +20,10 @@ const MusicAccountEntry = memo(() => {
       verifyMusicAccountConnection('tx'),
       verifyMusicAccountConnection('wy'),
       verifyMusicAccountConnection('kg'),
+      verifyMusicAccountConnection('kw'),
       verifyMusicAccountConnection('bi'),
     ])
-      .then(([tx, wy, kg, bi]) => { setConnected(tx || wy || kg || bi) })
+      .then(([tx, wy, kg, kw, bi]) => { setConnected(tx || wy || kg || kw || bi) })
       .catch(() => { setConnected(false) })
   }, [])
 
