@@ -9,6 +9,10 @@ const ts = require('typescript')
 const root = path.join(__dirname, '..')
 const load = (file, dependencies = {}) => {
   if (file == 'src/main/modules/winMain/musicAccount.ts') {
+    dependencies['./kuwoAccount'] = { readKuwoSession: async() => null }
+    dependencies['./kuwoPlaylists'] = {}
+    dependencies['./kuwoBackup'] = {}
+    dependencies['./bilibiliAccount'] = {}
     dependencies['@common/utils/playbackPolicy'] = load('src/common/utils/playbackPolicy.ts')
     dependencies['@common/utils/accountFailure'] = load('src/common/utils/accountFailure.ts')
     for (const name of ['qqAccountCatalog', 'qqPlaylistTarget', 'qqDailyKey', 'neteaseFavorite', 'cloudSnapshot']) {

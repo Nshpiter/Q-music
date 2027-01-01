@@ -57,7 +57,7 @@ export const getOtherSourceCount = async() => {
   return rendererInvoke<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_other_source_count)
 }
 
-export type MusicAccountProvider = 'tx' | 'wy' | 'kg' | 'bi'
+export type MusicAccountProvider = 'tx' | 'wy' | 'kg' | 'bi' | 'kw'
 export type MusicAccountConnectionState = 'connected' | 'expired' | 'disconnected' | 'unavailable'
 export interface MusicAccountProfile {
   state: MusicAccountConnectionState
@@ -72,6 +72,7 @@ export interface MusicAccountStatus {
   tx: boolean
   wy: boolean
   kg: boolean
+  kw: boolean
   bi: boolean
   accounts: Record<MusicAccountProvider, MusicAccountProfile>
 }
@@ -119,6 +120,7 @@ export interface MusicAccountPlaylistsResult {
   status: 'available' | 'login_required' | 'unavailable' | 'verification_required' | 'network' | 'restricted'
 }
 export interface MusicAccountPlaylistDetailResult {
+  name?: string
   accountId?: string
   tracks?: Array<Record<string, any>>
   privileges?: Array<Record<string, any>>

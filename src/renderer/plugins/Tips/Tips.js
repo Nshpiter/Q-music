@@ -42,11 +42,6 @@ export default ({ position, message, autoCloseTime } = {}, props) => {
     instance = null
   }
 
-  instance.setTips = tips => {
-    addAutoCloseTimer(instance, autoCloseTime)
-    instance.message = tips
-  }
-
   addAutoCloseTimer(instance, autoCloseTime)
 
   return instance

@@ -42,7 +42,8 @@ const performSync = async(target: LX.List.UserListInfo, automatic: boolean) => {
       list = result.list.map(item => toNewMusicInfo(item as unknown as LX.Music.MusicInfoOnline))
     } else if (sourceListId.startsWith('board__')) {
       list = await getBoardListAll(sourceListId.replace(/^board__/, ''), true)
-    } else if (source == 'tx' || source == 'wy' || source == 'bi' || (source == 'kg' && /^account:\d+:\d+$/.test(sourceListId))) {
+    } else if (source == 'tx' || source == 'wy' || source == 'bi' || (source == 'kg' && /^account:\d+:\d+$/.test(sourceListId)) ||
+        (source == 'kw' && (/^\d+$/.test(sourceListId) || sourceListId.startsWith('account:')))) {
       const { loadAccountPlaylistMusic } = await import('@renderer/views/List/MyList/importPlaylist')
       list = await loadAccountPlaylistMusic(source, sourceListId, progress => {
         listSyncStates[id] = { ...progress, phase: 'fetch' }

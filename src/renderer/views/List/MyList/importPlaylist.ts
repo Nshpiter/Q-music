@@ -12,7 +12,7 @@ import wyMusicDetail from '@renderer/utils/musicSdk/wy/musicDetail'
 import txMusicInfo from '@renderer/utils/musicSdk/tx/musicInfo'
 import { bilibiliClient } from '@renderer/utils/musicSdk/bi'
 
-export type ExternalImportSource = 'tx' | 'wy' | 'kg' | 'bi'
+export type ExternalImportSource = 'tx' | 'wy' | 'kg' | 'bi' | 'kw'
 export type ExternalImportTarget = 'new' | 'current' | 'love'
 
 export type ExternalImportErrorCode = 'invalid_link' | 'no_match' | 'account_unavailable' | 'account_changed' | 'cancelled' | 'verification_required' | 'login_required' | 'playlist_incomplete' | 'network' | 'restricted'
@@ -62,6 +62,7 @@ const sourceNames: Record<ExternalImportSource, string> = {
   tx: 'QQ音乐',
   wy: '网易云音乐',
   kg: '酷狗音乐',
+  kw: '酷我音乐',
   bi: '哔哩哔哩',
 }
 
@@ -86,8 +87,34 @@ const getNeteaseInput = (text: string, token?: string) => {
   return `${text}###${trimmedToken}`
 }
 
+export const parseKuwoPlaylistLink = (input: string) => {
+  const text = input.trim()
+  if (/^[1-9]\d{0,19}$/.test(text)) return text
+  const link = text.match(/https?:\/\/[^\s<>"'，。！）】]+/i)?.[0]
+  if (link) {
+    let url
+    try { url = new URL(link) } catch { throw new ExternalImportError('invalid_link') }
+    if (!url.username && !url.password && /(^|\.)kuwo\.cn$/i.test(url.hostname) && !/\/bodian\//i.test(url.pathname)) {
+      const pathId = /\/(?:playlist_detail|playlist)\/([1-9]\d{0,19})\/?$/i.exec(url.pathname)?.[1]
+      const ids = new Set([...url.searchParams.getAll('pid'), ...url.searchParams.getAll('playlistId')])
+      if (pathId) ids.add(pathId)
+      const [id] = ids
+      if (ids.size == 1 && /^[1-9]\d{0,19}$/.test(id)) return id
+    }
+  }
+  throw new ExternalImportError('invalid_link')
+}
+
 const fetchNativeList = async(params: ExternalImportParams, onProgress?: (progress: ExternalImportProgress) => void, shouldCancel?: ShouldCancel) => {
   const source = params.source
+  if (source == 'kw') {
+    const sourceListId = parseKuwoPlaylistLink(params.text)
+    let listName = getDefaultListName(source)
+    const list = await loadAccountPlaylistMusic(source, sourceListId, onProgress, shouldCancel, {
+      onName: name => { listName = name },
+    })
+    return { listName, sourceListId, list, unmatched: 0, sourceTotal: list.length }
+  }
   if (source == 'bi') {
     const result = await bilibiliClient.importCollection(params.text, (current, total) => onProgress?.({ stage: 'fetch', current, total }), shouldCancel).catch((error: Error) => {
       if (error.message == 'invalid_link' || error.message == 'cancelled') throw new ExternalImportError(error.message)
@@ -157,7 +184,7 @@ const writeMusicList = async(params: ExternalImportParams, list: LX.Music.MusicI
       await createUserList({
         name: params.listName || getDefaultListName(params.source),
         list: musicInfos,
-        ...(params.source == 'bi' ? { source: params.source, sourceListId: params.text.trim() } : {}),
+        ...(params.source == 'bi' || params.source == 'kw' ? { source: params.source, sourceListId: params.text.trim() } : {}),
       })
       break
     case 'love':
@@ -183,11 +210,23 @@ export const loadAccountPlaylistMusic = async(
   playlistId: string,
   onProgress?: (progress: ExternalImportProgress) => void,
   shouldCancel?: ShouldCancel,
-  options: { existingMusic?: LX.Music.MusicInfo[], accountId?: string, onAccount?: (accountId: string) => void } = {},
+  options: { existingMusic?: LX.Music.MusicInfo[], accountId?: string, onAccount?: (accountId: string) => void, onName?: (name: string) => void } = {},
 ) => {
   const result = await getMusicAccountPlaylistDetail(provider, playlistId)
   assertNotCancelled(shouldCancel)
   if (result.status != 'available') throw new ExternalImportError(result.status == 'unavailable' ? 'account_unavailable' : result.status)
+  if (provider == 'kw') {
+    const owner = playlistId.startsWith('account:') ? playlistId.split(':')[1] : undefined
+    if (owner !== result.accountId || (options.accountId && options.accountId != owner)) throw new ExternalImportError('account_changed')
+    if (!result.ids.length || result.tracks?.length != result.ids.length) throw new ExternalImportError('playlist_incomplete')
+    const rows = result.tracks.map(item => ({ ...item, N_MINFO: item.N_MINFO ?? '' }))
+    const tracks: LX.Music.MusicInfo[] = musicSdk.kw.songList.filterListDetail(rows).map(toNewMusicInfo)
+    if (tracks.length != result.ids.length || tracks.some((track, index) => !track.name || String(track.meta.songId) != result.ids[index])) throw new ExternalImportError('playlist_incomplete')
+    if (owner) options.onAccount?.(owner)
+    if (result.name) options.onName?.(result.name)
+    onProgress?.({ stage: 'fetch', current: tracks.length, total: tracks.length })
+    return tracks
+  }
   if (provider == 'tx') {
     if (!result.accountId || (options.accountId && options.accountId != result.accountId)) throw new ExternalImportError('account_changed')
     const cached = new Map<string, LX.Music.MusicInfo>()
@@ -298,9 +337,9 @@ export const importAccountPlaylist = async(
       })
     }
     await setListSourceSnapshot(listId, createSourceSnapshot(sourceKey, list))
-    if (params.provider == 'tx' && accountId) {
+    if ((params.provider == 'tx' || params.provider == 'kw') && accountId) {
       await setListSourceAccount(listId, accountId)
-      if (!existing || updateInfo == null) await setListAutoUpdate(listId, true)
+      if (params.provider == 'tx' && (!existing || updateInfo == null)) await setListAutoUpdate(listId, true)
       await setListUpdateTime(listId, Date.now())
     }
   } else {
@@ -328,6 +367,7 @@ export const importExternalPlaylist = async(params: ExternalImportParams, onProg
   assertNotCancelled(shouldCancel)
   const imported = await writeMusicList({
     ...params,
+    text: result.sourceListId ?? params.text,
     listName,
   }, list, onProgress)
 

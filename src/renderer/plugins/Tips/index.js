@@ -1,30 +1,16 @@
 import tips from './Tips'
-import { debounce } from '@common/utils'
 
 let instance
-let prevTips
+let timer
 let prevX = 0
 let prevY = 0
 let isDraging = false
 
-const getTipText = el => {
-  return el.getAttribute('aria-label') && el.getAttribute('ignore-tip') == null ? el.getAttribute('aria-label') : null
-}
-
-const getTips = el =>
-  el
-    ? getTipText(el)
-      ? getTipText(el)
-      : el.parentNode === document.documentElement
-        ? null
-        : getTips(el.parentNode)
-    : null
-
-const showTips = debounce(event => {
-  if (isDraging) return
-  let msg = getTips(event.target)?.trim()
+const showTips = event => {
+  if (isDraging || !event.target.isConnected) return
+  const target = event.target.closest('[aria-label]:not([ignore-tip])')
+  const msg = target?.getAttribute('aria-label')?.trim()
   if (!msg) return
-  prevTips = msg
   instance = tips({
     message: msg,
     autoCloseTime: 10000,
@@ -35,31 +21,14 @@ const showTips = debounce(event => {
   }, {
     beforeClose(closeInstance) {
       if (instance !== closeInstance) return
-      prevTips = null
       instance = null
     },
   })
-}, 400)
+}
 
 const hideTips = () => {
-  if (!instance) return
-  instance.cancel()
-}
-
-const setTips = tips => {
-  if (!instance) return
-  instance.setTips(tips)
-}
-
-const updateTips = event => {
-  if (isDraging) return
-  if (!instance) return showTips(event)
-  setTimeout(() => {
-    let msg = getTips(event.target)
-    if (!msg || prevTips === msg) return
-    setTips(msg)
-    prevTips = msg
-  })
+  clearTimeout(timer)
+  instance?.cancel()
 }
 
 setTimeout(() => {
@@ -68,16 +37,16 @@ setTimeout(() => {
     prevX = event.x
     prevY = event.y
     hideTips()
-    showTips(event)
+    if (!event.buttons) timer = setTimeout(showTips, 400, event)
   })
 
-  document.body.addEventListener('click', updateTips)
-
-  document.body.addEventListener('contextmenu', updateTips)
-
-  window.app_event.on('focus', () => {
-    hideTips()
-  })
+  // 列表项可能在按下后被移除或复用，等待中的提示也要一并取消。
+  document.addEventListener('pointerdown', hideTips, true)
+  document.addEventListener('scroll', hideTips, true)
+  document.addEventListener('keydown', hideTips, true)
+  document.body.addEventListener('mouseleave', hideTips)
+  window.addEventListener('blur', hideTips)
+  window.app_event.on('focus', hideTips)
   window.app_event.on('dragStart', () => {
     isDraging = true
     hideTips()

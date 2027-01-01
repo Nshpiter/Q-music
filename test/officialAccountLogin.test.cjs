@@ -5,11 +5,11 @@ const path = require('node:path')
 const vm = require('node:vm')
 const ts = require('typescript')
 const { EventEmitter } = require('node:events')
-function load(file, dependencies) {
+function load(file, dependencies, globals = {}) {
   const exports = {}
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/modules/winMain', file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, { exports, require: id => dependencies[id], URL, Promise, setInterval, clearInterval })
+  }).outputText, { exports, require: id => dependencies[id], URL, Promise, setInterval, clearInterval, ...globals })
   return exports
 }
 test('登录窗口落在父窗口所在屏幕工作区，小屏幕与缩放后的网页不裁剪固定弹层', () => {
@@ -39,18 +39,23 @@ test('登录窗口落在父窗口所在屏幕工作区，小屏幕与缩放后�
 const tick = async () => new Promise(resolve => setImmediate(resolve))
 function harness() {
   const windows = []
+  let now = 100_000
   class Window extends EventEmitter {
     constructor(options) { super(); this.options = options; this.webContents = new EventEmitter(); this.urls = []; windows.push(this) }
     static getFocusedWindow() { return {} }
     isDestroyed() { return !!this.destroyed }
     show() { this.visible = true }
     focus() { this.focused = true }
+    setTitle(title) { this.title = title }
     async loadURL(url) { this.urls.push(url); this.emit('ready-to-show') }
     close() { this.destroyed = true; this.emit('closed') }
   }
   const api = load('officialAccountLogin.ts', {
     electron: { BrowserWindow: Window },
     './accountLoginLayout': { getAccountLoginBounds: () => ({ width: 900, height: 700, resizable: true }), fitAccountLoginWindow() {} },
+    './kuwoLoginPage': load('kuwoLoginPage.ts', {
+      './accountLoginNavigation': load('accountLoginNavigation.ts', {}),
+    }, { Date: { now: () => now } }),
   })
   const cookies = new EventEmitter()
   let connected = false
@@ -58,8 +63,105 @@ function harness() {
   const options = { title: '测试登录', url: 'https://y.qq.com/n/ryqq/profile', session: { cookies }, configureProxy: async () => {},
     verify: async () => connected, configureContents: (_contents, callback) => { onChild = callback },
   }
-  return { api, options, windows, cookies, connect: () => { connected = true }, child: window => onChild(window), Window }
+  return { api, options, windows, cookies, connect: () => { connected = true }, child: window => onChild(window), Window, advance: ms => { now += ms } }
 }
+
+test('酷我只在官网首页展开登录面板，不代选协议或操作授权、回调页面', async () => {
+  const h = harness()
+  const pending = h.api.openOfficialAccountLogin('kw', h.options)
+  const win = h.windows[0]
+  const scripts = []
+  win.webContents.executeJavaScript = async script => { scripts.push(script) }
+  for (const url of ['https://www.kuwo.cn/?login=open', 'https://www.kuwo.cn/callback?code=test', 'https://graph.qq.com/', 'https://www.kuwo.cn.invalid/?login=open']) {
+    win.webContents.getURL = () => url
+    win.webContents.emit('dom-ready')
+  }
+  assert.equal(scripts.length, 1)
+  let clicks = 0
+  for (const [origin, label, modal] of [
+    ['https://www.kuwo.cn', '登录', false],
+    ['https://www.kuwo.cn', '登录', true],
+    ['https://www.kuwo.cn', '同意并登录', false],
+    ['https://www.kuwo.cn.invalid', '登录', false],
+  ]) {
+    let timer
+    vm.runInNewContext(scripts[0], {
+      location: { origin, pathname: '/', search: '?login=open' },
+      document: { querySelector: selector => {
+        if (selector === '.reg_login') return modal
+        assert.equal(selector, '.reg_text')
+        return { textContent: label, click: () => { clicks++ } }
+      } },
+      setInterval: cb => { timer = cb }, clearInterval: () => { timer = undefined },
+    })
+    for (let i = 0; i < 25 && timer; i++) timer()
+    assert.equal(timer, undefined)
+  }
+  assert.equal(clicks, 1)
+  win.close()
+  assert.equal(await pending, 'cancelled')
+})
+
+test('酷我升级 HTTP 回调时被中止的旧导航不会覆盖新页面，失败提示不包含回调参数', async () => {
+  const h = harness()
+  const pending = h.api.openOfficialAccountLogin('kw', h.options)
+  const win = h.windows[0]
+  const callback = 'http://i.kuwo.cn/US/platform/qq.jsp/?code=private'
+  win.loadURL = async url => {
+    win.urls.push(url)
+    if (url !== h.options.url) return
+    win.webContents.emit('will-redirect', {}, callback)
+    throw Object.assign(new Error('aborted'), { code: 'ERR_ABORTED' })
+  }
+  await tick()
+  assert.equal(win.urls.at(-1), h.options.url)
+  win.webContents.emit('did-fail-load', {}, -105, 'error', callback.replace('http:', 'https:'))
+  assert.match(win.title, /回调加载失败/)
+  assert.doesNotMatch(win.title, /private/)
+  win.close()
+  assert.equal(await pending, 'cancelled')
+})
+
+test('酷我授权回调不能代替服务验证，失败时说明原因，重新授权后即时验证', async () => {
+  const h = harness()
+  let state = 'disconnected', checks = 0
+  h.options.verify = async report => {
+    checks++
+    if (state === 'connected') return true
+    report(state)
+    return false
+  }
+  const pending = h.api.openOfficialAccountLogin('kw', h.options)
+  const win = h.windows[0]
+  const child = new h.Window({})
+  h.child(child)
+  const changed = async cookie => { h.cookies.emit('changed', {}, cookie); await tick() }
+  child.webContents.emit('did-start-navigation', {}, 'https://www.kuwo.cn.invalid/callback?code=private')
+  await changed({ domain: 'qq.com', name: 'sid', value: 'private' })
+  assert.equal(win.title, undefined)
+  child.webContents.emit('will-redirect', {}, 'https://www.kuwo.cn/callback/?code=private')
+  assert.match(win.title, /正在核对/)
+  assert.doesNotMatch(win.title, /private/)
+  h.advance(6000)
+  await changed()
+  assert.match(win.title, /未收到有效登录/)
+  state = 'unavailable'
+  await changed()
+  assert.match(win.title, /稍后自动重试/)
+  const count = checks
+  await changed()
+  assert.equal(checks, count)
+  h.advance(6000)
+  state = 'expired'
+  await changed()
+  assert.match(win.title, /已失效/)
+  assert.equal(win.isDestroyed(), false)
+  state = 'connected'
+  await changed({ domain: '.kuwo.cn', name: 'sid', value: 'private' })
+  assert.equal(await pending, 'connected')
+  assert.equal(h.cookies.listenerCount('changed'), 0)
+  assert.equal(child.isDestroyed(), true)
+})
 test('官方 iframe Cookie 完成音乐接口验证后关闭窗口，验证失败不误报成功', async () => {
   const h = harness()
   const pending = h.api.openOfficialAccountLogin('tx', h.options)

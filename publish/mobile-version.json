@@ -1,8 +1,12 @@
 {
-  "version": "0.4.55",
-  "commit": "36b13f05cfebeefdd3fd40caeb4dca64cab527ee",
-  "desc": "# Q-music 0.4.55\n\n- 「播放历史 → 可离线」会列出最近听过的本地歌曲、已下载歌曲和能匹配到原曲的完整播放缓存。想长期保留的歌，建议在清理缓存前先下载。[#81](https://github.com/Nshpiter/Q-music/issues/81)\n- 从「账号导入」勾选 QQ 音乐收藏专辑后，可以在歌单页查看和刷新。移出专辑只影响本地，不会取消 QQ 音乐里的收藏。感谢 [@yuctrlv](https://github.com/yuctrlv) 的贡献。[#77](https://github.com/Nshpiter/Q-music/pull/77)\n- 经典和沉浸播放页都能点歌名、歌手或专辑名直接搜索。合唱曲目可选歌手，搜索沿用你上次选择的平台。[#78](https://github.com/Nshpiter/Q-music/issues/78)\n- 下载失败时会提示具体原因，重试会重新获取地址。高音质取不到地址时，可以只给这首歌换成标准音质重试，不改变默认设置。[#80](https://github.com/Nshpiter/Q-music/issues/80)\n- 在歌单里按歌名、歌手或专辑搜索，点歌后可以继续浏览结果，也能回到原歌单定位这首歌。[#79](https://github.com/Nshpiter/Q-music/issues/79)\n- 修复网易云部分歌单加载失败的问题。同步时如果返回的曲目资料不完整，会保留上次的歌单。[#72](https://github.com/Nshpiter/Q-music/issues/72)\n- 改善车机等横屏设备填写 WebDAV 密钥时的输入体验，修复收起键盘后内容可能被旧值覆盖的问题。[#76](https://github.com/Nshpiter/Q-music/issues/76)\n- 在设置里搜「混音」或「同时播放」，可以直接找到其他应用播放声音时的自动暂停开关。[#74](https://github.com/Nshpiter/Q-music/issues/74)\n- 减少播放记录上报后的后台计时器唤醒次数。本次没有更换 FLAC 解码器。[#75](https://github.com/Nshpiter/Q-music/issues/75)",
+  "version": "0.4.56",
+  "commit": "bff7997d89a8bfd1c3442f877d49deee30333057",
+  "desc": "# Q-music 0.4.56\n\n- 安卓可以登录酷我音乐，选择歌单导入本地，也能在云配置备份中选择加密备份酷我账号。感谢 [@yhdmgf](https://github.com/yhdmgf) 的贡献。[PR #82](https://github.com/Nshpiter/Q-music/pull/82)\n- 调整了「我的」和账号页的平台入口，窄屏上也能看全。\n- 在播放队列点「存为歌单」，可以新建歌单或存进已有的本地歌单。按播放顺序保存，重复的歌只留一次。\n- 从播放历史移错了歌，可以点「撤销」。也能单独清空「未播出」，以前听过的次数和时间都会保留。\n- 下载页可以按歌名、歌手或专辑搜索。搜索后，批量播放和重试只处理结果里的任务。",
   "history": [
+    {
+      "version": "0.4.55",
+      "desc": "# Q-music 0.4.55\n\n- 「播放历史 → 可离线」会列出最近听过的本地歌曲、已下载歌曲和能匹配到原曲的完整播放缓存。想长期保留的歌，建议在清理缓存前先下载。[#81](https://github.com/Nshpiter/Q-music/issues/81)\n- 从「账号导入」勾选 QQ 音乐收藏专辑后，可以在歌单页查看和刷新。移出专辑只影响本地，不会取消 QQ 音乐里的收藏。感谢 [@yuctrlv](https://github.com/yuctrlv) 的贡献。[#77](https://github.com/Nshpiter/Q-music/pull/77)\n- 经典和沉浸播放页都能点歌名、歌手或专辑名直接搜索。合唱曲目可选歌手，搜索沿用你上次选择的平台。[#78](https://github.com/Nshpiter/Q-music/issues/78)\n- 下载失败时会提示具体原因，重试会重新获取地址。高音质取不到地址时，可以只给这首歌换成标准音质重试，不改变默认设置。[#80](https://github.com/Nshpiter/Q-music/issues/80)\n- 在歌单里按歌名、歌手或专辑搜索，点歌后可以继续浏览结果，也能回到原歌单定位这首歌。[#79](https://github.com/Nshpiter/Q-music/issues/79)\n- 修复网易云部分歌单加载失败的问题。同步时如果返回的曲目资料不完整，会保留上次的歌单。[#72](https://github.com/Nshpiter/Q-music/issues/72)\n- 改善车机等横屏设备填写 WebDAV 密钥时的输入体验，修复收起键盘后内容可能被旧值覆盖的问题。[#76](https://github.com/Nshpiter/Q-music/issues/76)\n- 在设置里搜「混音」或「同时播放」，可以直接找到其他应用播放声音时的自动暂停开关。[#74](https://github.com/Nshpiter/Q-music/issues/74)\n- 减少播放记录上报后的后台计时器唤醒次数。本次没有更换 FLAC 解码器。[#75](https://github.com/Nshpiter/Q-music/issues/75)"
+    },
     {
       "version": "0.4.54",
       "desc": "# Q-music 0.4.54\n\n- 长歌单右侧新增字母索引，滑动就能按歌名首字母找歌，中文按拼音分组。按返回键可恢复原顺序。[#71](https://github.com/Nshpiter/Q-music/issues/71)\n- 封面和沉浸模式背景加载失败后会自动重试，不用退出重进。[#70](https://github.com/Nshpiter/Q-music/issues/70)\n- 修复了快速切歌时，上一首的歌词或报错偶尔出现在新歌上的问题。"

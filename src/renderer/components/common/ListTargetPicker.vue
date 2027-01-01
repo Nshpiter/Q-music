@@ -48,8 +48,9 @@ export default {
     disabled: { type: Boolean, default: false },
     active: { type: Boolean, default: false },
     showStatus: { type: Boolean, default: true },
+    newListTracks: { type: Array, default: undefined },
   },
-  emits: ['select', 'creating'],
+  emits: ['select', 'creating', 'saved'],
   setup(props, { emit }) {
     const t = useI18n()
     const input = ref(null)
@@ -74,7 +75,10 @@ export default {
       error.value = ''
       try {
         if (userLists.some(list => list.name == listName) && !(await dialog.confirm(t('list_duplicate_tip')))) return
-        await createUserList({ name: listName })
+        if (props.newListTracks?.length) {
+          await createUserList({ name: listName, list: props.newListTracks })
+          emit('saved')
+        } else await createUserList({ name: listName })
         cancelEditing()
       } catch {
         error.value = t('list_add__create_failed')

@@ -11,6 +11,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from '@common/utils/vueTools'
 import kugouIcon from '@renderer/assets/images/sources/kg.svg'
+import kuwoIcon from '@renderer/assets/images/sources/kw.png'
 import qqMusicIcon from '@renderer/assets/images/sources/tx.svg'
 import neteaseIcon from '@renderer/assets/images/sources/wy.svg'
 import bilibiliIcon from '@renderer/assets/images/sources/bi.svg'
@@ -39,7 +40,7 @@ const officialIcons: Record<string, string> = {
   tx: qqMusicIcon,
   wy: neteaseIcon,
   kg: kugouIcon,
-  kw: 'https://h5s.kuwo.cn/favicon.ico',
+  kw: kuwoIcon,
   mg: 'https://h5.nf.migu.cn/app/favicon.ico',
   spotify: 'https://open.spotifycdn.com/cdn/images/favicon32.b64ecc03.png',
 }
@@ -62,6 +63,9 @@ watch(() => props.source, () => { imageFailed.value = false })
   justify-content: center;
   vertical-align: -.18em;
 
+  &.kw img {
+    border-radius: 24%;
+  }
   img {
     width: 100%;
     height: 100%;

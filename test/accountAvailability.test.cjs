@@ -7,6 +7,9 @@ const ts = require('typescript')
 const crypto = require('node:crypto')
 function load(file, dependencies, extra = {}) {
   if (file === 'main/modules/winMain/musicAccount.ts') {
+    dependencies['./kuwoAccount'] ??= { readKuwoSession: async() => null }
+    dependencies['./kuwoPlaylists'] ??= {}
+    dependencies['./kuwoBackup'] ??= { exportKuwoAccount: async() => undefined }
     dependencies['@common/utils/playbackPolicy'] = load('common/utils/playbackPolicy.ts', {})
     dependencies['@common/utils/accountFailure'] = load('common/utils/accountFailure.ts', {})
     dependencies['@common/utils/qqPlaylistTarget'] = load('common/utils/qqPlaylistTarget.ts', {})

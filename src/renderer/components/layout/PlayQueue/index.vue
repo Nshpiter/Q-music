@@ -16,11 +16,19 @@
         <header :class="$style.header">
           <div :class="$style.heading">
             <h2 id="play_queue_title">{{ $t('play_queue__title') }}</h2>
-            <p v-if="currentTrackText">
+            <p v-if="saved" role="status"><span>{{ $t('queue_saved') }}</span></p>
+            <p v-else-if="currentTrackText">
               <span>{{ $t('play_queue__now_playing') }}</span>
               {{ currentTrackText }}
             </p>
           </div>
+          <button
+            type="button" :class="[$style.closeBtn, $style.saveButton]"
+            :disabled="!canSave" :aria-label="saveLabel" :title="saveLabel" aria-haspopup="dialog"
+            @click="openSave"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-list-add" /></svg>
+          </button>
           <button
             ref="searchButton" type="button" :class="[$style.closeBtn, $style.searchButton]"
             :aria-expanded="searchOpen" :aria-label="$t('play_queue__search')" :title="$t('play_queue__search')"
@@ -184,6 +192,10 @@
           </div>
         </section>
       </aside>
+      <common-list-add-multiple-modal
+        v-model:show="saveOpen" :music-list="selection.tracks" :exclude-list-id="selection.exclude"
+        :save-source="selection.scope" @confirm="onSaved"
+      />
     </div>
   </transition>
 </template>
@@ -303,6 +315,48 @@ const listError = ref('')
 const playError = ref('')
 const listRef = ref(null)
 const panelRef = ref(null)
+const saveOpen = ref(false)
+const selection = shallowRef({ tracks: [], exclude: [], scope: '' })
+const saveScope = computed(() => filterText.value ? t('queue_save_matches') : t(activeTab.value == 'later' ? 'list__play_later' : 'play_queue__playlist'))
+const saveLabel = computed(() => t('queue_save', { scope: saveScope.value }))
+const canSave = computed(() => !editingQueue.value && (activeTab.value == 'later'
+  ? laterRows.value.length > 0
+  : !isListLoading.value && !listError.value && playlistRows.value.length > 0))
+const saved = ref(false)
+let savedTimer
+const clearSaved = () => {
+  clearTimeout(savedTimer)
+  saved.value = false
+}
+const onSaved = () => {
+  clearSaved()
+  saved.value = true
+  savedTimer = setTimeout(clearSaved, 2200)
+}
+const openSave = () => {
+  if (!isShowPlayQueue.value || saveOpen.value || !canSave.value) return
+  const later = activeTab.value == 'later'
+  const rows = later ? laterRows.value : playlistRows.value
+  // 打开时固定当前标签的可见顺序。插播出队、切歌或刷新不能改变待保存的曲目。
+  const tracks = new Map()
+  for (const { item } of rows) {
+    const music = later ? item.musicInfo : item
+    const info = 'progress' in music ? music.metadata.musicInfo : music
+    const track = toRaw(info.offlineOrigin ?? info)
+    if (!track.id || tracks.has(track.id)) continue
+    const copy = { ...track, meta: { ...track.meta } }
+    delete copy.meta.toggleMusicInfo
+    tracks.set(track.id, copy)
+  }
+  if (!tracks.size) return
+  clearSaved()
+  selection.value = {
+    tracks: [...tracks.values()],
+    exclude: !later && playInfo.playerListId ? [playInfo.playerListId] : [],
+    scope: saveScope.value,
+  }
+  saveOpen.value = true
+}
 let loadId = 0
 let loadedListId = null
 let playRequestId = 0
@@ -411,7 +465,8 @@ const handleMyListUpdate = listIds => {
   if (playInfo.playerListId && listIds.includes(playInfo.playerListId)) void loadCurrentList()
 }
 
-const handleDocumentClick = () => {
+const handleDocumentClick = (event) => {
+  if (!isShowPlayQueue.value || saveOpen.value || event.target?.closest?.('[data-modal-container]')) return
   closeQueue()
 }
 
@@ -427,6 +482,9 @@ watch(isShowPlayQueue, async(visible) => {
   const requestId = ++showId
   if (!visible) {
     ++playRequestId
+    saveOpen.value = false
+    selection.value = { tracks: [], exclude: [], scope: '' }
+    clearSaved()
     query.value = ''
     searchOpen.value = false
     if (panelRef.value?.contains(document.activeElement) && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
@@ -458,6 +516,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearSaved()
   unsubscribeSession()
   ++loadId
   ++playRequestId
@@ -705,6 +764,13 @@ onBeforeUnmount(() => {
   width: 30px;
   height: 30px;
   flex: none;
+  &:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+}
+
+.saveButton {
+  margin-right: -4px;
+  svg { width: 19px; height: 19px; }
+  &:disabled { opacity: .38; cursor: default; pointer-events: none; }
 }
 
 .searchButton {

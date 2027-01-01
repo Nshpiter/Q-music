@@ -9,6 +9,11 @@ const root = path.join(__dirname, '..')
 const mobile = fs.existsSync(path.join(root, 'src/core/musicAccount/kugouApi.ts'))
 const base = mobile ? 'src/core/musicAccount' : 'src/common/utils'
 function load(file, dependencies = {}, extra = {}) {
+  if (file == 'src/main/modules/winMain/musicAccount.ts') {
+    dependencies['./kuwoAccount'] ??= { readKuwoSession: async() => null }
+    dependencies['./kuwoPlaylists'] ??= {}
+    dependencies['./kuwoBackup'] ??= { exportKuwoAccount: async() => undefined }
+  }
   if (file == 'src/main/modules/winMain/musicAccount.ts') dependencies['@common/utils/playbackPolicy'] = load('src/common/utils/playbackPolicy.ts')
   if (file == 'src/main/modules/winMain/musicAccount.ts') dependencies['@common/utils/cloudSnapshot'] = load('src/common/utils/cloudSnapshot.ts')
   if (file == 'src/main/modules/winMain/musicAccount.ts') dependencies['@common/utils/accountFailure'] = load('src/common/utils/accountFailure.ts')

@@ -1,7 +1,9 @@
-import { BrowserWindow, type Session, type WebContents } from 'electron'
+import { BrowserWindow, type Cookie, type Session, type WebContents } from 'electron'
 import { fitAccountLoginWindow, getAccountLoginBounds } from './accountLoginLayout'
+import { watchKuwoLogin } from './kuwoLoginPage'
+import type { MusicAccountConnectionState } from './musicAccount'
 
-type Provider = 'tx' | 'wy'
+type Provider = 'tx' | 'wy' | 'kw'
 const logins = new Map<Provider, { window: BrowserWindow, task: Promise<'connected' | 'cancelled'> }>()
 export const closeOfficialAccountLogin = (provider: Provider) => { logins.get(provider)?.window.close() }
 
@@ -10,7 +12,7 @@ export const openOfficialAccountLogin = async(provider: Provider, options: {
   url: string
   session: Session
   configureProxy: () => Promise<unknown>
-  verify: () => Promise<boolean>
+  verify: (report?: (state: MusicAccountConnectionState) => void) => Promise<boolean>
   configureContents: (contents: WebContents, onChildWindow: (window: BrowserWindow) => void) => void
 }): Promise<'connected' | 'cancelled'> => {
   const existing = logins.get(provider)
@@ -31,6 +33,7 @@ export const openOfficialAccountLogin = async(provider: Provider, options: {
   logins.set(provider, { window, task })
   let settled = false
   let checking = false
+  const kuwo = provider == 'kw' ? watchKuwoLogin(window, options.title) : null
   const children = new Set<BrowserWindow>()
   const finish = (status: 'connected' | 'cancelled') => {
     if (settled) return
@@ -42,15 +45,17 @@ export const openOfficialAccountLogin = async(provider: Provider, options: {
     for (const child of children) { if (!child.isDestroyed()) child.close() }
     if (!window.isDestroyed()) window.close()
   }
-  const check = () => {
-    if (settled || checking) return
+  const check = (_event?: Electron.Event, cookie?: Cookie, _cause?: string, removed?: boolean) => {
+    if (settled || kuwo?.canCheck(removed ? undefined : cookie) === false || checking) return
     checking = true
     // 官方 iframe 内写 Cookie 不一定引发顶层导航，保留 Cookie 事件和定时核验。
-    void options.verify().then(connected => { if (!settled && connected) finish('connected') }).catch(() => {}).finally(() => { checking = false })
+    void options.verify(kuwo?.report).then(connected => { if (!settled && connected) finish('connected') })
+      .catch(() => { kuwo?.report('unavailable') }).finally(() => { checking = false })
   }
   const timer = setInterval(check, 1500)
   options.configureContents(window.webContents, child => {
     children.add(child)
+    kuwo?.observe(child.webContents)
     child.once('closed', () => { children.delete(child) })
   })
   fitAccountLoginWindow(window, options.url)
@@ -62,6 +67,10 @@ export const openOfficialAccountLogin = async(provider: Provider, options: {
   void window.loadURL(page(false)).then(async() => {
     await options.configureProxy()
     if (!settled) await window.loadURL(options.url)
-  }).catch(async() => { if (!settled) await window.loadURL(page(true)).catch(() => {}) })
+  }).catch(async(error: { code?: string }) => {
+    // 升级官网回调时旧导航会被取消，不能用错误页覆盖正在接收登录信息的新页面。
+    if (settled || (kuwo?.callbackStarted && error?.code == 'ERR_ABORTED')) return
+    await window.loadURL(page(true)).catch(() => {})
+  })
   return task
 }

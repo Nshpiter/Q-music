@@ -1,8 +1,12 @@
 <template>
   <material-modal :show="show" :bg-close="bgClose && !busy && !creating" :close-btn="!busy && !creating" :teleport="teleport" width="620px" max-width="calc(100% - 32px)" min-width="0" @close="handleClose">
     <main :class="$style.main">
-      <h2>{{ $t('list_add__multiple_' + (isMove ? 'title_move' : 'title_add'), { num: musicList.length }) }}</h2>
-      <ListTargetPicker :lists="lists" :active="show" :disabled="busy" @select="handleSelect" @creating="creating = $event" />
+      <h2 v-if="saveSource">{{ $t('queue_save_title', { scope: saveSource, num: musicList.length }) }}</h2>
+      <h2 v-else>{{ $t('list_add__multiple_' + (isMove ? 'title_move' : 'title_add'), { num: musicList.length }) }}</h2>
+      <ListTargetPicker
+        :lists="lists" :active="show" :disabled="busy" :new-list-tracks="saveSource ? musicList : undefined"
+        @select="handleSelect" @creating="creating = $event" @saved="finish"
+      />
       <p v-if="error" :class="$style.error" role="alert">{{ error }}</p>
     </main>
   </material-modal>
@@ -21,6 +25,7 @@ export default {
   props: {
     show: { type: Boolean, default: false },
     musicList: { type: Array, default: () => [] },
+    saveSource: { type: String, default: '' },
     bgClose: { type: Boolean, default: true },
     excludeListId: { type: Array, default: () => [] },
     fromListId: { type: String, default: null },
@@ -46,6 +51,10 @@ export default {
     const handleClose = () => {
       if (!busy.value && !creating.value) emit('update:show', false)
     }
+    const finish = () => {
+      emit('update:show', false)
+      emit('confirm')
+    }
     const handleSelect = async(listId) => {
       if (busy.value || creating.value || !props.show || !props.musicList.length || addedListIds.value.includes(listId) || !lists.value.some(list => list.id == listId)) return
       const keepOpen = keyModDown.value && !props.isMove
@@ -56,14 +65,14 @@ export default {
         if (props.isMove) await moveListMusics(props.fromListId, listId, musicList)
         else await addListMusics(listId, musicList)
         addedListIds.value.push(listId)
-        if (!keepOpen) { emit('update:show', false); emit('confirm') }
+        if (!keepOpen) finish()
       } catch {
         error.value = t('list_add__action_failed')
       } finally {
         busy.value = false
       }
     }
-    return { lists, busy, creating, error, handleClose, handleSelect }
+    return { lists, busy, creating, error, handleClose, handleSelect, finish }
   },
 }
 </script>

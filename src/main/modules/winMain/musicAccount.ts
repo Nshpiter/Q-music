@@ -11,6 +11,8 @@ import { getQQCredentials, getQQRequestComm, getQQWebRequestComm } from '@common
 import { signQQRequest } from '@common/utils/qqSign'
 import { getQQAccountCatalog } from '@common/utils/qqAccountCatalog'
 import { collectQQPlaylistIds } from '@common/utils/qqPlaylist'
+import { getKuwoPlaylistDetail, getKuwoPlaylists } from './kuwoPlaylists'
+import { KUWO_PARTITION, readKuwoSession, verifyKuwoSession } from './kuwoAccount'
 import { type QQFavoriteRequest, type QQFavoriteResult } from '@common/types/qqFavorite'
 import { isQQPlaylistId, resolveQQPlaylistTarget, checkQQPlaylistSong, getQQPlaylistTargets, resolveQQPlaylistReadTarget, getQQPlaylistReadPage } from '@common/utils/qqPlaylistTarget'
 import { createNeteaseFavoriteClient } from '@common/utils/neteaseFavorite'
@@ -20,8 +22,9 @@ import { fitAccountLoginWindow, getAccountLoginBounds } from './accountLoginLayo
 import { getKugouDailyHashes, getKugouPlaylistHashes, getKugouPlaylists, logoutKugou, openKugouLogin, readKugouSession, saveKugouSession } from './kugouAccount'
 import { getBilibiliPlaylists, getBilibiliPlaylistTracks, inspectBilibiliAccount, logoutBilibili, openBilibiliLogin, readBilibiliSession } from './bilibiliAccount'
 import { parseSnapshotAccounts, type CloudSnapshot } from '@common/utils/cloudSnapshot'
+import { exportKuwoAccount, restoreKuwoAccount } from './kuwoBackup'
 
-export type MusicAccountProvider = 'tx' | 'wy' | 'kg' | 'bi'
+export type MusicAccountProvider = 'tx' | 'wy' | 'kg' | 'bi' | 'kw'
 
 // 仅在用户勾选账号备份后调用；不导出 QQ/微信通用站点 Cookie。
 export const exportSnapshotAccounts = async(): Promise<NonNullable<CloudSnapshot['accounts']>> => {
@@ -32,11 +35,14 @@ export const exportSnapshotAccounts = async(): Promise<NonNullable<CloudSnapshot
   if (wy.MUSIC_U) result.wy = wy
   const kg = readKugouSession()
   if (kg) result.kg = { ...kg }
+  const kw = await exportKuwoAccount()
+  if (kw) result.kw = kw
   return parseSnapshotAccounts(result)
 }
 
 export const restoreSnapshotAccounts = async(value: NonNullable<CloudSnapshot['accounts']>) => {
   const accounts = parseSnapshotAccounts(value)
+  if (accounts.kw) await restoreKuwoAccount(accounts.kw)
   for (const provider of ['tx', 'wy', 'kg'] as const) {
     const data = accounts[provider]
     if (!data) continue
@@ -72,6 +78,7 @@ export interface MusicAccountStatus {
   tx: boolean
   wy: boolean
   kg: boolean
+  kw: boolean
   bi: boolean
   accounts: Record<MusicAccountProvider, MusicAccountProfile>
 }
@@ -128,6 +135,7 @@ export interface MusicAccountPlaylistsResult {
 }
 
 export interface MusicAccountPlaylistDetailResult {
+  name?: string
   accountId?: string
   tracks?: Array<Record<string, any>>
   privileges?: Array<Record<string, any>>
@@ -172,6 +180,12 @@ export interface MusicAccountPlaybackReportResult {
 }
 
 const providerConfig = {
+  kw: {
+    partition: KUWO_PARTITION,
+    title: '酷我音乐账号登录',
+    loginUrl: 'https://www.kuwo.cn/?login=open',
+    domains: ['kuwo.cn'],
+  },
   bi: {
     partition: 'persist:qmusic-account-bilibili',
     title: '哔哩哔哩账号登录',
@@ -260,6 +274,7 @@ const isAllowedHost = (provider: MusicAccountProvider, target: string) => {
 }
 
 const hasLoginCookie = async(provider: MusicAccountProvider) => {
+  if (provider == 'kw') return Boolean(await readKuwoSession())
   if (provider == 'kg') return Boolean(readKugouSession())
   if (provider == 'bi') return Boolean(readBilibiliSession())
   if (provider == 'tx') {
@@ -666,7 +681,7 @@ const configureLoginContents = (
       return { action: 'deny' }
     }
     if (!isAllowedHost(provider, url)) {
-      void shell.openExternal(url)
+      if (provider != 'kw') void shell.openExternal(url)
       return { action: 'deny' }
     }
     return {
@@ -1359,7 +1374,7 @@ export const reportMusicAccountPlayback = async(request: MusicAccountPlaybackRep
     provider: request.provider,
     status,
   })
-  if (request.provider == 'kg') return unavailable('unavailable')
+  if (request.provider != 'tx' && request.provider != 'wy') return unavailable('unavailable')
   // QQ 的网页上报只有一条记录，在 start 阶段发送。
   if (request.provider == 'tx' && request.phase == 'finish') return unavailable('unavailable')
   try {
@@ -1440,7 +1455,25 @@ export const searchNeteaseCloud = async(query: string) => {
   }
 }
 
+const inspectKuwoAccount = async(): Promise<MusicAccountProfile> => {
+  const empty = { displayName: '', avatar: '', accountHint: '', hasSession: false }
+  try {
+    const account = await readKuwoSession()
+    if (!account) return { ...empty, state: 'disconnected' }
+    empty.hasSession = true
+    await configureAccountSessionProxy('kw')
+    await verifyKuwoSession(account.uid)
+    return { state: 'connected', displayName: account.nickname, avatar: account.avatar, accountHint: maskAccountId(account.uid), hasSession: true }
+  } catch (error) {
+    return { ...empty, state: error instanceof Error && error.message == 'login_required' ? 'expired' : 'unavailable' }
+  }
+}
+
 const validateMusicAccount = async(provider: MusicAccountProvider, force = false) => {
+  if (provider == 'kw') {
+    const { state } = await inspectKuwoAccount()
+    return { connected: state == 'connected', state, expiresAt: Date.now() }
+  }
   if (provider == 'kg') {
     const connected = Boolean(readKugouSession())
     return { connected, state: (connected ? 'connected' : 'disconnected') as MusicAccountConnectionState, expiresAt: Date.now() + 2000 }
@@ -1501,6 +1534,7 @@ export const getMusicAccountStatus = async(): Promise<MusicAccountStatus> => {
       return { state: account ? 'connected' : 'disconnected', displayName: account?.nickname ?? '', avatar: account?.avatar ?? '', accountHint: account ? `酷狗 · ${maskAccountId(account.userId)}` : '', hasSession: Boolean(account) }
     }
     if (provider == 'bi') return inspectBilibiliAccount()
+    if (provider == 'kw') return inspectKuwoAccount()
     const validation = await validateMusicAccount(provider, true)
     if (!validation.connected) {
       let accountHint = ''
@@ -1525,25 +1559,31 @@ export const getMusicAccountStatus = async(): Promise<MusicAccountStatus> => {
     return { state: 'connected', displayName: profile.displayName, avatar: profile.avatar, accountHint: profile.accountHint, hasSession: true }
   }
 
-  const [txAccount, wyAccount, kgAccount, biAccount] = await Promise.all([
+  const [txAccount, wyAccount, kgAccount, biAccount, kwAccount] = await Promise.all([
     inspectAccount('tx'),
     inspectAccount('wy'),
     inspectAccount('kg'),
     inspectAccount('bi'),
+    inspectAccount('kw'),
   ])
   return {
     tx: txAccount.state == 'connected',
     wy: wyAccount.state == 'connected',
     kg: kgAccount.state == 'connected',
     bi: biAccount.state == 'connected',
-    accounts: { tx: txAccount, wy: wyAccount, kg: kgAccount, bi: biAccount },
+    kw: kwAccount.state == 'connected',
+    accounts: { tx: txAccount, wy: wyAccount, kg: kgAccount, bi: biAccount, kw: kwAccount },
   }
 }
 
 export const getMusicAccountPlaylists = async(provider: MusicAccountProvider, ownedOnly = false): Promise<MusicAccountPlaylistsResult> => {
-  const validation = ownedOnly && provider == 'tx' ? { connected: true, state: 'connected' } : await validateMusicAccount(provider)
-  if (!validation.connected) return { provider, playlists: [], status: validation.state == 'unavailable' ? 'unavailable' : 'login_required' }
   try {
+    if (provider == 'kw') {
+      await configureAccountSessionProxy(provider)
+      return { provider, playlists: ownedOnly ? [] : await getKuwoPlaylists(), status: 'available' }
+    }
+    const validation = ownedOnly && provider == 'tx' ? { connected: true, state: 'connected' } : await validateMusicAccount(provider)
+    if (!validation.connected) return { provider, playlists: [], status: validation.state == 'unavailable' ? 'unavailable' : 'login_required' }
     if (provider == 'kg') return { provider, playlists: await getKugouPlaylists(), status: 'available' }
     if (provider == 'bi') return { provider, playlists: await getBilibiliPlaylists(), status: 'available' }
     if (provider == 'tx') {
@@ -1623,9 +1663,13 @@ export const getMusicAccountPlaylistDetail = async(
   provider: MusicAccountProvider,
   id: string,
 ): Promise<MusicAccountPlaylistDetailResult> => {
-  const validation = await validateMusicAccount(provider)
-  if (!validation.connected) return { provider, id, ids: [], status: validation.state == 'unavailable' ? 'unavailable' : 'login_required' }
   try {
+    if (provider == 'kw') {
+      await configureAccountSessionProxy(provider)
+      return { provider, id, ...await getKuwoPlaylistDetail(id), status: 'available' }
+    }
+    const validation = await validateMusicAccount(provider)
+    if (!validation.connected) return { provider, id, ids: [], status: validation.state == 'unavailable' ? 'unavailable' : 'login_required' }
     if (provider == 'kg') return { provider, id, ids: await getKugouPlaylistHashes(id), status: 'available' }
     if (provider == 'bi') {
       const detail = await getBilibiliPlaylistTracks(id)
@@ -1695,7 +1739,7 @@ export const getMusicAccountPlaylistDetail = async(
 }
 
 export const getMusicAccountDailySongIds = async(provider: MusicAccountProvider): Promise<MusicAccountDailyResult> => {
-  if (provider == 'bi') return { provider, ids: [], status: 'unavailable' }
+  if (provider == 'bi' || provider == 'kw') return { provider, ids: [], status: 'unavailable' }
   const validation = await validateMusicAccount(provider)
   if (!validation.connected) return { provider, ids: [], status: validation.state == 'unavailable' ? 'unavailable' : 'login_required' }
   try {
@@ -1729,7 +1773,11 @@ export const openMusicAccountLogin = async(provider: MusicAccountProvider): Prom
     url: providerConfig[provider].loginUrl,
     session: accountSession,
     configureProxy: async() => configureAccountSessionProxy(provider),
-    verify: async() => verifyMusicAccount(provider, true),
+    verify: async report => {
+      const { connected, state } = await validateMusicAccount(provider, true)
+      if (!connected) report?.(state)
+      return connected
+    },
     configureContents: (contents, onChildWindow) => { configureLoginContents(contents, provider, accountSession, onChildWindow) },
   })
   accountValidationCache.delete(provider)

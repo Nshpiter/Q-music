@@ -40,7 +40,7 @@ const props = defineProps({ disabled: Boolean, connection: { type: String, defau
 const emit = defineEmits(['busy'])
 const selected = ref({ settings: true, sources: true, accounts: false })
 const choices = [{ key: 'settings', name: '通用设置' }, { key: 'sources', name: '音源与主备顺序' }, { key: 'accounts', name: '账号登录状态' }]
-const names = { tx: 'QQ 音乐', wy: '网易云音乐', kg: '酷狗音乐' }
+const names = { tx: 'QQ 音乐', wy: '网易云音乐', kg: '酷狗音乐', kw: '酷我音乐' }
 const password = ref(''); const showKey = ref(false); const working = ref(false); const status = ref(''); const files = ref([]); const file = ref(''); const preview = ref(null)
 const blocked = computed(() => working.value || props.disabled)
 const anySelected = computed(() => Object.values(selected.value).some(Boolean))

@@ -2,8 +2,8 @@
   <section :class="$style.page">
     <div :class="$style.panel">
       <header :class="$style.header">
-        <h2>{{ $t('play_history_title') }} <small>{{ offline ? sortedRows.length : entries.length }}</small></h2>
-        <div v-if="entries.length" ref="orderRef" :class="$style.order" role="group" :aria-label="$t('play_history_title')">
+        <h2>{{ $t('play_history_title') }} <small v-if="!loading">{{ sortedRows.length }}</small></h2>
+        <div v-if="entries.length" ref="orderRef" :class="$style.order" role="group" ignore-tip :aria-label="$t('play_history_title')">
           <span
             v-show="orderIndicator.width > 0"
             :class="[$style.orderIndicator, { [$style.orderReady]: orderReady }]"
@@ -16,7 +16,7 @@
           <button v-if="entries.length || searching" ref="searchButton" type="button" :class="$style.searchButton" :aria-label="$t('play_history_search')" :title="$t('play_history_search')" :aria-expanded="searching" @click="toggleSearch"><svg-icon name="search-2" /></button>
           <base-btn :class="$style.playAll" :disabled="!rows.length || busy || loading" @click="playAll"><svg-icon name="play" />{{ $t(hasFilter ? 'play_history_play_matches' : 'list__play_all') }}</base-btn>
           <base-btn v-if="!searching && offline" outline :disabled="busy || scanning" @click="refreshOffline">{{ $t('play_history_check_files') }}</base-btn>
-          <base-btn v-else-if="!searching" outline :disabled="!entries.length || busy || loading" @click="clear">{{ $t('play_history_clear') }}</base-btn>
+          <base-btn v-else-if="!searching && (recent || unplayed)" outline :disabled="!rows.length || busy || loading" @click="clear">{{ $t(unplayed ? 'play_history_clear_unplayed' : 'play_history_clear') }}</base-btn>
         </div>
       </header>
       <transition
@@ -40,14 +40,18 @@
             :class="[$style.row, { [$style.playing]: isCurrentTrack(item), [$style.selected]: menuTrackKey == item.key }]"
             @contextmenu.prevent="openMenu($event, item.track)"
           >
-            <span v-if="isCurrentTrack(item)" class="list-eq" :class="{ [$style.paused]: !isPlay }" aria-hidden="true"><i /><i /><i /></span>
+            <span v-if="isCurrentTrack(item)" class="list-eq" :class="[$style.rank, { [$style.paused]: !isPlay }]" aria-hidden="true"><i /><i /><i /></span>
             <span v-else-if="ranked" :class="[$style.rank, { [$style.rankTop]: item.rank <= 3 }]">{{ item.rank }}</span>
+            <span v-else :class="$style.rank" aria-hidden="true" />
             <button type="button" :class="$style.track" :disabled="busy" @click="playAt(item.key)">
               <TrackArtwork :music="item.playback" :class="$style.cover">
                 <source-icon v-if="item.track.source != 'local'" :source="item.track.source" :size="20" />
                 <svg-icon v-else name="music" />
               </TrackArtwork>
-              <span :class="$style.trackCopy"><strong>{{ item.track.name }}</strong><span>{{ item.track.singer }} · {{ $t(item.track.source == 'local' ? 'local_import_title' : `source_${item.track.source}`) }}</span></span>
+              <span :class="$style.trackCopy">
+                <strong>{{ item.track.name }}</strong>
+                <span>{{ item.track.singer }}<template v-if="item.track.singer"> · </template>{{ $t(item.track.source == 'local' ? 'play_history_local' : `source_${item.track.source}`) }}</span>
+              </span>
             </button>
             <div v-if="ranked" :class="$style.count">
               <span>{{ $t('play_history_count', { count: item.playCount }) }}</span>
@@ -57,13 +61,14 @@
               <button v-if="item.failedAt != null" type="button" :class="$style.unplayed" :title="$t('search__retry')" :aria-label="`${$t('search__retry')} ${item.track.name}`" :disabled="busy" @click="playAt(item.key)">
                 <svg-icon name="refresh" />{{ $t('play_history_unplayed') }}
               </button>
-              <time :datetime="new Date(historyTime(item)).toISOString()" :title="new Date(historyTime(item)).toLocaleString()"><span>{{ new Date(historyTime(item)).toLocaleDateString() }}</span><span>{{ new Date(historyTime(item)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}</span></time>
+              <span v-if="offline && item.track.source != 'local'" :class="$style.fileKind">{{ $t('play_history_downloaded') }}</span>
+              <time :datetime="new Date(historyTime(item)).toISOString()" :title="new Date(historyTime(item)).toLocaleString()"><span>{{ dayLabel(historyTime(item)) }}</span><span>{{ clock.format(historyTime(item)) }}</span></time>
             </template>
             <div :class="$style.rowActions">
               <button type="button" :class="$style.rowBtn" :aria-label="$t('more')" :disabled="busy" @click.stop="openMenu($event, item.track)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none" /></svg>
               </button>
-              <button type="button" :class="[$style.rowBtn, $style.remove]" :aria-label="$t('play_history_remove', { name: item.track.name })" :disabled="busy" @click.stop="remove(item.track)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+              <button type="button" :class="[$style.rowBtn, $style.remove]" :aria-label="removeLabel(item.track)" :disabled="busy" @click.stop="remove(item.track)"><svg-icon name="close" viewBox="0 0 24 24" /></button>
             </div>
           </div>
         </template>
@@ -74,6 +79,12 @@
         </div>
         <p>{{ $t(emptyLabel) }}</p>
       </div>
+      <transition :enter-active-class="$style.searchEnterActive" :leave-active-class="$style.searchLeaveActive" :enter-from-class="$style.searchHidden" :leave-to-class="$style.searchHidden">
+        <div v-if="lastRemoval" :class="$style.undoBar" role="status">
+          <span>{{ $t('play_history_removed', { name: lastRemoval?.name ?? '' }) }}</span>
+          <button type="button" :disabled="busy" @click="undoRemoval">{{ $t('play_history_undo') }}</button>
+        </div>
+      </transition>
     </div>
     <common-list-add-modal v-model:show="isShowListAdd" :music-info="selectedAddMusicInfo" teleport="#view" />
     <base-menu v-model="isShowItemMenu" :menus="menus" :xy="menuLocation" item-name="name" @menu-click="handleMenuClick" />
@@ -106,9 +117,19 @@ import SourceIcon from '@renderer/components/common/SourceIcon.vue'
 import TrackArtwork from '@renderer/components/common/TrackArtwork.vue'
 const t = useI18n()
 const router = useRouter()
+const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
+const dayLabel = (timestamp: number) => {
+  const date = new Date(timestamp)
+  const today = new Date()
+  if (date.toDateString() == today.toDateString()) return t('play_history_today')
+  today.setDate(today.getDate() - 1)
+  return date.toDateString() == today.toDateString() ? t('play_history_yesterday') : date.toLocaleDateString()
+}
 const listItemHeight = computed(() => Math.max(50, Math.ceil((isFullscreen.value ? getFontSizeWithScreen() : appSetting['common.fontSize']) * 3.15)))
 const entries = ref(playHistory.snapshot().entries)
 const view = ref<HistoryView>('play_history_recent')
+const recent = computed(() => view.value == 'play_history_recent')
+const unplayed = computed(() => view.value == 'play_history_unplayed')
 const ranked = computed(() => view.value == 'play_history_rank')
 const offline = computed(() => view.value == 'play_history_offline')
 const isShowItemMenu = ref(false)
@@ -251,8 +272,35 @@ const playAt = async(key: string) => run(async() => {
   if (index >= 0) await playFromPage(offline.value ? 'play-history-offline' : 'play-history', list.map(item => item.playback), index, offline.value)
 })
 const playAll = async() => run(async() => playAllFromPage(offline.value ? 'play-history-offline' : 'play-history', rows.value.map(item => item.playback), offline.value))
-const remove = async(track: LX.Music.MusicInfo) => run(async() => playHistory.remove(track))
-const clear = async() => run(async() => { if (await dialog.confirm({ message: t('play_history_clear_confirm') })) await playHistory.clear() })
+const lastRemoval = shallowRef<{ name: string, restore: () => Promise<void> } | null>(null)
+watch(lastRemoval, (removal, _, onCleanup) => {
+  if (!removal) return
+  const timer = window.setTimeout(() => { lastRemoval.value = null }, 6000)
+  onCleanup(() => { window.clearTimeout(timer) })
+})
+const removeLabel = (track: LX.Music.MusicInfo) => unplayed.value
+  ? t('play_history_dismiss_failure') + ': ' + track.name
+  : t('play_history_remove', { name: track.name })
+const remove = async(track: LX.Music.MusicInfo) => run(async() => {
+  const restore = await playHistory.remove(track, unplayed.value)
+  if (restore) lastRemoval.value = { name: track.name, restore }
+})
+const undoRemoval = async() => run(async() => {
+  await lastRemoval.value?.restore()
+  lastRemoval.value = null
+})
+const clear = async() => run(async() => {
+  if (searching.value || (!recent.value && !unplayed.value)) return
+  const failuresOnly = unplayed.value
+  if (!await dialog.confirm({
+    message: t(failuresOnly ? 'play_history_clear_unplayed_confirm' : 'play_history_clear_confirm'),
+    confirmButtonText: t(failuresOnly ? 'play_history_clear_unplayed' : 'play_history_clear'),
+    cancelButtonText: t('btn_cancel'),
+  })) return
+  if (failuresOnly) await playHistory.clearUnplayed()
+  else await playHistory.clear()
+  lastRemoval.value = null
+})
 const isShowListAdd = ref(false)
 const selectedAddMusicInfo = ref<LX.Music.MusicInfo | null>(null)
 const menuTrack = ref<LX.Music.MusicInfo | null>(null)
@@ -278,7 +326,7 @@ const menus = computed(() => {
     includeDownload: false,
     includeCopyName: true,
     includeRemove: true,
-  })
+  }).map(item => item.action == 'remove' && unplayed.value ? { ...item, name: t('play_history_dismiss_failure') } : item)
 })
 const openMenu = (event: MouseEvent, track: LX.Music.MusicInfo) => {
   menuTrack.value = track
@@ -344,6 +392,7 @@ const handleMenuClick = async(action: { action?: string } | null) => {
 .page { height: 100%; display: flex; flex-direction: column; box-sizing: border-box; padding-block: 14px calc(@height-player + 16px); }
 .panel {
   --history-inset: max(20px, calc((100% - 1240px) / 2));
+  container-type: inline-size;
   position: relative;
   isolation: isolate;
   flex: 1;
@@ -368,6 +417,11 @@ const handleMenuClick = async(action: { action?: string } | null) => {
 .header h2 { flex: 1; min-width: 140px; font-size: 19px; font-weight: 660; display: flex; align-items: center; gap: 10px; }
 .header small { min-width: 24px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; color: var(--color-primary-dark-200); background: var(--color-primary-alpha-900); box-shadow: inset 0 0 0 1px rgb(from var(--color-primary) r g b / .12); }
 .headerActions { display: flex; align-items: center; gap: 8px; }
+@container (max-width: 850px) {
+  .panel .header { gap: 10px; padding: 12px 18px; }
+  .header .order { order: 1; flex-basis: 100%; }
+  .header .order button { flex: 1; }
+}
 .searchButton {
   display: grid;
   place-items: center;
@@ -441,6 +495,7 @@ const handleMenuClick = async(action: { action?: string } | null) => {
   transition: opacity .2s ease, transform .24s cubic-bezier(.22, 1, .36, 1);
 }
 .searchLeaveActive {
+  pointer-events: none;
   transition: opacity .14s ease, transform .16s cubic-bezier(.4, 0, 1, 1);
 }
 .searchHidden {
@@ -451,6 +506,39 @@ const handleMenuClick = async(action: { action?: string } | null) => {
 .error { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 16px; margin: 12px 16px 0; border: 1px solid var(--q-outline); border-radius: 12px; line-height: 1.5; }
 .list { flex: 1; min-height: 0; padding-block: 6px; box-sizing: border-box; }
 .historyRows { position: relative; margin-inline: calc(var(--history-inset) + 8px); }
+.undoBar {
+  position: absolute;
+  bottom: 14px;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  z-index: 1;
+  box-sizing: border-box;
+  max-width: min(440px, 85%);
+  padding: 5px 6px 5px 16px;
+  border: 1px solid var(--q-outline);
+  border-radius: 14px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, .14);
+  background: rgb(from var(--color-content-background) r g b / 1);
+  color: var(--color-font);
+  font-size: 13px;
+  span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button {
+    flex: none;
+    border: 0;
+    border-radius: 9px;
+    padding: 8px 12px;
+    cursor: pointer;
+    background: var(--color-primary-alpha-900);
+    color: var(--color-primary-dark-200);
+    font-weight: 600;
+    &:hover:not(:disabled) { background: var(--color-primary-alpha-800); }
+    &:focus-visible { outline: 2px solid var(--color-primary); }
+    &:disabled { opacity: .5; cursor: default; }
+  }
+}
+.fileKind { flex: none; font-size: 11.5px; font-weight: 560; color: var(--color-primary-dark-200); }
 .order {
   position: relative;
   display: inline-flex;
@@ -491,7 +579,7 @@ const handleMenuClick = async(action: { action?: string } | null) => {
   pointer-events: none;
 }
 .orderReady { transition: transform .28s cubic-bezier(.22, 1, .36, 1), width .28s cubic-bezier(.22, 1, .36, 1); }
-.rank { min-width: 2.2ch; color: var(--color-font-label); text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.rank { flex: none; min-width: 2.2ch; color: var(--color-font-label); text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
 .rankTop { color: var(--color-primary); font-weight: 700; }
 .count { width: clamp(68px, 10vw, 132px); display: grid; gap: 5px; text-align: right; font-size: 11.5px; color: var(--color-font-label); font-variant-numeric: tabular-nums; }
 .meter { height: 4px; overflow: hidden; border-radius: 999px; background: rgb(from var(--color-font) r g b / .08); }
@@ -557,7 +645,7 @@ const handleMenuClick = async(action: { action?: string } | null) => {
   justify-content: center;
   color: color-mix(in srgb, var(--color-font) 80%, transparent);
   transition: color .16s ease, background-color .16s ease, transform .14s ease, opacity .15s ease;
-  svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+  svg { width: 16px; height: 16px; fill: currentColor; }
   &:hover:not(:disabled), &:focus-visible:not(:disabled) { color: var(--color-font); background: var(--q-icon-btn-hover-bg); }
   &:active:not(:disabled) { background: var(--color-button-background-active); transform: scale(.92); }
 }

@@ -19,15 +19,16 @@
           <div :class="$style.accountProviders">
             <button
               v-for="item in accountProviderOptions" :key="item.id" type="button"
+              :aria-pressed="accountProvider == item.id"
+              :title="$t(accountStatus[item.id] ? 'playlist_import_modal__account_connected' : accountHasSession[item.id] ? 'search__account_unavailable' : 'playlist_import_modal__account_login')"
               :class="[$style.accountProvider, { [$style.active]: accountProvider == item.id, [$style.connected]: accountStatus[item.id] }]"
               :disabled="isLoading || isAccountLoading" @click="handleAccountProvider(item.id)"
             >
               <span :class="$style.providerMark"><source-icon :source="item.id" :size="30" :label="$t(item.name)" /></span>
               <span>
                 <strong>{{ $t(item.name) }}</strong>
-                <small>{{ $t(accountStatus[item.id] ? 'playlist_import_modal__account_connected' : accountHasSession[item.id] ? 'search__account_unavailable' : 'playlist_import_modal__account_login') }}</small>
+                <small>{{ $t(accountStatus[item.id] ? 'search__account_connected' : accountHasSession[item.id] ? 'search__account_unavailable' : 'search__cloud_disconnected') }}</small>
               </span>
-              <em>{{ accountStatus[item.id] ? '✓' : '›' }}</em>
             </button>
           </div>
 
@@ -79,13 +80,14 @@
           <h3 :class="$style.label">{{ $t('playlist_import_modal__source') }}</h3>
           <div :class="$style.sourceBtns">
             <button
-              v-for="item in sourceOptions" :key="item.id" type="button"
+              v-for="item in accountProviderOptions" :key="item.id" type="button"
               :class="[$style.sourceBtn, { [$style.active]: source == item.id }]"
-              :aria-label="item.name" :title="item.name"
+              :aria-label="$t(item.name)" :title="$t(item.name)"
+              :aria-pressed="source == item.id"
               :disabled="isLoading"
               @click="source = item.id"
             >
-              <source-icon :source="item.id" :size="22" :label="item.name" />
+              <source-icon :source="item.id" :size="22" :label="$t(item.name)" />
             </button>
           </div>
         </section>
@@ -154,24 +156,19 @@ import { accountFailureKind } from '@common/utils/accountFailure'
 import SourceIcon from '@renderer/components/common/SourceIcon.vue'
 import KugouVerifyButton from '@renderer/components/common/KugouVerifyButton.vue'
 
-const sourceOptions = [
-  { id: 'bi', name: '哔哩哔哩' },
-  { id: 'tx', name: 'QQ音乐' },
-  { id: 'wy', name: '网易云' },
-  { id: 'kg', name: '酷狗' },
-]
-
 const sourceNames = {
   bi: '哔哩哔哩',
   tx: 'QQ音乐',
   wy: '网易云音乐',
   kg: '酷狗音乐',
+  kw: '酷我音乐',
 }
 
 const accountProviderOptions = [
   { id: 'tx', name: 'source_tx' },
   { id: 'wy', name: 'source_wy' },
   { id: 'kg', name: 'source_kg' },
+  { id: 'kw', name: 'source_kw' },
   { id: 'bi', name: 'source_bi' },
 ]
 
@@ -201,8 +198,8 @@ export default {
     const cancelRequested = ref(false)
     const statusText = ref('')
     const accountProvider = ref('tx')
-    const accountStatus = ref({ tx: false, wy: false, kg: false, bi: false })
-    const accountHasSession = ref({ tx: false, wy: false, kg: false, bi: false })
+    const accountStatus = ref({})
+    const accountHasSession = ref({})
     const accountPlaylists = ref(/** @type {import('@renderer/utils/ipc').MusicAccountPlaylist[]} */ ([]))
     const selectedAccountPlaylistId = ref('')
     const isAccountLoading = ref(false)
@@ -291,7 +288,7 @@ export default {
       try {
         const result = await getMusicAccountStatus()
         accountStatus.value = result
-        for (const provider of ['tx', 'wy', 'kg', 'bi']) accountHasSession.value[provider] = Boolean(result.accounts[provider]?.hasSession)
+        for (const { id } of accountProviderOptions) accountHasSession.value[id] = Boolean(result.accounts[id]?.hasSession)
       } catch {
         // 网络失败不覆盖已有登录态，歌单读取仍可独立重试。
         accountLoadError.value = 'unavailable'
@@ -302,6 +299,7 @@ export default {
       accountLoadError.value = ''
       accountPartial.value = false
       accountProvider.value = provider
+      if (mode.value == 'account' && !text.value && !listName.value && !neteaseToken.value) source.value = provider
       selectedAccountPlaylistId.value = ''
       accountPlaylists.value = []
       if (!accountStatus.value[provider] && !accountHasSession.value[provider]) return
@@ -392,7 +390,7 @@ export default {
           result = await importExternalPlaylist({
             source: source.value,
             text: text.value.trim(),
-            listName: listName.value.trim() || defaultListName.value,
+            listName: listName.value.trim(),
             target: target.value,
             currentListId: props.listId,
             neteaseToken: neteaseToken.value,
@@ -445,7 +443,6 @@ export default {
 
 
     return {
-      sourceOptions,
       accountProviderOptions,
       mode,
       source,
@@ -553,27 +550,28 @@ export default {
 
 .accountProviders {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+  gap: 8px;
 }
 
 .accountProvider {
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 8px 4px;
   border: 1px solid transparent;
   border-radius: 12px;
   background: var(--q-surface);
   color: var(--color-button-font);
-  text-align: left;
+  text-align: center;
   cursor: pointer;
   transition: @transition-fast;
 
   > span:nth-child(2) {
     min-width: 0;
+    max-width: 100%;
   }
 
   strong, small {
@@ -589,12 +587,8 @@ export default {
   small {
     color: var(--color-font-label);
     font-size: 11px;
-  }
-
-  em {
-    color: var(--color-font-label);
-    font-size: 16px;
-    font-style: normal;
+    white-space: normal;
+    line-height: 1.35;
   }
 
   &:hover, &.active {
@@ -602,8 +596,8 @@ export default {
     background: var(--color-primary-background-hover);
   }
 
-  &.connected em {
-    color: var(--color-primary);
+  &.connected small {
+    color: var(--color-primary-dark-200);
   }
 
   &:disabled {
@@ -773,7 +767,7 @@ export default {
 
 .sourceBtns {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -841,9 +835,4 @@ export default {
   padding: 14px 20px 18px;
 }
 
-@media (max-width: 620px) {
-  .sourceBtns {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 </style>

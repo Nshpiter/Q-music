@@ -28,8 +28,7 @@ export default {
       transform: 'translate(0, 0)',
       maxWidth: '80%',
       cancel: null,
-      setTips: null,
-      aotoCloseTimer: null,
+      autoCloseTimer: null,
     }
   },
   watch: {
@@ -50,7 +49,7 @@ export default {
     handleGetMaxWidth(left) {
       const containerWidth = document.documentElement.clientWidth
       let maxWidth = containerWidth - left
-      return (maxWidth > left ? maxWidth : left - 12) - 30
+      return Math.min(360, (maxWidth > left ? maxWidth : left - 12) - 30)
     },
     handleGetOffsetXY(left, top) {
       const tipsWidth = this.$refs.dom_tips.clientWidth
@@ -79,20 +78,18 @@ export default {
 
 .tips {
   position: fixed;
-  // transform: scale(1);
-  line-height: 1.2;
-  word-wrap: break-word;
-  padding: 4px 5px;
+  width: max-content;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  padding: 5px 9px;
   z-index: 10001;
   font-size: 12px;
-  // max-width: 80%;
   color: var(--color-font);
-  border-radius: 3px;
+  border-radius: 7px;
   background: var(--color-content-background);
   overflow: hidden;
   pointer-events: none;
-  // text-align: justify;
-  box-shadow: 0 1px 8px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 3px 14px rgba(0, 0, 0, .14), inset 0 0 0 1px var(--q-outline);
   white-space: pre-wrap;
   box-sizing: border-box;
 }
@@ -110,7 +107,7 @@ export default {
 :global(.tips-fade-enter-active), :global(.tips-fade-leave-active) {
   transition: opacity .2s;
 }
-:global(.tips-fade-enter), :global(.tips-fade-leave-to) {
+:global(.tips-fade-enter-from), :global(.tips-fade-leave-to) {
   opacity: 0;
 }
 

@@ -3,7 +3,7 @@ import { app } from 'electron'
 import { join } from 'node:path'
 import { readFile, writeFile, stat, rm } from 'node:fs/promises'
 import defaultSetting from '@common/defaultSetting'
-import { parseCloudSnapshot, portableSettings, snapshotFileId, snapshotKey, snapshotSummary, restoreSnapshotSources, SNAPSHOT_LIMIT, type CloudSnapshot, type SnapshotSelection } from '@common/utils/cloudSnapshot'
+import { parseCloudSnapshot, serializeCloudSnapshot, portableSettings, snapshotFileId, snapshotKey, snapshotSummary, restoreSnapshotSources, SNAPSHOT_LIMIT, type CloudSnapshot, type SnapshotSelection } from '@common/utils/cloudSnapshot'
 import { getApiList, importApi } from '@main/modules/userApi'
 import { getScript } from '@main/modules/userApi/utils'
 import { readCloudConfig } from './cloudLibrary'
@@ -34,7 +34,7 @@ export const uploadConfigBackup = async(password: string, selected: SnapshotSele
     snapshot.sourceSelection = { primary: ids.has(setting['common.apiSource']) ? setting['common.apiSource'] : '', backups: setting['common.apiBackupSources'].filter(id => ids.has(id)) }
   }
   if (selected.accounts) snapshot.accounts = await exportSnapshotAccounts()
-  const raw = JSON.stringify(snapshot)
+  const raw = serializeCloudSnapshot(snapshot)
   parseCloudSnapshot(raw)
   if (Buffer.byteLength(raw) > SNAPSHOT_LIMIT) throw new Error('配置备份超过 8 MB，请减少音源数量')
   const id = `${snapshot.createdAt}-${randomBytes(8).toString('hex')}.qmc`

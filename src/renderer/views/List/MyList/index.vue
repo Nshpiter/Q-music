@@ -160,6 +160,11 @@ export default {
     const handleOpenSourceDetailPage = async(listInfo) => {
       const { source, sourceListId } = listInfo
       if (!sourceListId) return
+      if (source == 'kw' && sourceListId.startsWith('account:')) {
+        const pid = /^account:\d+:(\d+)$/.exec(sourceListId)?.[1]
+        if (pid) void openUrl(`https://www.kuwo.cn/playlist_detail/${pid}`)
+        return
+      }
       if (source == 'kg' && /^account:/.test(sourceListId)) {
         void openUrl('https://www.kugou.com/')
         return

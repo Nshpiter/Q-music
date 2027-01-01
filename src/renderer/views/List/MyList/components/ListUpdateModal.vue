@@ -74,7 +74,7 @@ export default {
     const batchFailed = ref(0)
     const loginWorking = ref(false)
     const relogin = async(list) => {
-      if (loginWorking.value || !['tx', 'wy', 'kg'].includes(list.source)) return
+      if (loginWorking.value || !['tx', 'wy', 'kg', 'kw'].includes(list.source)) return
       loginWorking.value = true
       try {
         const result = await loginMusicAccount(list.source)

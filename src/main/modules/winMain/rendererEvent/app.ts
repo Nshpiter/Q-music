@@ -215,9 +215,12 @@ export default () => {
     return getMusicAccountDailySongIds(provider)
   })
   mainHandle<MusicAccountProvider | { provider: MusicAccountProvider, ownedOnly: boolean }, MusicAccountPlaylistsResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_playlists, async({ params }) => {
+    const provider = typeof params == 'string' ? params : params?.provider
+    if (!['tx', 'wy', 'kg', 'kw', 'bi'].includes(provider)) throw new Error('invalid_provider')
     return typeof params == 'string' ? getMusicAccountPlaylists(params) : getMusicAccountPlaylists(params.provider, params.ownedOnly === true)
   })
   mainHandle<{ provider: MusicAccountProvider, id: string }, MusicAccountPlaylistDetailResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_playlist_detail, async({ params }) => {
+    if (!['tx', 'wy', 'kg', 'kw', 'bi'].includes(params?.provider) || typeof params.id != 'string') throw new Error('invalid_playlist')
     return getMusicAccountPlaylistDetail(params.provider, params.id)
   })
   mainHandle<MusicAccountMusicUrlRequest, MusicAccountMusicUrlResult>(WIN_MAIN_RENDERER_EVENT_NAME.music_account_music_url, async({ params }) => {

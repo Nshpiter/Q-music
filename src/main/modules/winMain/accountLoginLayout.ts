@@ -21,7 +21,7 @@ export const getAccountLoginZoom = (url: string, width: number, height: number) 
   try { host = new URL(url).hostname } catch { return 1 }
   // 官方桌面网站使用固定最小宽度，原来的窄窗会把登录弹层裁掉。
   // 保留网页自身布局和滚动，通过视口缩放让弹层及底部按钮完整可见。
-  const size = host == 'music.163.com' || host == 'y.qq.com' ? [1100, 760]
+  const size = host == 'music.163.com' || host == 'y.qq.com' || host == 'www.kuwo.cn' ? [1100, 760]
     : host == 'graph.qq.com' || host.endsWith('.ptlogin2.qq.com') ? [720, 540]
       : host == 'open.weixin.qq.com' ? [420, 560] : null
   return size ? Math.max(0.25, Math.min(1, width / size[0], height / size[1])) : 1
