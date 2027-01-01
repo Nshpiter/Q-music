@@ -28,8 +28,7 @@ import { selectSettingSection } from '@/store/setting/navigation'
 import { useTheme } from '@/store/theme/hook'
 import useAdaptiveLayout from '@/utils/hooks/useAdaptiveLayout'
 import { toast } from '@/utils/tools'
-
-const ACCOUNT_PROVIDERS: readonly MusicAccountProvider[] = ['tx', 'wy', 'kg', 'kw', 'bi']
+import { ACCOUNT_PROVIDERS } from '../AccountLogos'
 
 const AVATAR_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
@@ -221,30 +220,23 @@ export default memo(() => {
   const { wide, splitLibrary } = useAdaptiveLayout()
   const [profiles, setProfiles] = useState<Record<MusicAccountProvider, MusicAccountProfile | null>>({ tx: null, wy: null, kg: null, bi: null, kw: null })
   const mountedRef = useRef(true)
-  const refreshSeqRef = useRef(0)
+  const refreshSeqRef = useRef(new Map<MusicAccountProvider, symbol>())
 
-  const refreshAccounts = useCallback((force = false) => {
-    const seq = ++refreshSeqRef.current
-    // 0ms 立即用本地凭证预填充，避免页面切入时短暂闪烁「去登录」
-    void Promise.all(ACCOUNT_PROVIDERS.map(async p => [p, await peekMusicAccountProfile(p)] as const)).then(rows => {
-      if (!mountedRef.current || refreshSeqRef.current != seq) return
-      setProfiles(prev => {
-        const next = { ...prev }
-        for (const [p, peeked] of rows) {
-          const existing = next[p]
-          if (!existing || existing.connected != peeked.connected || (peeked.avatar && !existing.avatar)) {
-            next[p] = peeked
-          }
-        }
-        return next
-      })
-    }).catch(() => {})
-
-    void Promise.all(ACCOUNT_PROVIDERS.map(async p => [p, await getMusicAccountProfile(p, force)] as const)).then(rows => {
-      if (mountedRef.current && refreshSeqRef.current == seq) {
-        setProfiles(Object.fromEntries(rows) as Record<MusicAccountProvider, MusicAccountProfile | null>)
+  const refreshAccounts = useCallback((changed?: MusicAccountProvider) => {
+    for (const provider of changed ? [changed] : ACCOUNT_PROVIDERS) {
+      const seq = Symbol('account-refresh')
+      refreshSeqRef.current.set(provider, seq)
+      // 慢平台不阻塞其他账号，迟到的本地预读不覆盖新资料。
+      let checked = false
+      const update = (profile: MusicAccountProfile) => {
+        if (!mountedRef.current || refreshSeqRef.current.get(provider) !== seq) return
+        setProfiles(prev => prev[provider] === profile ? prev : { ...prev, [provider]: profile })
       }
-    }).catch(() => {})
+      void peekMusicAccountProfile(provider).then(profile => {
+        if (!checked && profile.connected) update(profile)
+      })
+      void getMusicAccountProfile(provider, !!changed && provider != 'kw').then(profile => { checked = true; update(profile) })
+    }
   }, [])
 
   useEffect(() => {
@@ -252,7 +244,7 @@ export default memo(() => {
     const appSub = AppState.addEventListener('change', state => {
       if (state == 'active' && commonState.navActiveId == 'nav_love') refreshAccounts()
     })
-    const accountSub = subscribeMusicAccountChange(() => { refreshAccounts(true) })
+    const accountSub = subscribeMusicAccountChange(refreshAccounts)
     return () => {
       mountedRef.current = false
       appSub.remove()
@@ -299,7 +291,7 @@ export default memo(() => {
                 const label = t(`source_real_${provider}`)
                 const name = profile?.connected ? profile.displayName : ''
                 const stateLabel = profile
-                  ? profile.vipLabel || t(profile.connected ? 'setting_music_account_connected' : 'favorite_action_login')
+                  ? profile.vipLabel || t(profile.webOnly ? 'music_account_kw_web' : profile.issue == 'unavailable' ? 'music_account_unverified' : profile.connected ? 'setting_music_account_connected' : 'favorite_action_login')
                   : ''
                 const isVip = Boolean(profile?.connected && profile?.vipLabel)
                 return (
@@ -310,7 +302,7 @@ export default memo(() => {
                   >
                     <AccountAvatar provider={provider} avatar={profile?.avatar ?? ''} connected={!!profile?.connected} />
                     <View style={styles.rowText}>
-                      <Text size={14.5} color={theme['q-text-primary']} style={styles.rowTitle}>{label}</Text>
+                      <Text size={14.5} color={theme['q-text-primary']} style={styles.rowTitle} numberOfLines={1} adjustsFontSizeToFit>{label}</Text>
                       {name && name != label ? <Text size={12} numberOfLines={1} color={theme['q-text-secondary']}>{name}</Text> : null}
                     </View>
                     {stateLabel ? <View style={[styles.accountPill, {

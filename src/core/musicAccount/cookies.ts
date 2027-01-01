@@ -5,11 +5,13 @@ import { getQQImportedCookies, clearQQImportedCookies } from './qqImportedSessio
 export { getQQCredentials } from './qqCredentials'
 
 const { UtilsModule } = NativeModules
+const KUWO_LOGIN_SITES = ['https://www.kuwo.cn/', 'https://i.kuwo.cn/', 'https://passport.kuwo.cn/', 'https://m.kuwo.cn/']
+export const KUWO_SESSION_FIELDS = ['t3', 'sid', 'websid'] as const
 
 const COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
   bi: [],
   kg: [],
-  kw: ['https://www.kuwo.cn', 'https://m.kuwo.cn', 'https://passport.kuwo.cn'],
+  kw: ['https://nplserver.kuwo.cn/pl.svc'],
   tx: ['https://y.qq.com', 'https://u.y.qq.com', 'https://c6.y.qq.com'],
   wy: ['https://music.163.com'],
 }
@@ -17,7 +19,7 @@ const COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
 const CLEAR_COOKIE_URLS: Record<MusicAccountProvider, string[]> = {
   bi: ['https://www.bilibili.com', 'https://api.bilibili.com', 'https://passport.bilibili.com'],
   kg: [],
-  kw: ['https://www.kuwo.cn', 'https://m.kuwo.cn', 'https://passport.kuwo.cn', 'https://nplserver.kuwo.cn'],
+  kw: [...KUWO_LOGIN_SITES, ...COOKIE_URLS.kw],
   tx: [
     'https://y.qq.com',
     'https://u.y.qq.com',
@@ -48,7 +50,68 @@ const parseCookieString = (raw: string | null | undefined): Record<string, strin
   return cookies
 }
 
+const accountId = (data: Record<string, string>) => {
+  if (data.userid && data.uid && data.userid != data.uid) return ''
+  const id = data.userid || data.uid
+  return /^[1-9]\d{2,19}$/.test(id) ? id : ''
+}
+
+const isSessionValue = (value: string) => Boolean(value && value != '0' && /^[!-:<-~]{1,4096}$/.test(value))
+export const hasKuwoSession = (data: Record<string, string>) => KUWO_SESSION_FIELDS.some(key => isSessionValue(data[key]))
+
+const readWebCookies = async(url: string) => parseCookieString(await UtilsModule.getWebCookie(url) as string | null)
+
+// 只使用歌单服务自身可见的会话。官网有时单独保存用户资料，必须能匹配同一会话才能补齐。
+const readKuwoCookies = async() => {
+  const saved: string | null = await NativeModules.MusicCredentialModule?.getKuwoAccount?.()
+  if (saved) {
+    const data = JSON.parse(saved) as Record<string, string>
+    if (accountId(data) && hasKuwoSession(data)) return data
+  }
+  const api = await readWebCookies(COOKIE_URLS.kw[0])
+  if (!hasKuwoSession(api) || (api.userid && api.uid && api.userid != api.uid)) return api
+  const uid = accountId(api)
+  if (uid && (api.uname3 || api.username || api.nickName)) return api
+  const sites = uid ? KUWO_LOGIN_SITES.slice(0, 1) : KUWO_LOGIN_SITES
+  for (const url of sites) {
+    const site = await readWebCookies(url)
+    const siteId = accountId(site)
+    if (!siteId || (uid && uid != siteId)) continue
+    if (!KUWO_SESSION_FIELDS.some(key => isSessionValue(api[key]) && api[key] == site[key])) continue
+    if (!uid) api.userid = siteId
+    for (const key of ['uname3', 'username', 'nickName', 'pic3', 'pic']) {
+      if (!api[key] && site[key] && /^[!-:<-~]{1,4096}$/.test(site[key])) api[key] = site[key]
+    }
+    break
+  }
+  return api
+}
+
+// 官网专用会话仅供本地识别，不混入歌单请求或跨端备份。
+export const readKuwoWebProfile = async() => {
+  for (const url of KUWO_LOGIN_SITES) {
+    const data = await readWebCookies(url)
+    const uid = accountId(data)
+    if (!uid || !hasKuwoSession(data)) continue
+    return {
+      uid,
+      nickname: data.uname3 || data.username || data.nickName || '',
+      avatar: data.pic3 || data.pic || '',
+    }
+  }
+  return null
+}
+
+export const getKuwoLoginStage = async() => {
+  const api = await readKuwoCookies()
+  if (hasKuwoSession(api) && accountId(api)) return 'verifying'
+  return await readKuwoWebProfile() ? 'site_only' : 'waiting'
+}
+
 export const getProviderCookies = async(provider: MusicAccountProvider): Promise<Record<string, string>> => {
+  if (provider == 'kw') {
+    return readKuwoCookies()
+  }
   if (provider == 'tx') {
     const imported = await getQQImportedCookies()
     if (imported) return imported
@@ -56,8 +119,7 @@ export const getProviderCookies = async(provider: MusicAccountProvider): Promise
   const cookies: Record<string, string> = {}
   for (const url of COOKIE_URLS[provider]) {
     // Android WebView CookieManager 为全局存储，原生层读取，多个 URL 合并去重
-    const raw: string | null = await UtilsModule.getWebCookie(url)
-    Object.assign(cookies, parseCookieString(raw))
+    Object.assign(cookies, await readWebCookies(url))
   }
   return cookies
 }
@@ -82,4 +144,5 @@ export const clearProviderCookies = async(provider: MusicAccountProvider) => {
   for (const url of CLEAR_COOKIE_URLS[provider]) {
     await UtilsModule.clearWebCookie(url)
   }
+  if (provider == 'kw') await NativeModules.MusicCredentialModule?.clearKuwoAccount?.()
 }

@@ -19,6 +19,9 @@ function load(file, dependencies = {}, extra = {}) {
   return context.exports
 }
 const qq = load(`${base}/qqCredentials.ts`)
+const cookieHelpers = load('src/core/musicAccount/cookies.ts', {
+  'react-native': { NativeModules: { UtilsModule: { getWebCookie: async () => null } } }, './qqCredentials': qq, './qqImportedSession': {},
+})
 const kg = load(`${base}/${mobile ? 'kugouApi' : 'kugouAccount'}.ts`)
 const md5 = value => createHash('md5').update(value).digest('hex')
 const session = { userId: '123', token: 'private-test-token', mid: 'a'.repeat(32), nickname: '测试', avatar: '' }
@@ -28,14 +31,59 @@ const hash = n => n.toString(16).padStart(32, '0').toUpperCase()
 
 test('酷我昵称支持双重编码与 %uXXXX 转义，不再显示乱码', () => {
   const kuwo = load('src/core/musicAccount/kuwo.ts', {
-    '@/utils/request': { httpFetch: () => null },
+    'react-native': { NativeModules: {} },
     '@/utils': { decodeName: value => value, toNewMusicInfo: value => value },
     '@/utils/musicSdk/kw/songList': {},
-    './cookies': { buildCookieHeader: () => '' },
+    './cookies': cookieHelpers,
   })
   assert.equal(kuwo.getKuwoLoginInfo({ userid: '123456', t3: 'token', uname3: '%25u6D4B%25u8BD5%25u6635%25u79F0' }).nickname, '测试昵称')
   assert.equal(kuwo.getKuwoLoginInfo({ userid: '123456', t3: 'token', uname3: '%u6D4B%u8BD5' }).nickname, '测试')
   assert.equal(kuwo.getKuwoLoginInfo({ userid: '123456', t3: 'token', uname3: '%25E6%25B5%258B%25E8%25AF%2595' }).nickname, '测试')
+})
+
+test('酷我资料和设置共用校验，拒绝过期及断开后迟到的响应，网络失败不清原会话', async () => {
+  let cookies = { userid: '123456', t3: 'session-a', uname3: 'First' }
+  let calls = 0
+  let respond = async () => JSON.stringify({ result: 'ok', plist: [] })
+  const kuwo = load('src/core/musicAccount/kuwo.ts', {
+    'react-native': { NativeModules: { MusicCredentialModule: { getKuwoPlaylistPage() { calls++; return respond() } } } },
+    '@/utils': { decodeName: value => value }, '@/utils/musicSdk/kw/songList': {},
+    './cookies': cookieHelpers,
+  })
+  const deps = {
+    './kuwo': kuwo, './cookies': { getProviderCookies: async () => ({ ...cookies }), clearProviderCookies: async () => { cookies = {} } },
+    './kugou': {}, './bilibili': {}, '@/utils/musicSdk/bi': {}, './qqCredentials': {}, './requests': {},
+  }
+  deps['./verify'] = load('src/core/musicAccount/verify.ts', deps)
+  deps['./profile'] = load('src/core/musicAccount/profile.ts', deps)
+  const api = load('src/core/musicAccount/index.ts', { ...deps, './cache': {}, './qq': {}, './netease': {} })
+  const profile = () => api.getMusicAccountProfile('kw')
+  const verify = () => api.verifyMusicAccountConnection('kw')
+  const [result, connected] = await Promise.all([profile(), verify()])
+  assert.equal(calls, 1)
+  assert.equal(result.displayName, 'First')
+  assert.equal(connected, true)
+  assert.equal((await api.peekMusicAccountProfile('kw')).connected, true)
+  cookies.tracking = 'changed'
+  assert.equal(await api.isMusicAccountConnected('kw'), true)
+  assert.equal(calls, 1)
+  cookies.t3 = 'session-b'
+  respond = async () => { throw { code: 'network' } }
+  assert.equal((await profile()).issue, 'unavailable')
+  assert.equal(cookies.t3, 'session-b')
+  assert.equal(await verify(), false)
+  respond = async () => { throw { code: 'login_required' } }
+  assert.equal((await api.getMusicAccountProfile('kw', true)).issue, 'expired')
+  assert.equal((await api.peekMusicAccountProfile('kw')).connected, false)
+  let finish
+  respond = () => new Promise(resolve => { finish = resolve })
+  const pending = api.getMusicAccountProfile('kw', true)
+  await new Promise(setImmediate)
+  await api.logoutMusicAccount('kw')
+  finish(JSON.stringify({ result: 'ok', plist: [] }))
+  assert.equal((await pending).connected, false)
+  assert.deepEqual(cookies, {})
+  assert.equal(await verify(), false)
 })
 
 test('B 站凭据只使用原生加密存储，退出使旧登录失效，清除失败可重试', async () => {

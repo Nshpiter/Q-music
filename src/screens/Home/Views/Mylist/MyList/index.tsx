@@ -8,12 +8,11 @@ import { setNavActiveId } from '@/core/common'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { pushMusicAccountScreen } from '@/navigation/navigation'
-import type { MusicAccountProvider } from '@/core/musicAccount'
+import { ACCOUNT_PROVIDERS } from '../../AccountLogos'
 import commonState from '@/store/common/state'
 import listState from '@/store/list/state'
 import { LIST_IDS } from '@/config/constant'
 import { getPlaylistSource } from '@/components/PlaylistIdentity'
-import type { ExternalImportSource } from '../importPlaylist'
 import { useMyList } from '@/store/list/hook'
 import { selectSettingSection } from '@/store/setting/navigation'
 import ExternalImportModal, { type ExternalImportModalType } from '../ExternalImportModal'
@@ -53,20 +52,13 @@ export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum, focu
     lastCategory = next
     setCategoryState(next)
   }
-  const platformGroups = new Set<string>(['tx', 'wy', 'kg', 'bi', 'kw'])
+  const platformGroups = new Set<string>(ACCOUNT_PROVIDERS)
   for (const list of allLists) {
     const source = getPlaylistSource(list)
     if (source) platformGroups.add(source)
   }
   const activeGroup = category == 'all' || category == 'love' || category == 'local' || platformGroups.has(category) ? category : 'all'
-  const accountProvider: MusicAccountProvider | undefined = activeGroup == 'tx' || activeGroup == 'wy' || activeGroup == 'kg' || activeGroup == 'kw'
-    ? activeGroup
-    : undefined
-  const importProvider: ExternalImportSource | undefined = activeGroup == 'bi'
-    ? 'bi'
-    : activeGroup == 'tx' || activeGroup == 'wy' || activeGroup == 'kg' || activeGroup == 'kw'
-      ? activeGroup
-      : undefined
+  const accountProvider = ACCOUNT_PROVIDERS.find(provider => provider == activeGroup)
   // “全部”分组可一次同步所有平台歌单；平台分组只同步该平台。
   const canSyncGroup = allLists.some(list => 'source' in list && !!list.sourceListId && (activeGroup == 'all' || list.source == activeGroup))
   const [sorting, setSorting] = useState(false)
@@ -154,7 +146,7 @@ export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum, focu
     />
   ) : undefined
 
-  const groupActions = catalog && (importProvider != null || canSyncGroup || activeGroup == 'local') ? (
+  const groupActions = catalog && (accountProvider != null || canSyncGroup || activeGroup == 'local') ? (
     <View style={styles.groupActions}>
       {activeGroup == 'local' ? <Button style={[styles.groupAction, { backgroundColor: theme['q-surface-tint'] }]} onPress={() => { listNameEditRef.current?.showCreate(0) }}>
         <Icon accessible={false} name="add" rawSize={16} color={theme['q-accent-text']} />
@@ -166,10 +158,10 @@ export default ({ embedded = false, catalog = false, onSelect, onOpenAlbum, focu
         <Icon accessible={false} name="user" rawSize={15} color={theme['q-accent-text']} />
         <Text size={13} style={styles.actionLabel} color={theme['q-accent-text']}>{t('library_import_account')}</Text>
       </Button> : null}
-      {importProvider ? <Button style={[styles.groupAction, { backgroundColor: theme[accountProvider ? 'q-surface-base' : 'q-surface-tint'] }]}
-        onPress={() => { importRef.current?.show(listState.activeListId, importProvider) }}>
-        <Icon accessible={false} name="add_folder" rawSize={16} color={theme[accountProvider ? 'q-text-secondary' : 'q-accent-text']} />
-        <Text size={13} style={styles.actionLabel} color={theme[accountProvider ? 'q-text-primary' : 'q-accent-text']}>{t('library_import_link')}</Text>
+      {accountProvider ? <Button style={[styles.groupAction, { backgroundColor: theme['q-surface-base'] }]}
+        onPress={() => { importRef.current?.show(listState.activeListId, accountProvider) }}>
+        <Icon accessible={false} name="add_folder" rawSize={16} color={theme['q-text-secondary']} />
+        <Text size={13} style={styles.actionLabel} color={theme['q-text-primary']}>{t('library_import_link')}</Text>
       </Button> : null}
       {canSyncGroup ? <Button style={styles.groupAction} onPress={() => { syncRef.current?.show(activeGroup == 'all' ? undefined : activeGroup) }}>
         <Icon accessible={false} name="available_updates" rawSize={16} color={theme['q-text-secondary']} />

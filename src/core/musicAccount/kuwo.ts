@@ -1,13 +1,13 @@
-import { httpFetch } from '@/utils/request'
+import { NativeModules } from 'react-native'
 import { decodeName, toNewMusicInfo } from '@/utils'
 import kwSongList from '@/utils/musicSdk/kw/songList'
-import { buildCookieHeader } from './cookies'
+import { buildCookieHeader, hasKuwoSession, KUWO_SESSION_FIELDS as sessionFields, readKuwoWebProfile } from './cookies'
 
 type Row = Record<string, any>
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-const MAX_PAGES = 200
+const API = 'https://nplserver.kuwo.cn/pl.svc'
 const PAGE_SIZE = 1000
+let requestId = 0
 
 const getCookieValue = (cookies: Record<string, string>, ...names: string[]) => {
   for (const name of names) {
@@ -45,66 +45,74 @@ export interface KuwoLoginInfo {
   avatar: string
 }
 
-const KUWO_SESSION_COOKIES = ['t3', 'sid', 'websid', 't3kwid'] as const
+const requestFields = ['userid', 'uid', ...sessionFields, 't3kwid', 'logintype']
+const isId = (id: unknown) => (typeof id == 'string' || Number.isSafeInteger(id)) && /^[1-9]\d{0,19}$/.test(String(id))
 
-const hasKuwoSessionCookie = (cookies: Record<string, string>) => {
-  return KUWO_SESSION_COOKIES.some(name => Boolean(getCookieValue(cookies, name)))
+export const kuwoIdentity = (cookies: Record<string, string>) => JSON.stringify([
+  getCookieValue(cookies, 'userid', 'uid'), ...sessionFields.map(name => getCookieValue(cookies, name)),
+])
+
+const toLoginInfo = (uid: string, rawName: string, rawAvatar: string): KuwoLoginInfo => {
+  const avatar = safeDecode(rawAvatar).replace(/^(?:http:)?\/\//i, 'https://')
+  return {
+    uid,
+    nickname: safeDecode(rawName) || `酷我用户 ${uid}`,
+    avatar: /^https:\/\/(?:[\w-]+\.)+kuwo\.cn\//i.test(avatar) ? avatar : '',
+  }
 }
 
 export const getKuwoLoginInfo = (cookies: Record<string, string>): KuwoLoginInfo | null => {
   const uid = getCookieValue(cookies, 'userid', 'uid')
-  if (!/^[1-9]\d{2,19}$/.test(uid) || !hasKuwoSessionCookie(cookies)) return null
-  const rawName = getCookieValue(cookies, 'uname3', 'username', 'nickName')
-  const rawAvatar = getCookieValue(cookies, 'pic3', 'pic')
-  let avatar = ''
-  if (rawAvatar) {
-    try {
-      avatar = decodeURIComponent(rawAvatar)
-      if (avatar.startsWith('//')) avatar = `https:${avatar}`
-    } catch {
-      avatar = rawAvatar
-    }
-  }
-  return {
-    uid,
-    nickname: safeDecode(rawName) || `酷我用户 ${uid}`,
-    avatar,
-  }
+  if (cookies.uid && cookies.userid && cookies.uid !== cookies.userid) return null
+  if (!/^[1-9]\d{2,19}$/.test(uid) || !hasKuwoSession(cookies)) return null
+  return toLoginInfo(uid, getCookieValue(cookies, 'uname3', 'username', 'nickName'), getCookieValue(cookies, 'pic3', 'pic'))
+}
+
+export const getKuwoWebLogin = async(cookies: Record<string, string>) => {
+  const profile = await readKuwoWebProfile()
+  if (!profile || [cookies.userid, cookies.uid].some(id => id && id != '0' && id != profile.uid)) return null
+  return toLoginInfo(profile.uid, profile.nickname, profile.avatar)
 }
 
 export const isKuwoCookieValid = (cookies: Record<string, string>): boolean => Boolean(getKuwoLoginInfo(cookies))
 
-const requestKuwoJson = async(url: string, options: { cookies?: Record<string, string>, signal?: AbortSignal, timeout?: number } = {}): Promise<Row> => {
-  const { cookies, signal, timeout = 15000 } = options
+const requestKuwoJson = async(query: string, cookies?: Record<string, string>, signal?: AbortSignal): Promise<Row> => {
   if (signal?.aborted) throw new Error('cancelled')
-  const headers: Record<string, string> = {
-    'User-Agent': UA,
-    Referer: 'https://www.kuwo.cn/',
-    Accept: 'application/json, text/plain, */*',
+  const id = String(++requestId)
+  const bridge = NativeModules.MusicCredentialModule
+  const cancel = () => { bridge.cancelKuwoPlaylistPage(id) }
+  const selected: Record<string, string> = {}
+  if (cookies) {
+    if (!isKuwoCookieValid(cookies)) throw new Error('login_required')
+    for (const key of requestFields) {
+      const value = cookies[key]
+      if (value && /^[!-:<-~]{1,4096}$/.test(value)) selected[key] = value
+    }
   }
-  if (cookies && Object.keys(cookies).length) headers.Cookie = buildCookieHeader(cookies)
-  const request = httpFetch(url, { headers, timeout, cache: 'no-store' })
-  const cancel = () => { request.cancelHttp() }
   signal?.addEventListener('abort', cancel, { once: true })
   try {
-    const response = await request.promise
+    const raw: string = await bridge.getKuwoPlaylistPage(id, `${API}?${query}`, buildCookieHeader(selected))
     if (signal?.aborted) throw new Error('cancelled')
-    if (response.statusCode == 429) throw new Error('restricted')
-    if (response.statusCode == 401 || response.statusCode == 403) throw new Error('login_required')
-    if (!response.ok) throw new Error('unavailable')
-    const body = response.body
-    if (typeof body == 'string') {
-      try { return JSON.parse(body) } catch { throw new Error('unavailable') }
-    }
-    if (!body || typeof body != 'object') throw new Error('unavailable')
+    const body = JSON.parse(raw)
+    if (body?.result !== 'ok') throw new Error('unavailable')
     return body as Row
   } catch (error) {
-    const message = error instanceof Error ? error.message : ''
-    if (['cancelled', 'restricted', 'login_required', 'unavailable', 'network'].includes(message)) throw error
-    throw new Error('network')
+    if (signal?.aborted) throw new Error('cancelled')
+    const code = (error as { code?: string })?.code
+    if (code && ['login_required', 'network', 'restricted'].includes(code)) throw new Error(code)
+    throw new Error('unavailable')
   } finally {
     signal?.removeEventListener('abort', cancel)
   }
+}
+
+export const verifyKuwoCookie = async(cookies: Record<string, string>, signal?: AbortSignal): Promise<KuwoLoginInfo> => {
+  const info = getKuwoLoginInfo(cookies)
+  if (!info) throw new Error('login_required')
+  const body = await requestKuwoJson(`op=getlistbyuid&bigid=1&uid=${info.uid}&encode=utf8&pn=0&rn=1`, cookies, signal)
+  if (!Array.isArray(body.plist)) throw new Error('unavailable')
+  if (body.uid != null && String(body.uid) != info.uid) throw new Error('account_changed')
+  return info
 }
 
 export interface KuwoPlaylist {
@@ -117,95 +125,81 @@ export interface KuwoPlaylist {
 
 const normalizeCover = (value: unknown): string => {
   const url = String(value ?? '').trim()
-  if (!url) return ''
-  if (url.startsWith('//')) return `https:${url}`
-  if (/^https?:\/\//i.test(url)) return url
-  return ''
+  return /^(?:https?:)?\/\//i.test(url) ? url.replace(/^(?:https?:)?\/\//i, 'https://') : ''
 }
 
-export const fetchKuwoUserPlaylists = async(cookies: Record<string, string>, signal?: AbortSignal): Promise<KuwoPlaylist[]> => {
-  const info = getKuwoLoginInfo(cookies)
-  if (!info) throw new Error('login_required')
-  const lists: KuwoPlaylist[] = []
-  const seenIds = new Set<string>()
-  const seenRows = new Set<string>()
-  let expected: number | undefined
-  for (let page = 0; page < 50; page++) {
-    if (signal?.aborted) throw new Error('cancelled')
-    const url = `http://nplserver.kuwo.cn/pl.svc?op=getlistbyuid&bigid=1&uid=${encodeURIComponent(info.uid)}&encode=utf8&pn=${page}&rn=1000`
-    const body = await requestKuwoJson(url, { cookies, signal })
-    if (body.result !== 'ok' || !Array.isArray(body.plist)) {
-      if (body.result === 'error' || body.result === 'notfound') throw new Error('login_required')
-      throw new Error('unavailable')
-    }
-    const rawTotal = Number(body.total)
-    if (Number.isFinite(rawTotal) && rawTotal >= 0) {
-      if (expected == null) expected = rawTotal
-      else if (expected !== rawTotal) throw new Error('incomplete')
-    }
-    const rows: Row[] = body.plist
-    let addedRows = 0
-    for (const [index, item] of rows.entries()) {
-      const rowKey = String(item?.id ?? `#${index}`)
-      if (seenRows.has(rowKey)) continue
-      seenRows.add(rowKey)
-      addedRows++
-      const id = String(item.id ?? '').trim()
-      const name = String(item.title ?? '').trim()
-      if (!id || !/^\d+$/.test(id) || !name || seenIds.has(id)) continue
-      seenIds.add(id)
-      lists.push({
-        id,
-        name,
-        cover: normalizeCover(item.pic),
-        count: Number(item.musicnum ?? 0) || 0,
-        kind: String(item.type ?? '').toUpperCase() === 'MYFAVORITE' ? 'favorite' : 'created',
-      })
-    }
-    if (expected == null || seenRows.size >= expected) break
-    if (!addedRows) throw new Error('incomplete')
-  }
-  if (expected != null && seenRows.size < expected) throw new Error('incomplete')
-  return lists
-}
-
-export const verifyKuwoCookie = async(cookies: Record<string, string>, signal?: AbortSignal): Promise<KuwoLoginInfo> => {
-  const info = getKuwoLoginInfo(cookies)
-  if (!info) throw new Error('login_required')
-  await fetchKuwoUserPlaylists(cookies, signal)
-  return info
-}
-
-export const getKuwoPlaylistTracks = async(
-  id: string,
-  cookies: Record<string, string>,
+// 目录和歌曲都必须收齐不重复的有效 ID。页数或总数异常时不允许写入来源快照。
+const readKuwoPages = async(
+  options: { uid: string } | { pid: string },
+  cookies?: Record<string, string>,
   signal?: AbortSignal,
   progress?: (current: number, total: number) => void,
-): Promise<LX.Music.MusicInfoOnline[]> => {
-  if (!/^\d+$/.test(id)) throw new Error('unavailable')
-  const tracks: LX.Music.MusicInfoOnline[] = []
+  shouldCancel?: () => boolean,
+) => {
+  const catalogue = 'uid' in options
+  const query = catalogue
+    ? `op=getlistbyuid&bigid=1&uid=${options.uid}`
+    : `op=getlistinfo&pid=${options.pid}&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1`
+  const seen = new Set<string>()
+  const rows: Row[] = []
+  let name = ''
   let expected: number | undefined
-  for (let page = 0; page < MAX_PAGES; page++) {
-    if (signal?.aborted) throw new Error('cancelled')
-    const url = `http://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=${id}&pn=${page}&rn=${PAGE_SIZE}&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1`
-    const body = await requestKuwoJson(url, { cookies, signal })
-    if (body.result !== 'ok' || !Array.isArray(body.musiclist)) throw new Error('unavailable')
-    const total = Number(body.total)
-    if (!Number.isSafeInteger(total) || total < 0) throw new Error('incomplete')
-    if (expected == null) expected = total
-    else if (expected != total) throw new Error('incomplete')
-    const rows: Row[] = body.musiclist
-    if (!rows.length) {
-      if (tracks.length != expected) throw new Error('incomplete')
-      break
+  for (let page = 0; page < (catalogue ? 50 : 200); page++) {
+    if (shouldCancel?.()) throw new Error('cancelled')
+    const body = await requestKuwoJson(`${query}&encode=utf8&pn=${page}&rn=${PAGE_SIZE}`, cookies, signal)
+    if (shouldCancel?.()) throw new Error('cancelled')
+    const items: Row[] = catalogue ? body.plist : body.musiclist
+    if (catalogue && body.uid != null && String(body.uid) != options.uid) throw new Error('account_changed')
+    if (!Array.isArray(items)) throw new Error('incomplete')
+    const hasMore = [body.more, body.hasmore, body.hasMore].some(value => value === true || value === 1 || value === '1' || value === 'true')
+    const rawCount = catalogue && page === 0 && body.total == null && items.length < PAGE_SIZE && !hasMore ? items.length : body.total
+    const total = Number(rawCount)
+    if ((typeof rawCount != 'number' && typeof rawCount != 'string') || !/^\d+$/.test(String(rawCount)) || !Number.isSafeInteger(total) ||
+        (expected != null && total !== expected) || items.length > PAGE_SIZE || rows.length + items.length > total ||
+        (body.pn != null && Number(body.pn) !== page) || (!catalogue && body.id != null && String(body.id) !== options.pid)) throw new Error('incomplete')
+    if (page === 0 && typeof body.title == 'string') name = body.title.trim()
+    expected = total
+    for (const item of items) {
+      const title = catalogue ? item?.title : item?.name
+      if (!isId(item?.id) || seen.has(String(item.id)) || typeof title != 'string' || !title.trim()) throw new Error('incomplete')
+      seen.add(String(item.id))
+      rows.push(item)
     }
-    if (tracks.length + rows.length > expected) throw new Error('incomplete')
-    const formatted = kwSongList.filterListDetail(rows) as unknown[]
-    if (formatted.length != rows.length) throw new Error('incomplete')
-    tracks.push(...formatted.map((item: unknown) => toNewMusicInfo(item) as LX.Music.MusicInfoOnline))
-    progress?.(tracks.length, expected)
-    if (tracks.length == expected) return tracks
+    progress?.(rows.length, total)
+    if (rows.length === total) {
+      if (hasMore) throw new Error('incomplete')
+      return { rows, name }
+    }
+    if (!items.length) break
   }
-  if (expected == null || tracks.length != expected) throw new Error('incomplete')
-  return tracks
+  throw new Error('incomplete')
+}
+
+export const fetchKuwoUserPlaylists = async(account: Record<string, string> | string, signal?: AbortSignal): Promise<KuwoPlaylist[]> => {
+  const uid = typeof account == 'string' ? account : getKuwoLoginInfo(account)?.uid
+  if (!uid || !isId(uid)) throw new Error('login_required')
+  const { rows } = await readKuwoPages({ uid }, typeof account == 'string' ? undefined : account, signal)
+  return rows.map(item => ({
+    id: String(item.id),
+    name: String(item.title).trim(),
+    cover: normalizeCover(item.pic),
+    count: Number(item.musicnum) || 0,
+    kind: String(item.type).toUpperCase() === 'MYFAVORITE' ? 'favorite' : 'created',
+  }))
+}
+
+export const getKuwoPlaylistDetail = async(
+  id: string,
+  cookies?: Record<string, string>,
+  signal?: AbortSignal,
+  progress?: (current: number, total: number) => void,
+  shouldCancel?: () => boolean,
+) => {
+  if (!isId(id)) throw new Error('invalid_link')
+  const { rows, name } = await readKuwoPages({ pid: id }, cookies, signal, progress, shouldCancel)
+  if (!rows.length) throw new Error('incomplete')
+  const formatted: unknown[] = kwSongList.filterListDetail(rows.map(item => ({ ...item, N_MINFO: item.N_MINFO ?? '' })))
+  const tracks = formatted.map(item => toNewMusicInfo(item) as LX.Music.MusicInfoOnline)
+  if (tracks.length !== rows.length || tracks.some(track => !track?.id || track.source !== 'kw')) throw new Error('incomplete')
+  return { tracks, name }
 }

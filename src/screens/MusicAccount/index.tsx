@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, BackHandler, Image, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, BackHandler, Image, StyleSheet, useWindowDimensions, View } from 'react-native'
 
 import Text from '@/components/common/Text'
 import Button from '@/components/common/Button'
@@ -21,6 +21,7 @@ import {
   type MusicAccountProvider,
 } from '@/core/musicAccount'
 import { LOGIN_URLS } from '@/core/musicAccount/login'
+import { getKuwoLoginStage } from '@/core/musicAccount/cookies'
 import Playlists from './Playlists'
 import KugouLogin from './KugouLogin'
 import BilibiliLogin from './BilibiliLogin'
@@ -28,10 +29,9 @@ import LoginPage from './LoginPage'
 import AccountTransfer from './AccountTransfer'
 import CookieLogin from './CookieLogin'
 import DailySettings from '@/screens/Home/Views/Search/BlankView/DailySettings'
+import { ACCOUNT_PROVIDERS } from '@/screens/Home/Views/AccountLogos'
 import { getDailyProvider, setDailyProvider, type DailyProvider } from '@/core/musicAccount/daily'
 import { toast } from '@/utils/tools'
-
-const PROVIDERS: MusicAccountProvider[] = ['tx', 'wy', 'kg', 'kw', 'bi']
 
 const AVATAR_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
@@ -76,10 +76,12 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const theme = useTheme()
   const t = useI18n()
   const statusBarHeight = useStatusbarHeight()
+  const { width, fontScale } = useWindowDimensions()
+  const shortNames = width / Math.max(1, fontScale) < 420
   const [provider, setProvider] = useState<MusicAccountProvider>(initialProvider)
-  const [connected, setConnected] = useState<Record<MusicAccountProvider, boolean | null>>({ tx: null, wy: null, kg: null, bi: null, kw: null })
   const [profiles, setProfiles] = useState<Record<MusicAccountProvider, MusicAccountProfile | null>>({ tx: null, wy: null, kg: null, bi: null, kw: null })
   const [refreshingStatus, setRefreshingStatus] = useState(false)
+  const [kuwoLoginOpen, setKuwoLoginOpen] = useState(false)
   const [dailyProvider, setSelectedDailyProvider] = useState<DailyProvider>('tx')
   const [dailySettings, setDailySettings] = useState(false)
   const [transferring, setTransferring] = useState(false)
@@ -89,7 +91,8 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const [qqLoginMethod, setQQLoginMethod] = useState<'web' | 'cookie' | 'wechat'>('web')
   const [wyLoginMethod, setWyLoginMethod] = useState<'web' | 'cookie'>('web')
   const mounted = useRef(false)
-  const checkId = useRef(0)
+  const pendingChecks = useRef(new Map<MusicAccountProvider, symbol>())
+  const previousStatus = useRef(new Map<MusicAccountProvider, boolean>())
 
   useEffect(() => {
     if (!transferring) return
@@ -100,34 +103,45 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const onTransferred = () => {
     invalidateMusicAccountVerification('tx')
     invalidateMusicAccountProfile('tx')
-    setConnected(value => ({ ...value, tx: true }))
+    pendingChecks.current.delete('tx')
+    previousStatus.current.set('tx', true)
     setTransferring(false)
     setRevision(value => value + 1)
     notifyMusicAccountChange('tx')
     toast('已导入 QQ 音乐账号')
   }
 
-  const checkConnections = useCallback((force = false) => {
-    const id = ++checkId.current
-    void Promise.all(PROVIDERS.map(async p => [p, await getMusicAccountProfile(p, force)] as const)).then(results => {
-      if (mounted.current && checkId.current == id) {
-        setProfiles(Object.fromEntries(results) as Record<MusicAccountProvider, MusicAccountProfile | null>)
-        setConnected(prev => {
-          const next = Object.fromEntries(results.map(([p, prof]) => [p, prof.connected])) as Record<MusicAccountProvider, boolean>
-          for (const p of PROVIDERS) {
-            if (prev[p] !== null && prev[p] !== next[p]) notifyMusicAccountChange(p)
-          }
-          return next
-        })
+  // 登录页会定时检查，按平台合并并发请求，避免较慢的平台拖住全部账号。
+  const checkProfile = useCallback(async(p: MusicAccountProvider, force = false) => {
+    const pending = pendingChecks.current
+    if (!force && pending.has(p)) return
+    const token = Symbol('account-check')
+    pending.set(p, token)
+    try {
+      const next = await getMusicAccountProfile(p, force)
+      if (!mounted.current || pending.get(p) !== token) return
+      if (p == 'kw') {
+        // 回调可能分多次写入。已打开的授权页不能被中途一次失败的探测卸载。
+        if (next.connected) setKuwoLoginOpen(false)
+        else if (!next.issue) setKuwoLoginOpen(true)
       }
-    }).catch(() => {})
+      setProfiles(prev => ({ ...prev, [p]: next }))
+      const previous = previousStatus.current.get(p)
+      previousStatus.current.set(p, next.connected)
+      if (previous != null && previous !== next.connected) notifyMusicAccountChange(p)
+      return next
+    } finally {
+      if (pending.get(p) === token) pending.delete(p)
+    }
   }, [])
+  const checkConnections = useCallback(() => { void checkProfile(provider) }, [checkProfile, provider])
   useEffect(() => {
     mounted.current = true
-    checkConnections(false)
+    const pending = pendingChecks.current
+    for (const p of ACCOUNT_PROVIDERS) void checkProfile(p)
     void getDailyProvider().then(value => { if (mounted.current) setSelectedDailyProvider(value) })
-    return () => { mounted.current = false }
-  }, [checkConnections, revision])
+    return () => { mounted.current = false; pending.clear() }
+  }, [checkProfile, revision])
 
   const refreshCurrentStatus = async() => {
     if (refreshingStatus || loggingOut) return
@@ -135,11 +149,9 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
     try {
       invalidateMusicAccountVerification(provider)
       invalidateMusicAccountProfile(provider)
-      const next = await getMusicAccountProfile(provider, true)
-      if (!mounted.current) return
-      setProfiles(prev => ({ ...prev, [provider]: next }))
-      setConnected(prev => ({ ...prev, [provider]: next.connected }))
-      toast(next.connected ? '账号资料已刷新' : '登录状态已失效，请重新登录')
+      const next = await checkProfile(provider, true)
+      if (!next) return
+      toast(next.connected ? '账号资料已刷新' : next.issue == 'unavailable' ? t('music_account_verify_unavailable') : '登录状态已失效，请重新登录')
     } catch {
       if (mounted.current) toast('刷新账号状态失败，请稍后重试')
     } finally {
@@ -150,24 +162,32 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const verifyCurrentLoginNow = async() => {
     invalidateMusicAccountVerification(provider)
     invalidateMusicAccountProfile(provider)
-    const next = await getMusicAccountProfile(provider, true)
-    if (!mounted.current) return
-    setProfiles(prev => ({ ...prev, [provider]: next }))
-    setConnected(prev => ({ ...prev, [provider]: next.connected }))
+    const next = await checkProfile(provider, true)
+    if (!next) return
     if (next.connected) {
-      notifyMusicAccountChange(provider)
-      toast(`${next.displayName || providerTitle(provider)} 已连接`)
+      toast(next.webOnly ? t('music_account_kw_web_hint') : `${next.displayName || providerTitle(provider)} 已连接`)
+    } else if (provider == 'kw') {
+      if (next.issue) {
+        toast(t(next.issue == 'expired' ? 'account_lists_login_expired' : 'music_account_verify_unavailable'))
+        return
+      }
+      const stage = await getKuwoLoginStage().catch(() => 'verifying')
+      if (mounted.current) toast(t(stage == 'site_only' ? 'music_account_kw_site_only' : stage == 'waiting' ? 'music_account_kw_waiting' : 'music_account_verify_unavailable'))
     } else {
-      toast('暂未检测到有效登录态，请先在网页内完成登录')
+      toast(next.issue == 'unavailable' ? t('music_account_verify_unavailable') : '暂未检测到有效登录态，请先在网页内完成登录')
     }
   }
 
   const logout = async() => {
     setLoggingOut(true)
-    checkId.current++
+    pendingChecks.current.delete(provider)
     try {
       await logoutMusicAccount(provider)
-      if (mounted.current) setRevision(value => value + 1)
+      if (mounted.current) {
+        previousStatus.current.set(provider, false)
+        setProfiles(value => ({ ...value, [provider]: null }))
+        setRevision(value => value + 1)
+      }
     } catch {
       if (mounted.current) toast('退出登录失败，请稍后重试')
     } finally {
@@ -178,16 +198,18 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
   const reconnect = async() => {
     // 失效 Cookie 仍可能存在；先清除再打开网页，避免轮询将旧会话判成新授权。
     setLoggingOut(true)
-    checkId.current++
+    pendingChecks.current.delete(provider)
     try {
       invalidateMusicAccountVerification(provider)
       clearLastKnownMusicAccountProfile(provider)
-      if (provider == 'kg' || provider == 'bi') await logoutMusicAccount(provider)
-      else await clearProviderCookies(provider)
-      notifyMusicAccountChange(provider)
+      if (provider == 'kg' || provider == 'bi' || provider == 'kw') await logoutMusicAccount(provider)
+      else {
+        await clearProviderCookies(provider)
+        notifyMusicAccountChange(provider)
+      }
       if (mounted.current) {
         setProfiles(value => ({ ...value, [provider]: null }))
-        setConnected(value => ({ ...value, [provider]: false }))
+        previousStatus.current.set(provider, false)
         setRevision(value => value + 1)
       }
     } catch {
@@ -212,8 +234,8 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
     )
   }
 
-  const isConnected = Boolean(connected[provider])
   const currentProfile = profiles[provider]
+  const isConnected = Boolean(currentProfile?.connected)
   const vipBg = theme.isDark ? 'rgba(245, 184, 65, 0.20)' : 'rgba(217, 138, 18, 0.14)'
   const vipColor = theme.isDark ? '#fbbf24' : '#b45309'
   const providerTitle = (p: MusicAccountProvider) =>
@@ -238,17 +260,19 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
       </View>
 
       <View style={styles.providerGrid}>
-        {PROVIDERS.map(p => {
+        {ACCOUNT_PROVIDERS.map(p => {
           const active = p == provider
-          const ok = Boolean(connected[p])
           const prof = profiles[p]
+          const ok = Boolean(prof?.connected)
           const hasVip = Boolean(ok && prof?.isVip && prof.vipLabel)
+          const status = !prof ? '检测中' : hasVip ? prof.vipLabel : t(prof.webOnly ? 'music_account_kw_web' : prof.issue == 'unavailable' ? 'music_account_unverified' : ok ? 'setting_music_account_connected' : 'setting_music_account_disconnected')
           return (
             <Button
               key={p}
               pressScale={0.97}
               disabled={syncing || loggingOut}
               accessibilityRole="tab"
+              accessibilityLabel={`${providerTitle(p)} · ${status}`}
               accessibilityState={{ selected: active }}
               onPress={() => { setProvider(p) }}
               style={[
@@ -262,11 +286,12 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
               <SourceLogo source={p} size={22} />
               <Text
                 size={12.5}
+                adjustsFontSizeToFit
                 numberOfLines={1}
-                style={{ fontWeight: active ? '700' : '600' }}
+                style={{ maxWidth: '100%', fontWeight: active ? '700' : '600' }}
                 color={active ? theme['q-accent-text'] : theme['q-text-primary']}
               >
-                {providerTitle(p)}
+                {shortNames ? t(`playlist_group_${p}`) : providerTitle(p)}
               </Text>
               <View style={styles.statusRow}>
                 <View
@@ -278,10 +303,11 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
                 <Text
                   size={10.5}
                   color={hasVip ? vipColor : ok ? theme['q-accent-text'] : theme['q-text-secondary']}
-                  style={hasVip ? { fontWeight: '700' } : undefined}
+                  style={{ flexShrink: 1, fontWeight: hasVip ? '700' : '400' }}
+                  adjustsFontSizeToFit
                   numberOfLines={1}
                 >
-                  {connected[p] == null ? '检测中' : hasVip ? prof!.vipLabel : t(ok ? 'setting_music_account_connected' : 'setting_music_account_disconnected')}
+                  {status}
                 </Text>
               </View>
             </Button>
@@ -342,7 +368,7 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
                 <Text size={11.5} color={theme['q-accent-text']} style={{ fontWeight: '600' }}>
                   {provider == 'bi'
                     ? (currentProfile?.isVip ? '大会员 · 部分视频支持 Hi-Res 音质' : '已连接 · 支持同步公开/私密收藏夹')
-                    : '已连接 · 支持将酷我歌单导入到本地歌单'}
+                    : t(currentProfile?.webOnly ? 'music_account_kw_web_hint' : 'music_account_kuwo_connected')}
                 </Text>
               </View>
             ) : (
@@ -400,12 +426,28 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
 
       {isConnected ? (
         <Playlists
-          key={`${provider}-${revision}`}
+          key={`${provider}-${revision}-${currentProfile?.webOnly ? 'web' : 'account'}`}
           provider={provider}
           onBusyChange={setSyncing}
           onLogin={() => { void reconnect().catch(() => { toast(t('music_account_action_failed')) }) }}
           onOpenLibrary={() => { void pop(componentId) }}
         />
+      ) : provider == 'kw' && !currentProfile ? (
+        <ActivityIndicator style={styles.accountStatus} color={theme['q-accent']} />
+      ) : provider == 'kw' && currentProfile?.issue && !kuwoLoginOpen ? (
+        <View style={styles.accountStatus}>
+          <Text color={theme['q-text-secondary']} size={14}>
+            {t(currentProfile.issue == 'expired' ? 'account_lists_login_expired' : 'music_account_verify_unavailable')}
+          </Text>
+          <View style={styles.connectedActions}>
+            <Button disabled={loggingOut || refreshingStatus} style={[styles.actionChip, { borderColor: theme['q-outline'] }]} onPress={() => { void refreshCurrentStatus() }}>
+              {refreshingStatus ? <ActivityIndicator size="small" color={theme['q-accent']} /> : <Text size={13}>{t('list_retry')}</Text>}
+            </Button>
+            <Button disabled={loggingOut || refreshingStatus} style={[styles.actionChip, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]} onPress={() => { void reconnect() }}>
+              <Text size={13} color={theme['q-accent-text']}>{t('account_lists_relogin')}</Text>
+            </Button>
+          </View>
+        </View>
       ) : (
         <>
           {provider == 'tx' ? (
@@ -463,6 +505,16 @@ export default ({ componentId, initialProvider = 'tx' }: { componentId: string, 
             </View>
           ) : null}
 
+          {provider == 'kw' && currentProfile?.issue ? (
+            <View style={styles.kuwoNotice}>
+              <Text accessibilityLiveRegion="polite" size={12} style={{ flex: 1 }} color={theme['q-text-secondary']}>
+                {t(currentProfile.issue == 'expired' ? 'account_lists_login_expired' : 'music_account_verify_unavailable')}
+              </Text>
+              <Button disabled={loggingOut} onPress={() => { void reconnect() }} style={styles.kuwoRetry}>
+                <Text size={12} color={theme['q-accent-text']}>{t('account_lists_relogin')}</Text>
+              </Button>
+            </View>
+          ) : null}
           {provider == 'tx' && qqLoginMethod == 'wechat' ? (
             <AccountTransfer onConnected={onTransferred} />
           ) : provider == 'tx' && qqLoginMethod == 'cookie' ? (
@@ -494,20 +546,21 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', height: 54, paddingHorizontal: 8 },
   heading: { flex: 1, textAlign: 'center', fontWeight: '700' },
   backBtn: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
+  accountStatus: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 16 },
+  kuwoNotice: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 14, gap: 6 },
+  kuwoRetry: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 6 },
   providerGrid: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
     paddingTop: 4,
     paddingBottom: 10,
-    gap: 6,
+    gap: 4,
   },
   providerCard: {
-    width: '31%',
-    flexGrow: 1,
+    flex: 1,
     minWidth: 0,
     paddingVertical: 10,
-    paddingHorizontal: 6,
+    paddingHorizontal: 3,
     borderRadius: 15,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -515,6 +568,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   statusRow: {
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,

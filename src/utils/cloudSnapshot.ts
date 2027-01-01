@@ -76,6 +76,8 @@ export const portableSettings = (input: Record<string, unknown>, defaults: Recor
   return result
 }
 
+export const kuwoAccountFields = ['userid', 'uid', 'uname3', 'username', 'nickName', 'pic3', 'pic', 'sid', 't3', 't3kwid', 'websid', 'logintype']
+
 export const parseSnapshotAccounts = (value: unknown): NonNullable<CloudSnapshot['accounts']> => {
   if (!record(value)) return fail()
   const result: NonNullable<CloudSnapshot['accounts']> = {}
@@ -83,7 +85,7 @@ export const parseSnapshotAccounts = (value: unknown): NonNullable<CloudSnapshot
     tx: ['qqmusic_key', 'musickey', 'qqmusic_uin', 'musicid', 'login_type', 'wxuin', 'uin'],
     wy: ['MUSIC_U', '__csrf'],
     kg: ['userId', 'token', 'mid', 'nickname', 'avatar'],
-    kw: ['userid', 'uid', 'uname3', 'username', 'nickName', 'pic3', 'pic', 'sid', 't3', 't3kwid', 'websid', 'logintype'],
+    kw: kuwoAccountFields,
   }
   for (const [provider, fields] of Object.entries(value)) {
     if (!Object.prototype.hasOwnProperty.call(allowed, provider) || !record(fields)) return fail()
@@ -96,10 +98,19 @@ export const parseSnapshotAccounts = (value: unknown): NonNullable<CloudSnapshot
     if (provider == 'tx' && (!/^[1-9]\d*$/.test(data.qqmusic_uin) || !data.qqmusic_key || !['1', '2'].includes(data.login_type))) return fail()
     if (provider == 'wy' && !data.MUSIC_U) return fail()
     if (provider == 'kg' && (!/^[1-9]\d*$/.test(data.userId) || !data.token || !/^[a-f0-9]{32}$/i.test(data.mid))) return fail()
-    if (provider == 'kw' && (!/^[1-9]\d{2,19}$/.test(data.userid ?? data.uid ?? '') || !['t3', 'sid', 'websid', 't3kwid'].some(key => Boolean(data[key])))) return fail()
+    if (provider == 'kw' && (!/^[1-9]\d{2,19}$/.test(data.userid ?? data.uid ?? '') || (data.uid && data.userid && data.uid != data.userid) ||
+      ![data.t3, data.sid, data.websid].some(value => value && value != '0'))) return fail()
     result[provider as SnapshotProvider] = data
   }
   return result
+}
+
+// 旧版 v1 会拒绝 accounts 中不认识的平台，但可以安全忽略顶层扩展。
+export const serializeCloudSnapshot = (snapshot: CloudSnapshot) => {
+  if (!snapshot.settings && !snapshot.sources && snapshot.accounts && !Object.keys(snapshot.accounts).length) throw new Error('没有可备份的音乐账号，请先登录')
+  if (!snapshot.accounts?.kw) return JSON.stringify(snapshot)
+  const { kw, ...accounts } = snapshot.accounts
+  return JSON.stringify({ ...snapshot, accounts, kuwoAccount: kw })
 }
 
 export const parseCloudSnapshot = (raw: string): CloudSnapshot => {
@@ -126,6 +137,10 @@ export const parseCloudSnapshot = (raw: string): CloudSnapshot => {
     result.sourceSelection = { primary: selection.primary as string, backups: selection.backups as string[] }
   }
   if (data.accounts !== undefined) result.accounts = parseSnapshotAccounts(data.accounts)
+  if (data.kuwoAccount !== undefined) {
+    if (result.accounts?.kw) return fail()
+    result.accounts = { ...result.accounts, ...parseSnapshotAccounts({ kw: data.kuwoAccount }) }
+  }
   if (!result.settings && !result.sources && !result.accounts) return fail()
   return result
 }

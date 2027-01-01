@@ -14,9 +14,8 @@ const plain = value => JSON.parse(JSON.stringify(value))
 const base = () => ({ format: 'qmusic-config', version: 1, platform: 'desktop', createdAt: 1793600000000, settings: { 'player.playQuality': 'flac' } })
 const script = name => `/*\n * @name ${name}\n */\nconsole.log('test');`
 
-test('两端使用同一协议源码，格式版本、超限和路径穿越均被拒绝', () => {
-  const other = path.join(root, mobile ? '../lx-music-desktop/src/common/utils/cloudSnapshot.ts' : '../q-music-mobile-v0323/src/utils/cloudSnapshot.ts')
-  if (fs.existsSync(other)) assert.equal(fs.readFileSync(file, 'utf8'), fs.readFileSync(other, 'utf8'))
+test('兼容两端的 v1 备份，格式版本、超限和路径穿越均被拒绝', () => {
+  assert.equal(parseCloudSnapshot(JSON.stringify({ ...base(), platform: 'android' })).platform, 'android')
   assert.equal(parseCloudSnapshot(JSON.stringify(base())).platform, 'desktop')
   for (const value of [{ ...base(), version: 2 }, { ...base(), createdAt: -1 }, { ...base(), platform: 'unknown' }, { ...base(), settings: [] }]) assert.throws(() => parseCloudSnapshot(JSON.stringify(value)))
   assert.throws(() => parseCloudSnapshot('x'.repeat(8 * 1024 * 1024 + 1)))
@@ -24,6 +23,28 @@ test('两端使用同一协议源码，格式版本、超限和路径穿越均�
   assert.equal(snapshotKey('/music/', id), `music/qmusic-cloud/config/v1/${id}`)
   assert.equal(snapshotFileId(snapshotKey('music', id)), id)
   for (const id of ['../secret', '/secret', 'meta.qmc', '1793600000000-0123456789abcdef.qmc/evil']) assert.throws(() => snapshotKey('', id))
+})
+
+test('酷我使用可忽略的 v1 扩展，往返保留其他账号，预览不暴露凭证', () => {
+  const kw = { userid: '123', sid: 'private-session', t3kwid: 'device' }
+  const wy = { MUSIC_U: 'other-session' }
+  for (const accounts of [{ kw }, { wy, kw }]) {
+    const data = { ...base(), platform: mobile ? 'desktop' : 'android', accounts }
+    const raw = context.exports.serializeCloudSnapshot(data)
+    const wire = JSON.parse(raw)
+    assert.deepEqual(wire.accounts, accounts.wy ? { wy } : {})
+    assert.deepEqual(wire.kuwoAccount, kw)
+    assert.deepEqual(plain(parseCloudSnapshot(raw).accounts), accounts)
+    assert.deepEqual(plain(parseCloudSnapshot(JSON.stringify(data)).accounts), accounts)
+    const summary = snapshotSummary(parseCloudSnapshot(raw), {})
+    assert.ok(summary.accounts.includes('kw'))
+    assert.doesNotMatch(JSON.stringify(summary), /session|device/)
+    assert.throws(() => parseCloudSnapshot(JSON.stringify({ ...data, kuwoAccount: kw })))
+  }
+  assert.throws(() => context.exports.serializeCloudSnapshot({ ...base(), settings: undefined, accounts: {} }), /没有可备份/)
+  for (const kuwoAccount of [{ userid: '123', t3kwid: 'device' }, { userid: '123', t3: '0' }, { ...kw, uid: '456' }, { ...kw, other: 'unknown' }, { ...kw, sid: 'invalid; cookie' }]) {
+    assert.throws(() => parseCloudSnapshot(JSON.stringify({ ...base(), kuwoAccount })))
+  }
 })
 
 test('跨设备只恢复兼容偏好，路径、权限、音源 ID、网络凭证和非法值均不混入设置', () => {

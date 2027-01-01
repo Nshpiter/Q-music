@@ -6,14 +6,23 @@ import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { pushMusicAccountScreen } from '@/navigation/navigation'
 import commonState from '@/store/common/state'
+import AccountLogos from '../AccountLogos'
 
 export default ({ embedded = false, showTopBorder = false }: { embedded?: boolean, showTopBorder?: boolean }) => {
   const theme = useTheme()
   const t = useI18n()
+  const accessibilityLabel = `${t('setting_accounts_entry')}，${t('setting_accounts_summary')}`
+  const label = (
+    <View style={styles.label}>
+      <Text size={14} style={styles.titleText} color={theme['q-text-primary']} numberOfLines={1}>{t('setting_accounts_entry')}</Text>
+      <AccountLogos />
+    </View>
+  )
   if (embedded) {
     return (
       <Button
         pressScale={0.985}
+        accessibilityLabel={accessibilityLabel}
         style={styles.embeddedRow}
         onPress={() => {
           if (commonState.componentIds.home) pushMusicAccountScreen(commonState.componentIds.home)
@@ -23,25 +32,19 @@ export default ({ embedded = false, showTopBorder = false }: { embedded?: boolea
           <Icon accessible={false} name="user" rawSize={18} color={theme['q-accent-text']} />
         </View>
         <View style={[styles.embeddedContent, showTopBorder && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme['q-outline'] }]}>
-          <View style={styles.label}>
-            <Text size={14} style={styles.titleText} color={theme['q-text-primary']} numberOfLines={1}>{t('setting_accounts_entry')}</Text>
-            <Text size={11.5} color={theme['q-text-secondary']} numberOfLines={1}>{t('setting_accounts_summary')}</Text>
-          </View>
+          {label}
           <Icon accessible={false} name="chevron-right" rawSize={16} color={theme['q-text-secondary']} />
         </View>
       </Button>
     )
   }
-  return <Button pressScale={0.985} style={[styles.account, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]} onPress={() => {
+  return <Button pressScale={0.985} accessibilityLabel={accessibilityLabel} style={[styles.account, { backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'] }]} onPress={() => {
     if (commonState.componentIds.home) pushMusicAccountScreen(commonState.componentIds.home)
   }}>
     <View style={[styles.iconBadge, { backgroundColor: theme['q-surface-tint'] }]}>
       <Icon accessible={false} name="user" rawSize={18} color={theme['q-accent-text']} />
     </View>
-    <View style={styles.label}>
-      <Text size={14} style={styles.titleText} color={theme['q-text-primary']} numberOfLines={1}>{t('setting_accounts_entry')}</Text>
-      <Text size={11.5} color={theme['q-text-secondary']} numberOfLines={1}>{t('setting_accounts_summary')}</Text>
-    </View>
+    {label}
     <Icon accessible={false} name="chevron-right" rawSize={16} color={theme['q-text-secondary']} />
   </Button>
 }

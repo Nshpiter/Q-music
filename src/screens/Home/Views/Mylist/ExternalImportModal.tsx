@@ -10,6 +10,7 @@ import listState from '@/store/list/state'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle, toast } from '@/utils/tools'
 import SourceLogo from '@/components/SourceLogo'
+import { ACCOUNT_PROVIDERS } from '../AccountLogos'
 import Button from '@/components/common/Button'
 import { Q_UI } from '@/theme/ui'
 import {
@@ -25,13 +26,6 @@ export interface ExternalImportModalType {
   show: (currentListId: string, provider?: ExternalImportSource) => void
 }
 
-const SOURCE_OPTIONS: Array<{ id: ExternalImportSource, name: string }> = [
-  { id: 'bi', name: '哔哩哔哩' },
-  { id: 'tx', name: 'QQ音乐' },
-  { id: 'wy', name: '网易云' },
-  { id: 'kg', name: '酷狗' },
-  { id: 'kw', name: '酷我' },
-]
 
 const ERROR_MESSAGE_KEYS: Partial<Record<ExternalImportError['code'], keyof Message>> = {
   invalid_link: 'playlist_import_modal__error_invalid_link',
@@ -215,16 +209,17 @@ export default forwardRef<ExternalImportModalType>((props, ref) => {
           {t('playlist_import_modal__source')}
         </Text>
         <View style={styles.sourceRow}>
-          {SOURCE_OPTIONS.map(item => {
-            const active = source == item.id
+          {ACCOUNT_PROVIDERS.map(id => {
+            const active = source == id
+            const name = t(`playlist_group_${id}`)
             return (
               <Button
-                key={item.id}
+                key={id}
                 disabled={isLoading}
                 accessibilityRole="tab"
-                accessibilityLabel={item.name}
+                accessibilityLabel={t(`source_real_${id}`)}
                 accessibilityState={{ selected: active, disabled: isLoading }}
-                onPress={() => { handleSourceChange(item.id) }}
+                onPress={() => { handleSourceChange(id) }}
                 style={[
                   styles.sourceButton,
                   {
@@ -233,13 +228,15 @@ export default forwardRef<ExternalImportModalType>((props, ref) => {
                   },
                 ]}
               >
-                <SourceLogo source={item.id} size={25} />
+                <SourceLogo source={id} size={24} />
                 <Text
                   size={12}
+                  style={{ maxWidth: '100%' }}
                   color={active ? theme['q-accent-text'] : theme['q-text-secondary']}
                   numberOfLines={1}
+                  adjustsFontSizeToFit
                 >
-                  {item.name}
+                  {name}
                 </Text>
               </Button>
             )
@@ -407,21 +404,19 @@ const styles = createStyle({
   },
   sourceRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
+    gap: 5,
   },
   sourceButton: {
-    gap: 8,
-    flexDirection: 'row',
+    gap: 5,
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    width: '48%',
-    flexGrow: 1,
-    minHeight: Q_UI.touchSize,
-    height: Q_UI.touchSize,
+    minWidth: 0,
+    minHeight: 64,
+    paddingVertical: 7,
     borderRadius: 11,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 8,
+    paddingHorizontal: 2,
     overflow: 'hidden',
   },
   targetList: {

@@ -1,6 +1,6 @@
 import { View } from 'react-native'
 import Text from '@/components/common/Text'
-import SourceLogo from '@/components/SourceLogo'
+import AccountLogos from '../../AccountLogos'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle } from '@/utils/tools'
@@ -34,11 +34,7 @@ export default () => {
           if (commonState.componentIds.home) pushMusicAccountScreen(commonState.componentIds.home)
         }}
       >
-        <View style={styles.accountLogos}>
-          <SourceLogo source="tx" size={24} />
-          <SourceLogo source="wy" size={24} />
-          <SourceLogo source="kg" size={24} />
-        </View>
+        <AccountLogos />
         <Text size={13} style={styles.copy} color={theme['q-accent-text']}>{t('setting_music_account_title')}</Text>
         <Icon accessible={false} name="chevron-right" rawSize={18} color={theme['q-accent-text']} />
       </Button>
@@ -48,7 +44,6 @@ export default () => {
 
 const styles = createStyle({
   accountAction: { minHeight: 56, paddingHorizontal: 12, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  accountLogos: { flexDirection: 'row', gap: 4 },
   container: {
     marginBottom: 12,
     paddingVertical: 15,

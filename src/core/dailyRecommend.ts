@@ -69,15 +69,19 @@ const getPreferenceKeywords = (loved: LX.Music.MusicInfo[]) => {
     .map(([keyword]) => keyword)
 }
 
-export const getDailyRecommend = async(requestedSource: LX.OnlineSource | 'all', force = false) => {
+export const getDailyRecommend = async(requestedSource: LX.OnlineSource | 'all', force = false, signal?: AbortSignal) => {
+  const checkActive = () => { if (signal?.aborted) throw new Error('cancelled') }
+  checkActive()
   const loved = await getListMusics(LIST_IDS.LOVE)
+  checkActive()
   const source = pickSource(requestedSource, loved)
   if (force) refreshIndex++
-  const cacheKey = `${getDayKey()}__${source}__${refreshIndex}`
+  const cacheKey = `${getDayKey()}__${requestedSource}__${source}__${refreshIndex}`
   const cached = cache.get(cacheKey)
   if (cached) return cached
 
-  const sourceOrder = [source, ...supportedSources.filter(item => item != source)]
+  // 酷我是主动选择的本地曲库；其余平台登录失效后的混合兜底沿用原策略。
+  const sourceOrder = requestedSource == 'kw' ? [source] : [source, ...supportedSources.filter(item => item != source)]
   const preferenceKeywords = getPreferenceKeywords(loved)
   const lovedIds = new Set(loved.map(item => item.id))
   const candidateIds = new Set<string>()
@@ -88,12 +92,14 @@ export const getDailyRecommend = async(requestedSource: LX.OnlineSource | 'all',
     const sdk = musicSdk[currentSource]
     if (!sdk?.musicSearch) continue
     const hotKeywords = await getHotSearchList(currentSource).catch(() => [])
+    checkActive()
     const keywords = [...new Set([...preferenceKeywords, ...hotKeywords, ...fallbackKeywords])].slice(0, 6)
     const results = await Promise.all(keywords.map(async keyword => {
       return (sdk.musicSearch.search(keyword, 1, SEARCH_LIMIT) as Promise<SearchResult>)
         .then(data => data.list)
         .catch(() => [])
     }))
+    checkActive()
     for (const rawItem of results.flat()) {
       const item = toNewMusicInfo(rawItem) as LX.Music.MusicInfoOnline
       const nameKey = `${item.name.trim().toLowerCase()}__${item.singer.trim().toLowerCase()}`
@@ -105,7 +111,7 @@ export const getDailyRecommend = async(requestedSource: LX.OnlineSource | 'all',
     if (candidates.length >= DAILY_COUNT * 2) break
   }
 
-  const fallback = loved.filter((item): item is LX.Music.MusicInfoOnline => item.source != 'local')
+  const fallback = loved.filter((item): item is LX.Music.MusicInfoOnline => item.source != 'local' && (requestedSource != 'kw' || item.source == 'kw'))
   const daily = shuffle(candidates.length >= DAILY_COUNT ? candidates : [...candidates, ...fallback], cacheKey).slice(0, DAILY_COUNT)
   cache.set(cacheKey, daily)
   return daily

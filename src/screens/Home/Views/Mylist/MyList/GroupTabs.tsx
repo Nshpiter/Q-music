@@ -3,16 +3,17 @@ import Button from '@/components/common/Button'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import SourceLogo, { SOURCE_LOGOS } from '@/components/SourceLogo'
+import { useHorizontalCarouselProps } from '@/core/homePagerLock'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 
 // 平台名用短名，保证所有分组在一行内不换行。
-const SHORT_LABEL_KEYS: Record<string, 'playlist_group_tx' | 'playlist_group_wy' | 'playlist_group_kg' | 'playlist_group_bi' | 'source_real_kw'> = {
+const SHORT_LABEL_KEYS: Record<string, 'playlist_group_tx' | 'playlist_group_wy' | 'playlist_group_kg' | 'playlist_group_bi' | 'playlist_group_kw'> = {
   tx: 'playlist_group_tx',
   wy: 'playlist_group_wy',
   kg: 'playlist_group_kg',
   bi: 'playlist_group_bi',
-  kw: 'source_real_kw',
+  kw: 'playlist_group_kw',
 }
 // “全部”放在最前，展示所有歌单不做分组过滤。
 /** 平台分组短名（QQ、网易云…），歌单分组栏与同步弹窗共用。 */
@@ -68,9 +69,10 @@ export default ({ groups, active, onChange, onAdd }: GroupTabsProps) => {
   const theme = useTheme()
   const t = useI18n()
   const all = [...PERSONAL_GROUPS, ...groups]
+  const carousel = useHorizontalCarouselProps()
   return (
     <View style={styles.row}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.scroll} contentContainerStyle={styles.chips}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.scroll} contentContainerStyle={styles.chips} {...carousel}>
         {all.map(group => <GroupChip key={group} group={group} selected={active == group} onPress={() => { onChange(group) }} />)}
       </ScrollView>
       <Button

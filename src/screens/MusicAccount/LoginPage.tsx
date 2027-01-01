@@ -8,37 +8,13 @@ import { Icon } from '@/components/common/Icon'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
 import type { MusicAccountProvider } from '@/core/musicAccount'
-import { getLoginAppUrl, getQQCallbackUrl, isKuwoCallbackUrl, isQQCallback, LOGIN_URLS, normalizeLoginNavigation, normalizeKuwoQQAuthUrl } from '@/core/musicAccount/login'
+import { getLoginAppUrl, getQQCallbackUrl, isKuwoCallbackUrl, isKuwoLoginOrigin, isKuwoLoginPage, isQQCallback, KUWO_HOME, LOGIN_URLS, normalizeLoginNavigation, normalizeKuwoQQAuthUrl } from '@/core/musicAccount/login'
+import { KW_LOGIN_SCRIPT } from '@/core/musicAccount/kuwoLoginPage'
 import { isQQLoginPage, QQ_AUTH_BRIDGE, QQ_RESUME_AUTH, QQ_START_AUTH, QQ_STOP_AUTH } from '@/core/musicAccount/qqAuthorization'
 import { isQQDailyOrigin, QQ_DAILY_BRIDGE, QQ_DAILY_USER_AGENT } from '@/core/musicAccount/dailyAuthorization'
 import { isWechatLoginPage, getWechatAppUrl, getWechatQrScript } from '@/core/musicAccount/wechatAuthorization'
 
 const DESKTOP_LOGIN_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-const KW_LOGIN_SCRIPT = `(function(){
-  var s=document.createElement('style');
-  s.textContent='html,body{min-width:0!important;overflow-x:hidden!important}.reg_login{position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important}.reg_login .inner{position:fixed!important;left:50vw!important;top:50vh!important;right:auto!important;bottom:auto!important;margin:0!important;transform:translate(-50%,-50%) scale(.88)!important}';
-  document.head.appendChild(s);
-  if (window.__qmusicKwAutoLogin) return;
-  window.__qmusicKwAutoLogin = true;
-  if (!/[?&]login=open(?:&|$)/.test(window.location.search)) return;
-  var tries=0;
-  var timer=setInterval(function(){
-    var modal=document.querySelector('.reg_login');
-    if (modal) {
-      var check=modal.querySelector('#check1');
-      if (check) {
-        if (!check.checked) check.click();
-        clearInterval(timer);
-        return;
-      }
-    } else {
-      var button=document.querySelector('.reg_text');
-      if (button) button.click();
-    }
-    if (++tries >= 24) clearInterval(timer);
-  }, 250);
-})(); true;`
-
 
 // 独立挂载每个平台，避免切换账号页时遗留网页历史、加载状态或回跳计时器。
 const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[provider], onDailyKey, onVerifyNow }: {
@@ -58,6 +34,9 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
   const [reloadKey, setReloadKey] = useState(0)
   const [authorization, setAuthorization] = useState<'idle' | 'pending' | 'expired' | 'unavailable'>('idle')
   const [verifying, setVerifying] = useState(false)
+  const [kuwoOriginal, setKuwoOriginal] = useState(false)
+  const kuwoAuth = useRef<'idle' | 'requested' | 'started' | 'callback'>('idle')
+  const kuwoCallbackTimer = useRef<ReturnType<typeof setTimeout>>()
   const webview = useRef<WebView<WebViewProps>>(null)
   const active = useRef(true)
   const awaitingQQ = useRef(false)
@@ -132,7 +111,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
     const link = Linking.addEventListener('url', event => {
       if (!awaitingQQ.current || !isQQCallback(event.url)) return
       // QQ 音乐只恢复自己发起的会话，不加载外部回调携带的票据。
-      const target = provider == 'tx' ? null : getQQCallbackUrl(event.url, provider)
+      const target = provider == 'wy' ? getQQCallbackUrl(event.url, provider) : null
       if (target) { setUrl(target); setFailed(false); setAppError(false) } else webview.current?.injectJavaScript(QQ_RESUME_AUTH)
       refreshConnection()
     })
@@ -142,6 +121,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
       appState.remove()
       link.remove()
       clearTimeout(timer.current)
+      clearTimeout(kuwoCallbackTimer.current)
       clearTimeout(qrTimer.current)
       exportingQR.current = false
     }
@@ -149,6 +129,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
 
   useEffect(() => {
     if (connected) {
+      clearTimeout(kuwoCallbackTimer.current)
       awaitingQQ.current = false
       setAuthorization('idle')
       webview.current?.injectJavaScript(QQ_STOP_AUTH)
@@ -166,13 +147,15 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
     if (authorization != 'pending') return
     const timeout = setTimeout(() => {
       awaitingQQ.current = false
+      kuwoAuth.current = 'idle'
       setAuthorization('expired')
       webview.current?.injectJavaScript(QQ_STOP_AUTH)
     }, 120_000)
     return () => { clearTimeout(timeout) }
   }, [authorization, onConnected])
 
-  const openApp = (target: string) => {
+  const openApp = (target: string, origin = pageUrl.current) => {
+    if (provider == 'kw' && !isQQLoginPage(origin)) return
     const wechatUrl = wechatLogin ? getWechatAppUrl(target, pageUrl.current) : null
     if (wechatUrl) {
       setLoading(false)
@@ -184,7 +167,7 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
     const appUrl = getLoginAppUrl(target, provider)
     if (!appUrl) return
     if (supportsQQ && /^wtloginmqq:/i.test(appUrl) && !/[?&]qrcode=/.test(appUrl)) {
-      // 两个平台共用 QQ 官方二维码会话，避免 QQ 确认后跳到浏览器而丢失网易登录态。
+      // 共用 QQ 官方二维码会话，避免确认后跳到外部浏览器。
       webview.current?.injectJavaScript(QQ_START_AUTH)
       return
     }
@@ -203,21 +186,40 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
     })
   }
 
-  const retry = () => {
+  const webTarget = (target: string) => {
+    const normalized = normalizeLoginNavigation(target, provider)
+    if (provider != 'kw') return normalized
+    if (!isKuwoLoginOrigin(normalized)) return null
+    if (!kuwoOriginal && kuwoAuth.current == 'idle') {
+      const mobile = normalizeKuwoQQAuthUrl(normalized)
+      if (mobile) {
+        kuwoAuth.current = 'requested'
+        return mobile
+      }
+    }
+    return normalized
+  }
+
+  const restart = (original: boolean) => {
+    clearTimeout(kuwoCallbackTimer.current)
+    kuwoAuth.current = 'idle'
+    setKuwoOriginal(original)
+    const entry = original ? KUWO_HOME : initialUrl
     invalidateWechatQR()
     clearTimeout(qrTimer.current)
     exportingQR.current = false
     setWechatBusy(false)
     setWechatNotice('')
-    pageUrl.current = initialUrl
+    pageUrl.current = entry
     awaitingQQ.current = false
     lastLaunch.current = 0
     setFailed(false)
     setAppError(false)
     setAuthorization('idle')
-    setUrl(initialUrl)
+    setUrl(entry)
     setReloadKey(key => key + 1)
   }
+  const retry = () => { restart(kuwoOriginal) }
 
   return <View style={styles.loginPage}>
     {wechatLogin ? <View style={[styles.wechatActions, { backgroundColor: theme['q-surface-raised'] }]}>
@@ -249,35 +251,23 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
             refreshConnection()
             return false
           }
-          if (provider == 'kw') {
-            const mobileAuthUrl = normalizeKuwoQQAuthUrl(request.url)
-            if (mobileAuthUrl) {
-              setUrl(mobileAuthUrl)
-              setFailed(false)
-              setAppError(false)
-              return false
-            }
+          if (request.url == 'about:blank') return true
+          if (/^https?:/i.test(request.url)) {
+            const target = webTarget(request.url)
+            if (target === request.url) return true
+            if (target) { setUrl(target); setFailed(false); setAppError(false) }
+            return false
           }
-          const normalized = normalizeLoginNavigation(request.url, provider)
-          if (normalized != request.url) { setUrl(normalized); setFailed(false); return false }
-          if (/^https?:/i.test(request.url) || request.url == 'about:blank') return true
           openApp(request.url)
           return false
         }}
         onOpenWindow={event => {
           const target = event.nativeEvent.targetUrl
-          if (provider == 'kw') {
-            const mobileAuthUrl = normalizeKuwoQQAuthUrl(target)
-            if (mobileAuthUrl) {
-              setUrl(mobileAuthUrl)
-              setFailed(false)
-              setAppError(false)
-              return
-            }
-          }
           // 授权和 Cookie 留在同一个 WebView 中，避免跳到外部浏览器丢失登录态。
-          if (/^https?:\/\//i.test(target)) setUrl(normalizeLoginNavigation(target, provider))
-          else openApp(target)
+          if (/^https?:\/\//i.test(target)) {
+            const next = webTarget(target)
+            if (next) { setUrl(next); setFailed(false); setAppError(false) }
+          } else openApp(target)
         }}
         setSupportMultipleWindows
         onMessage={event => {
@@ -304,30 +294,48 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
           if (!supportsQQ || !isQQLoginPage(event.nativeEvent.url)) return
           try {
             const message = JSON.parse(event.nativeEvent.data) as { type?: string, url?: string }
-            if (message.type == 'qq-open' && typeof message.url == 'string' && /^wtloginmqq:\/\/ptlogin\/qlogin\?qrcode=/.test(message.url)) openApp(message.url)
+            if (message.type == 'qq-open' && typeof message.url == 'string' && /^wtloginmqq:\/\/ptlogin\/qlogin\?qrcode=/.test(message.url)) openApp(message.url, event.nativeEvent.url)
             else if (message.type == 'qq-pending') { setAppError(false); setAuthorization('pending') } else if (message.type == 'qq-expired' || message.type == 'qq-unavailable') {
               awaitingQQ.current = false
+              kuwoAuth.current = 'idle'
               setAuthorization(message.type == 'qq-expired' ? 'expired' : 'unavailable')
             }
           } catch {}
         }}
-        onLoadStart={() => { setLoading(true) }}
+        onLoadStart={() => { clearTimeout(kuwoCallbackTimer.current); setLoading(true) }}
         onNavigationStateChange={state => { pageUrl.current = state.url }}
         onLoadEnd={event => {
-          const loadedUrl = event.nativeEvent.url
-          if (provider == 'kw' && isKuwoCallbackUrl(loadedUrl)) {
-            pageUrl.current = LOGIN_URLS.kw
-            setLoading(false)
-            setFailed(false)
-            setUrl('https://www.kuwo.cn/')
-            refreshConnection()
-            return
-          }
-          if (supportsQQ) webview.current?.injectJavaScript(QQ_AUTH_BRIDGE)
+          const loadedUrl = event?.nativeEvent.url ?? pageUrl.current
+          if (supportsQQ && provider != 'kw') webview.current?.injectJavaScript(QQ_AUTH_BRIDGE)
           if (onDailyKey) webview.current?.injectJavaScript(QQ_DAILY_BRIDGE)
           if (provider == 'kw') {
-            webview.current?.injectJavaScript(KW_LOGIN_SCRIPT)
-            if (isQQLoginPage(loadedUrl)) webview.current?.injectJavaScript(QQ_START_AUTH)
+            clearTimeout(kuwoCallbackTimer.current)
+            if (isQQLoginPage(loadedUrl)) {
+              // 只在用户从酷我发起的本轮 QQ 授权中启动一次，二跳和前台恢复沿用原会话。
+              if (kuwoAuth.current == 'requested') {
+                kuwoAuth.current = 'started'
+                webview.current?.injectJavaScript(QQ_START_AUTH)
+              } else webview.current?.injectJavaScript(QQ_AUTH_BRIDGE)
+            } else if (isKuwoLoginPage(loadedUrl)) {
+              const returning = kuwoAuth.current == 'callback'
+              kuwoAuth.current = 'idle'
+              awaitingQQ.current = false
+              setAuthorization('idle')
+              if (!kuwoOriginal && !returning) webview.current?.injectJavaScript(KW_LOGIN_SCRIPT)
+            } else if (isKuwoCallbackUrl(loadedUrl)) {
+              kuwoAuth.current = 'callback'
+              awaitingQQ.current = false
+              setFailed(false)
+              setAppError(false)
+              setAuthorization('idle')
+              // 新窗口已合入当前 WebView，官方回调可能没有 opener。等网页写入登录态，
+              // 只有仍停在回调页时才回官网；不主动中断后续重定向。
+              if (!/[?&]error(?:_description)?=/i.test(loadedUrl)) {
+                kuwoCallbackTimer.current = setTimeout(() => {
+                  if (active.current && pageUrl.current === loadedUrl) setUrl(KUWO_HOME)
+                }, 2500)
+              }
+            }
           }
           setLoading(false)
           refreshConnection()
@@ -367,6 +375,14 @@ const LoginPage = ({ provider, connected, onConnected, initialUrl = LOGIN_URLS[p
               {verifying ? '正在验证登录状态…' : '我已登录，立即验证'}
             </Text>
           </Button>
+          {provider == 'kw' ? (
+            <Button
+              onPress={() => { restart(!kuwoOriginal) }}
+              style={[styles.kuwoPageMode, { borderColor: theme['q-outline'], backgroundColor: theme['q-surface-raised'] }]}
+            >
+              <Text size={12.5} color={theme['q-accent-text']}>{kuwoOriginal ? '适配页面' : '官网原页'}</Text>
+            </Button>
+          ) : null}
           <Button
             onPress={retry}
             accessibilityLabel={t('list_retry')}
@@ -405,6 +421,7 @@ const styles = StyleSheet.create({
   footer: { paddingHorizontal: 14, paddingTop: 8, paddingBottom: 10, gap: 6 },
   verifyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   verifyBtn: { flex: 1, minHeight: 38, borderRadius: 19, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 14 },
+  kuwoPageMode: { minHeight: 38, paddingHorizontal: 10, borderRadius: 19, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   refreshPill: { width: 38, height: 38, borderRadius: 19, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   footerTipRow: { flexDirection: 'row', alignItems: 'center' },
   tip: { flex: 1, lineHeight: 16 },

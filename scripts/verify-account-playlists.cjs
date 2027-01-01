@@ -7,6 +7,7 @@ const crypto = require('node:crypto')
 const ts = require('typescript')
 const root = path.join(__dirname, '../src')
 function load(file, dependencies, globals = {}) {
+  if (file == 'core/musicAccount/playlists.ts') dependencies['./kuwo'] ??= {}
   if (file == 'core/musicAccount/playlists.ts') dependencies['@/utils/qqAccountCatalog'] = load('utils/qqAccountCatalog.ts', {})
   if (file == 'core/musicAccount/playlists.ts') dependencies['@/utils/qqPlaylistTarget'] = load('utils/qqPlaylistTarget.ts', {})
   if (file == 'core/musicAccount/cookies.ts') {
@@ -75,7 +76,6 @@ const api = load('core/musicAccount/playlists.ts', {
   './requests': requests,
   './cookies': cookies,
   './bilibili': { assertBilibiliSession: async() => {}, requireBilibiliSession: async() => null, saveBilibiliSession: async s => s },
-  './kuwo': { fetchKuwoUserPlaylists: async() => [], getKuwoLoginInfo: () => null, getKuwoPlaylistTracks: async() => [] },
   '@/utils/musicSdk/bi': { bilibiliClient: {} },
   '@/utils/musicSdk/tx/songList': qq,
   '@/utils/musicSdk/wy/songList': wy,

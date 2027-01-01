@@ -24,6 +24,9 @@ public class MusicCredentialModule extends ReactContextBaseJavaModule {
   private final AtomicFile storage;
   private static final String KUGOU_ALIAS = "qmusic.kugou.account.v1";
   private final AtomicFile kugouStorage;
+  private static final String KUWO_ALIAS = "qmusic.kuwo.account.v1";
+  private final AtomicFile kuwoStorage;
+  private final KuwoPlaylistRequest kuwo = new KuwoPlaylistRequest();
   private static final String QQ_ACCOUNT_ALIAS = "qmusic.qq.account.v1";
   private final AtomicFile qqAccountStorage;
   private static final String BILIBILI_ALIAS = "qmusic.bilibili.account.v1";
@@ -33,6 +36,7 @@ public class MusicCredentialModule extends ReactContextBaseJavaModule {
     super(context);
     storage = new AtomicFile(new File(context.getNoBackupFilesDir(), "qq-daily.enc"));
     kugouStorage = new AtomicFile(new File(context.getNoBackupFilesDir(), "kugou-account.enc"));
+    kuwoStorage = new AtomicFile(new File(context.getNoBackupFilesDir(), "kuwo-account.enc"));
     qqAccountStorage = new AtomicFile(new File(context.getNoBackupFilesDir(), "qq-account.enc"));
     bilibiliStorage = new AtomicFile(new File(context.getNoBackupFilesDir(), "bilibili-account.enc"));
   }
@@ -151,6 +155,53 @@ public class MusicCredentialModule extends ReactContextBaseJavaModule {
   @ReactMethod public synchronized void clearQQDailyKey(Promise promise) {
     storage.delete();
     if (storage.getBaseFile().exists()) promise.reject("credential_storage", "Unable to clear recommendation credentials");
+    else promise.resolve(null);
+  }
+
+  @ReactMethod public void getKuwoPlaylistPage(String requestId, String url, String cookie, Promise promise) {
+    kuwo.fetch(requestId, url, cookie, promise);
+  }
+
+  @ReactMethod public void cancelKuwoPlaylistPage(String requestId) {
+    kuwo.cancel(requestId);
+  }
+
+  private static boolean isKuwoAccount(JSONObject data) {
+    if (data == null) return false;
+    Object uid = data.has("userid") ? data.opt("userid") : data.opt("uid");
+    if (!(uid instanceof String) || !uid.toString().matches("[1-9][0-9]{2,19}")
+        || (data.has("uid") && !uid.equals(data.opt("uid")))) return false;
+    for (String name : new String[] {"t3", "sid", "websid"}) {
+      Object value = data.opt(name);
+      if (value instanceof String && !value.equals("0") && value.toString().matches("[!-:<-~]{1,4096}")) return true;
+    }
+    return false;
+  }
+
+  @ReactMethod public synchronized void getKuwoAccount(Promise promise) {
+    try {
+      JSONObject data = readProtected(kuwoStorage, KUWO_ALIAS);
+      promise.resolve(isKuwoAccount(data) ? data.toString() : null);
+    } catch (Exception error) {
+      promise.reject("credential_storage", "Unable to read protected account credentials");
+    }
+  }
+
+  @ReactMethod public synchronized void setKuwoAccount(String value, Promise promise) {
+    try {
+      if (value == null || value.length() > 65536) throw new IllegalArgumentException();
+      JSONObject data = new JSONObject(value);
+      if (!isKuwoAccount(data)) throw new IllegalArgumentException();
+      writeProtected(kuwoStorage, KUWO_ALIAS, data);
+      promise.resolve(null);
+    } catch (Exception error) {
+      promise.reject("credential_storage", "Unable to save protected account credentials");
+    }
+  }
+
+  @ReactMethod public synchronized void clearKuwoAccount(Promise promise) {
+    kuwoStorage.delete();
+    if (kuwoStorage.getBaseFile().exists()) promise.reject("credential_storage", "Unable to clear account credentials");
     else promise.resolve(null);
   }
 

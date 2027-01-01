@@ -1,6 +1,7 @@
 import { LIST_IDS } from '@/config/constant'
 import { addListMusics, createList } from '@/core/list'
 import { getListDetail } from '@/core/songlist'
+import { getKuwoPlaylistDetail } from '@/core/musicAccount/kuwo'
 import settingState from '@/store/setting/state'
 import { filterMusicList, toNewMusicInfo } from '@/utils'
 import { bilibiliClient } from '@/utils/musicSdk/bi'
@@ -73,13 +74,16 @@ const getNeteaseInput = (text: string, token?: string) => {
 const getKuwoInput = (text: string) => {
   const trimmed = text.trim()
   const url = trimmed.match(/https?:\/\/[^\s<>"'，。！）】]+/i)?.[0]
-  const source = url ?? trimmed
-  if (source.includes('/bodian/')) return source
-  const match = source.match(/\/(?:playlist_detail|playlist)\/(\d+)/) ??
-    source.match(/[?&](?:pid|playlistId)=(\d+)/) ??
-    trimmed.match(/^(\d+)$/)
-  if (match) return match[1]
-  if (/^digest-/.test(trimmed)) return trimmed
+  if (/^[1-9]\d{0,19}$/.test(trimmed)) return trimmed
+  if (url && /^https?:\/\/(?:[\w-]+\.)*kuwo\.cn\//i.test(url) && !url.includes('\\')) {
+    const [path, query] = url.split('#')[0].split('?')
+    if (/\/bodian\//i.test(path)) throw new ExternalImportError('invalid_link')
+    const pathId = path.match(/\/(?:playlist_detail|playlist)\/([1-9]\d{0,19})\/?$/i)?.[1]
+    const ids = new Set((query ?? '').split('&').filter(pair => /^(?:pid|playlistId)=/.test(pair)).map(pair => pair.slice(pair.indexOf('=') + 1)))
+    if (pathId) ids.add(pathId)
+    const [id] = ids
+    if (ids.size === 1 && /^[1-9]\d{0,19}$/.test(id)) return id
+  }
   throw new ExternalImportError('invalid_link')
 }
 
@@ -97,16 +101,22 @@ const fetchNativeList = async(
     })
     return { sourceListId: params.text.trim(), listName: result.name, list: result.list.map(item => toNewMusicInfo(item as unknown as LX.Music.MusicInfoOnline)), unmatched: 0, sourceTotal: result.total }
   }
-  const text = source == 'wy'
-    ? getNeteaseInput(params.text, params.neteaseToken)
-    : source == 'kw'
-      ? getKuwoInput(params.text)
-      : params.text
+  if (source == 'kw') {
+    const id = getKuwoInput(params.text)
+    const result = await getKuwoPlaylistDetail(id, undefined, undefined, (current, total) => {
+      onProgress?.({ stage: 'fetch', current, total })
+    }, shouldCancel).catch((error: Error) => {
+      if (error.message == 'incomplete') throw new ExternalImportError('playlist_incomplete')
+      if (error.message == 'cancelled' || error.message == 'invalid_link') throw new ExternalImportError(error.message)
+      throw error
+    })
+    return { sourceListId: id, listName: result.name || getDefaultImportListName(source), list: result.tracks, unmatched: 0, sourceTotal: result.tracks.length }
+  }
+  const text = source == 'wy' ? getNeteaseInput(params.text, params.neteaseToken) : params.text
   const readPage = async(page: number) => getListDetail(text, source, page, page == 1).catch((error: unknown) => {
     const code = error instanceof Error ? error.message : ''
     if (code == 'invalid_link' || code == 'login_required' || code == 'verification_required' || code == 'cancelled') throw new ExternalImportError(code)
     if (code == 'incomplete') throw new ExternalImportError('playlist_incomplete')
-    if (source == 'kw' && code == 'source not found') throw new ExternalImportError('invalid_link')
     throw error
   })
   const detail = await readPage(1)
@@ -133,7 +143,7 @@ const fetchNativeList = async(
   }
 
   return {
-    sourceListId: source == 'kw' ? text : (detail.id || text.split('###')[0].trim()),
+    sourceListId: detail.id || text.split('###')[0].trim(),
     listName: detail.info?.name ?? getDefaultImportListName(source),
     list: filterMusicList(list),
     unmatched: 0,
