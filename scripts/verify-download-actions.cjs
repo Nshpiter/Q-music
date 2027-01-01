@@ -9,18 +9,18 @@ function fixture() {
   const task = { id: 'download', status: 'completed', filePath: '/Music/QMusic/song.flac', fileName: 'song.flac', musicInfo: { name: 'song', singer: 'artist', interval: '03:00', meta: { albumName: 'album', picUrl: 'cover', toggleMusicInfo: { source: 'tx' } } } }
   const state = { playMusicInfo: { musicInfo: null }, isPlay: false }
   const calls = []
-  const controls = { exists: true, needsAccess: false, granted: true, removed: false, onExists: () => {} }
+  const controls = { tasks: [task], exists: true, needsAccess: false, granted: true, permissions: 0, removed: false, onExists: () => {} }
   const deps = {
     '@/utils/bilibili': require('./load-pure-module.cjs')('src/utils/bilibili.ts'),
-    'react-native-fs': { default: { exists: async() => { controls.onExists(); return controls.exists } } },
+    'react-native-fs': { default: { exists: async file => { controls.onExists(file); return controls.exists } } },
     '@/config/constant': { LIST_IDS: { PLAY_LATER: 'playLater' } },
     '@/core/player/selection': { playAllFromLoader: async(key, load) => { calls.push({ key, tracks: await load() }) } },
     '@/core/player/player': { playNext: async() => { calls.push('next') }, togglePlay: () => { calls.push('toggle') } },
     '@/store/player/action': { default: { addTempPlayList: list => { calls.push(list) } } },
     '@/store/player/state': { default: state },
-    '@/utils/nativeModules/utils': { needsSharedFileAccess: async() => controls.needsAccess },
-    '@/utils/tools': { requestStoragePermission: async() => controls.granted },
-    './store': { getDownloadTask: () => controls.removed ? undefined : task, getDownloadTasks: () => [task] },
+    '@/utils/nativeModules/utils': { needsSharedFileAccess: async file => controls.needsAccess || file.startsWith('/shared/') },
+    '@/utils/tools': { requestStoragePermission: async() => { controls.permissions++; return controls.granted } },
+    './store': { getDownloadTask: () => controls.removed ? undefined : task, getDownloadTasks: () => controls.removed ? [] : controls.tasks },
   }
   const context = { exports: {}, require: id => { if (id in deps) return deps[id]; throw Error(id) } }
   const source = fs.readFileSync(path.join(__dirname, '../src/core/download/play.ts'), 'utf8')
@@ -55,6 +55,47 @@ test('下载播放全部只加入仍存在的已完成本地文件，取消权�
     await assert.rejects(f.playAllDownloads(), scenario == 'denied' ? /storage_all_files_unconfirmed/ : /download_play_missing/)
     assert.equal(f.calls.length, 0)
   }
+})
+
+test('多批次混合目录仅申请一次权限，拒绝后跳过受限歌曲，保留可读歌曲的顺序', async() => {
+  for (const granted of [true, false, null]) {
+    const f = fixture()
+    const checked = []
+    f.controls.granted = granted
+    f.controls.onExists = file => checked.push(file)
+    const songs = f.controls.tasks = Array.from({ length: 19 }, (_, i) => ({
+      ...f.task, id: 'song-' + i, filePath: (i % 3 ? '/shared/' : '/private/') + i + '.flac',
+    }))
+    await f.playAllDownloads()
+    const expected = songs.filter(song => granted || song.filePath.startsWith('/private/')).map(song => song.filePath)
+    assert.equal(f.controls.permissions, 1)
+    assert.deepEqual(checked, expected)
+    assert.deepEqual(Array.from(f.calls[0].tracks, track => track.id), expected)
+  }
+  const denied = fixture()
+  denied.controls.granted = false
+  denied.controls.needsAccess = true
+  denied.controls.tasks = Array.from({ length: 17 }, (_, i) => ({ ...denied.task, id: String(i) }))
+  await assert.rejects(denied.playAllDownloads(), /storage_all_files_unconfirmed/)
+  assert.equal(denied.controls.permissions, 1)
+  assert.deepEqual(denied.calls, [])
+})
+
+test('播放搜索结果保留点击时的顺序，分批核验期间被替换的任务不会进入队列', async() => {
+  const f = fixture()
+  const selected = Array.from({ length: 12 }, (_, i) => ({ ...f.task, id: 'task-' + i, filePath: '/Music/' + i + '.mp3' }))
+  const checked = []
+  f.controls.tasks = [f.task, ...selected.slice().reverse()]
+  f.controls.onExists = file => {
+    checked.push(file)
+    if (file === selected[10].filePath) f.controls.tasks = f.controls.tasks.map(task => task === selected[1] ? { ...task } : task)
+    if (file === selected[4].filePath) throw Error('no access')
+  }
+  await f.playAllDownloads(selected)
+  assert.equal(f.controls.permissions, 0)
+  assert.deepEqual(checked, selected.map(task => task.filePath))
+  assert.deepEqual(Array.from(f.calls[0].tracks, track => track.id), selected.filter((_, i) => i !== 1 && i !== 4).map(task => task.filePath))
+  await assert.rejects(f.playAllDownloads([]), /download_play_missing/)
 })
 
 test('文件丢失、尚未完成或存储权限被拒绝时保持原播放队列', async() => {
@@ -256,6 +297,60 @@ test('下载和失败重试都重新取址，保留原平台和指定音质，�
   await flush()
   assert.equal(h.getDownloadTask(task.id).filePath, '/Music/song.flac')
   assert.equal(h.getDownloadTask(task.id).reason, undefined)
+})
+
+test('只重试匹配到的失败任务，不触碰隐藏、过期或已再次入队的记录', async() => {
+  let attempt = 0
+  const h = downloads(new Map(), { resolve: async() => {
+    if (++attempt <= 3) throw Error('download unavailable')
+    return { url: 'https://audio.test/new', quality: '320k' }
+  } })
+  await h.downloadMusics(['a', 'b', 'c'].map(name => track(name)), '320k')
+  await flush()
+  const [one, two, hidden] = h.getDownloadTasks()
+  await h.retryDownload([])
+  assert.equal(attempt, 3)
+  const run = h.retryDownload([one, two])
+  h.upsertDownloadTask({ ...two, status: 'error' })
+  await run
+  await flush()
+  assert.equal(h.requests.length, 4)
+  assert.equal(h.requests[3].musicInfo.id, one.musicInfo.id)
+  assert.equal(h.getDownloadTask(hidden.id), hidden)
+  assert.equal(h.getDownloadTask(two.id).status, 'error')
+  await h.retryDownload([one])
+  await flush()
+  assert.equal(h.jobs.length, 1)
+  h.jobs[0].done()
+  await flush()
+})
+
+test('长列表重试只发布一次等待快照，保留各项音质并按所选顺序去重入队', async() => {
+  const h = downloads()
+  const failed = Array.from({ length: 128 }, (_, i) => ({
+    id: 'failed-' + i, musicInfo: track('song-' + i), fileName: i + '.mp3', createdAt: i,
+    status: 'error', progress: 10, reason: 'download_network_error', downloaded: 12,
+    requestedQuality: i % 2 ? '128k' : '320k', quality: i % 2 ? '128k' : '320k',
+  }))
+  failed.forEach(h.upsertDownloadTask)
+  await flush()
+  const snapshots = []
+  const unsubscribe = h.subscribeDownloadTasks(tasks => snapshots.push(tasks))
+  const writes = h.writes.length
+  await h.withIdleDownloadCache(async() => {
+    await h.retryDownload([failed[0], ...failed])
+    await flush()
+    unsubscribe()
+    assert.equal(snapshots.length, 2, '订阅初值和批量重试各一次')
+    assert.equal(snapshots[0].every(task => task.status === 'error'), true)
+    assert.equal(snapshots[1].every(task => task.status === 'waiting' && !task.progress && !task.downloaded && !task.reason), true)
+    assert.equal(h.writes.length, writes + 1)
+    assert.equal(h.writes.at(-1).length, failed.length)
+    assert.deepEqual(Array.from(h.db.values(), task => [task.id, task.status, task.requestedQuality]).sort(),
+      failed.map(task => [task.id, 'waiting', task.requestedQuality]).sort())
+  })
+  await flush()
+  assert.deepEqual(h.requests.map(req => req.musicInfo.id), ['song-0', 'song-1'])
 })
 
 test('单首可明确改用标准音质重试，不影响其他任务或已有下载', async() => {

@@ -5,6 +5,9 @@ export interface HistorySnapshot<T> { entries: Array<HistoryEntry<T>>, limit: nu
 export const historyViews = ['play_history_recent', 'play_history_offline', 'play_history_rank', 'play_history_rediscover', 'play_history_unplayed'] as const
 export type HistoryView = typeof historyViews[number]
 export const historyTime = <T>(entry: HistoryEntry<T>) => entry.failedAt ?? entry.playedAt
+const byRecency = <T>(a: HistoryEntry<T>, b: HistoryEntry<T>) => historyTime(b) - historyTime(a)
+const successfulPlay = <T>({ track, playedAt, playCount }: HistoryEntry<T>): HistoryEntry<T> => ({ track, playedAt, playCount })
+
 export const historyRows = <T extends HistoryTrack>(entries: Array<HistoryEntry<T>>, view: HistoryView, now = Date.now()) => {
   if (view === 'play_history_offline') return entries.filter(entry => entry.playCount > 0).sort((a, b) => b.playedAt - a.playedAt)
   if (view === 'play_history_unplayed') return entries.filter(entry => entry.failedAt != null)
@@ -31,6 +34,7 @@ export class PlayHistory<T extends HistoryTrack> {
   private state: HistorySnapshot<T> = { entries: [], limit: 0 }
   private ready?: Promise<void>
   private pending = Promise.resolve()
+  private lastRemoval?: symbol
   private readonly listeners = new Set<() => void>()
   constructor(private readonly read: () => Promise<unknown>, private readonly write: (snapshot: HistorySnapshot<T>) => Promise<void>) {}
   snapshot() { return this.state }
@@ -43,7 +47,7 @@ export class PlayHistory<T extends HistoryTrack> {
       const seen = new Set<string>()
       const entries = (Array.isArray(stored?.entries) ? stored.entries : []).filter(entry => {
         const track = entry?.track
-        if (!track || typeof track.id != 'string' || typeof track.source != 'string' || typeof track.name != 'string' || typeof track.singer != 'string' || !track.meta || typeof track.meta != 'object' || !Number.isFinite(entry.playedAt)) return false
+        if (!track || typeof track.id != 'string' || typeof track.source != 'string' || typeof track.name != 'string' || typeof track.singer != 'string' || !track.meta || typeof track.meta != 'object' || !Number.isFinite(entry.playedAt) || entry.playedAt < 0 || entry.playedAt > 8.64e15) return false
         return true
       }).map(entry => {
         const { failedAt, playCount, playedAt, track } = entry
@@ -54,7 +58,7 @@ export class PlayHistory<T extends HistoryTrack> {
           playCount: Number.isSafeInteger(playCount) && (playCount > 0 || (failed && playCount === 0)) ? playCount : 1,
           ...(failed ? { failedAt } : {}),
         }
-      }).sort((a, b) => historyTime(b) - historyTime(a)).filter(entry => {
+      }).sort(byRecency).filter(entry => {
         const track = entry.track
         const key = `${track.source}:${track.id}`
         if (seen.has(key)) return false
@@ -66,12 +70,14 @@ export class PlayHistory<T extends HistoryTrack> {
     }).catch(error => { this.ready = undefined; throw error })
   }
 
-  private async mutate(change: (state: HistorySnapshot<T>) => HistorySnapshot<T>) {
+  private async mutate(change: (state: HistorySnapshot<T>) => HistorySnapshot<T>, afterWrite?: () => void) {
     const task = this.pending.catch(() => {}).then(async() => {
       await this.load()
       const state = change(this.state)
+      if (state === this.state) return
       await this.write(state)
       this.state = state
+      afterWrite?.()
       this.changed()
     })
     this.pending = task
@@ -102,7 +108,40 @@ export class PlayHistory<T extends HistoryTrack> {
     })
   }
 
-  async remove(track: T) { return this.mutate(state => ({ ...state, entries: state.entries.filter(item => item.track.source != track.source || item.track.id != track.id) })) }
+  async remove(track: T, onlyUnplayed = false) {
+    const token = Symbol('history-removal')
+    const matches = (entry: HistoryEntry<T>) => entry.track.source == track.source && entry.track.id == track.id
+    let undo: (() => Promise<void>) | undefined
+    await this.mutate(state => {
+      const removed = state.entries.find(matches)
+      if (!removed || (onlyUnplayed && removed.failedAt == null)) return state
+      const entries = state.entries.filter(entry => entry !== removed)
+      const kept = onlyUnplayed && removed.playCount ? successfulPlay(removed) : undefined
+      if (kept) {
+        entries.push(kept)
+        entries.sort(byRecency)
+      }
+      // 只还原这一条；移除后又听过这首歌时，不能用旧记录覆盖新进度。
+      undo = async() => this.mutate(current => {
+        if (this.lastRemoval !== token || current.entries.find(matches) !== kept) return current
+        const restored = current.entries.filter(entry => entry !== kept)
+        restored.push(removed)
+        restored.sort(byRecency)
+        return { ...current, entries: current.limit ? restored.slice(0, current.limit) : restored }
+      }, () => { this.lastRemoval = undefined })
+      return { ...state, entries }
+    }, () => { this.lastRemoval = token })
+    return undo
+  }
+
+  async clearUnplayed() {
+    return this.mutate(state => ({
+      ...state,
+      entries: state.entries.filter(entry => entry.playCount > 0)
+        .map(entry => entry.failedAt == null ? entry : successfulPlay(entry)).sort(byRecency),
+    }), () => { this.lastRemoval = undefined })
+  }
+
   async merge(entries: Array<HistoryEntry<T>>) {
     return this.mutate(state => {
       const merged = new Map(state.entries.map(entry => [entry.track.source + ':' + entry.track.id, entry]))
@@ -120,7 +159,10 @@ export class PlayHistory<T extends HistoryTrack> {
     })
   }
 
-  async clear() { return this.mutate(state => ({ ...state, entries: [] })) }
+  async clear() {
+    return this.mutate(state => ({ ...state, entries: [] }), () => { this.lastRemoval = undefined })
+  }
+
   async setLimit(limit: number) {
     if (!Number.isSafeInteger(limit) || limit < 0 || limit > 100000) return Promise.reject(new Error('history_limit_invalid'))
     return this.mutate(state => ({ limit, entries: limit ? state.entries.slice(0, limit) : state.entries }))

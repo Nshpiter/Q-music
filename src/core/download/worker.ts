@@ -10,6 +10,7 @@ import {
   getDownloadTask,
   getDownloadTasks,
   removeDownloadTask,
+  requeueFailedDownloads,
   restoreDownloadTasks,
   upsertDownloadTask,
 } from './store'
@@ -304,20 +305,22 @@ const enqueueDownloads = async(musicInfos: LX.Music.MusicInfoOnline[], quality: 
   return added ? true : 'duplicate'
 }
 
-export const retryDownload = async(taskId?: string, quality?: LX.Quality) => {
-  const failed = getDownloadTasks().filter(task => task.status == 'error' && (!taskId || task.id === taskId))
+export const retryDownload = async(target?: string | DownloadTaskInfo[], quality?: LX.Quality) => {
+  const taskId = typeof target == 'string' ? target : undefined
+  const tasks = Array.isArray(target) ? target : getDownloadTasks()
+  const failed = tasks.filter(task => task.status == 'error' && (taskId == null || task.id === taskId))
   if (!failed.length || !await requestStoragePermission()) return
-  for (const task of failed) {
-    if (getDownloadTask(task.id) !== task || runningTasks.has(task.id) || deletingTasks.has(task.id)) continue
-    // 单首改档沿用正常入队去重规则，入队成功才替换失败记录。批量重试始终保留原档位。
-    if (taskId && quality && quality != task.requestedQuality) {
-      const result = await enqueueDownloads([task.musicInfo], quality)
-      if (result === true && getDownloadTask(task.id) === task) removeDownloadTask(task.id)
-      return result
-    }
-    patchTask(task.id, { status: 'waiting', statusText: '', reason: undefined, progress: 0, downloaded: 0, total: 0, speed: '' })
-    waitingQueue.push(task.id)
+  const ready = failed.filter(task => !runningTasks.has(task.id) && !deletingTasks.has(task.id))
+  if (!ready.length) return
+  // 单首改档沿用正常入队去重规则，入队成功才替换失败记录。批量重试始终保留原档位。
+  if (taskId && quality && quality != ready[0].requestedQuality) {
+    const task = ready[0]
+    if (getDownloadTask(task.id) !== task) return
+    const result = await enqueueDownloads([task.musicInfo], quality)
+    if (result === true && getDownloadTask(task.id) === task) removeDownloadTask(task.id)
+    return result
   }
+  for (const id of requeueFailedDownloads(ready)) waitingQueue.push(id)
   scheduleNext()
 }
 

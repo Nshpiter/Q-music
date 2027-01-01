@@ -1,11 +1,15 @@
-export const filterTracks = <T>(rows: T[], query: string, getTrack: (row: T) => LX.Music.MusicInfo): T[] => {
+export const createTrackMatcher = (query: string) => {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (!terms.length) return rows
-  return rows.filter(row => {
-    const track = getTrack(row)
+  if (!terms.length) return null
+  return (track: LX.Music.MusicInfo) => {
     const text = `${track.name} ${track.singer} ${track.meta?.albumName ?? ''}`.toLowerCase()
     return terms.every(term => text.includes(term))
-  })
+  }
+}
+
+export const filterTracks = <T>(rows: T[], query: string, getTrack: (row: T) => LX.Music.MusicInfo): T[] => {
+  const matches = createTrackMatcher(query)
+  return matches ? rows.filter(row => matches(getTrack(row))) : rows
 }
 
 // 子序列匹配不构造动态正则，长关键词和大量重复字符也只需向前扫描。

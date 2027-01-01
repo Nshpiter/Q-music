@@ -12,6 +12,60 @@ const { PlayHistory, historyRows, historyTime } = load(utils + 'playHistory.ts')
 const song = (id, source = 'wy') => ({ id, source, name: id, singer: 'Artist', meta: { albumName: 'Album' } })
 const plain = value => JSON.parse(JSON.stringify(value))
 
+test('移除和清空未播出不影响曾经听过的次数、时间与其他平台同 ID 歌曲', async() => {
+  let saved
+  const history = new PlayHistory(async() => null, async state => { saved = plain(state) })
+  const a = song('a'), b = song('a', 'tx')
+  await history.record(a, 10)
+  await history.record(a, 20)
+  await history.record(b, 30)
+  await history.recordFailure(a, 40)
+  await history.recordFailure(song('missing'), 50)
+  const undo = await history.remove(a, true)
+  assert.deepEqual(saved.entries.map(historyTime), [50, 30, 20])
+  await undo()
+  assert.deepEqual(saved.entries.map(historyTime), [50, 40, 30])
+  await history.clearUnplayed()
+  assert.deepEqual(saved.entries, [{ track: b, playedAt: 30, playCount: 1 }, { track: a, playedAt: 20, playCount: 2 }])
+  assert.equal(await history.remove(a, true), undefined)
+})
+
+test('撤销只恢复上一次成功移除，不覆盖重试、清空或历史上限', async() => {
+  let fail = false, writes = 0
+  const history = new PlayHistory(async() => null, async() => {
+    if (fail) throw new Error('disk')
+    writes++
+  })
+  const a = song('a'), b = song('b')
+  await history.record(a, 10)
+  await history.record(b, 20)
+  const restore = await history.remove(b)
+  fail = true
+  await assert.rejects(history.remove(a), /disk/)
+  fail = false
+  await restore()
+  assert.deepEqual(plain(history.snapshot().entries).map(historyTime), [20, 10])
+  const old = await history.remove(a)
+  const last = await history.remove(b)
+  const before = writes
+  await old()
+  assert.equal(writes, before)
+  await history.clear()
+  await last()
+  assert.equal(history.snapshot().entries.length, 0)
+  await history.record(a, 30)
+  await history.recordFailure(a, 40)
+  const undoFailure = await history.remove(a, true)
+  await history.record(a, 50)
+  await undoFailure()
+  assert.deepEqual(plain(history.snapshot().entries), [{ track: a, playedAt: 50, playCount: 2 }])
+  await history.setLimit(1)
+  const limited = await history.remove(a)
+  await history.record(b, 60)
+  await limited()
+  assert.deepEqual(plain(history.snapshot().entries), [{ track: b, playedAt: 60, playCount: 1 }])
+})
+
 test('久未听按播放次数和间隔挑选，剔除未播出与近期听过的跨平台同曲，保留不同版本', () => {
   const now = 40 * 86400000
   const make = (name, days, playCount, source) => ({ track: song(name, source), playedAt: now - days * 86400000, playCount })

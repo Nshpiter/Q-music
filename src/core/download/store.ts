@@ -158,6 +158,21 @@ export const upsertDownloadTask = (task: DownloadTaskInfo) => {
   emit()
 }
 
+// 授权期间任务可能已被删除或替换。按点击时的顺序去重，只发布一次完整快照。
+export const requeueFailedDownloads = (snapshot: DownloadTaskInfo[]) => {
+  const current = new Set(tasks)
+  const updates = new Map<DownloadTaskInfo, DownloadTaskInfo>()
+  for (const task of snapshot) {
+    if (task.status != 'error' || !current.has(task)) continue
+    updates.set(task, { ...task, status: 'waiting', statusText: '', reason: undefined, progress: 0, downloaded: 0, total: 0, speed: '' })
+  }
+  if (!updates.size) return []
+  tasks = tasks.map(task => updates.get(task) ?? task)
+  for (const task of updates.values()) persist(task.id, task)
+  emit()
+  return Array.from(updates.keys(), task => task.id)
+}
+
 export const removeDownloadTask = (id: string) => {
   persist(id, null)
   tasks = tasks.filter(task => task.id !== id)

@@ -547,7 +547,10 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
   const queues = []
   const calls = []
   const songRow = songRowHarness()
+  let back, appear, disappear
   const h = harness('src/screens/PlayHistory/index.tsx', {
+    '@/components/common/DockInset': { useDockInset: () => 0 },
+    '@/utils/hooks/useBackHandler': { useBackHandler: fn => { back = fn } },
     '@/components/PageContent': 'Page', '@/components/common/StatusBar': 'Status', '@/components/common/Text': 'Text',
     '@/components/common/Button': 'Button', '@/components/common/IconButton': 'IconButton', '@/components/common/Input': 'Input',
     '@/components/common/Icon': { Icon: 'Icon' }, '@/components/SongListRow': 'SongListRow',
@@ -558,7 +561,7 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
     '@/utils/playHistory': loadTracks('src/utils/playHistory.ts'),
     '@/core/music/offlinePlayback': {
       subscribeOfflineDownloads: () => () => {},
-      resolveOfflinePlayback: async tracks => new Map(tracks.filter(t => offline.has(t.id)).map(t => [t, { url: offline.get(t.id) }])),
+      resolveOfflinePlayback: async tracks => new Map(tracks.filter(t => offline.has(t.id)).map(t => [t, { url: offline.get(t.id), isFromCache: t.id === 'p' }])),
     },
     '@/utils/songMenu': loadTracks('src/utils/songMenu.ts'),
     '@/core/playHistory': { playHistory: { snapshot: () => ({ entries }), subscribe: fn => { notify = fn }, load: async() => {},
@@ -568,7 +571,10 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
       playAllFromPage: async (_, tracks, continuous) => { if (continuous) queues.push(tracks); calls.push(['all', ...tracks.map(track => track.id)]) },
     },
     '@/store/player/hook': { usePlayMusicInfo: () => ({}) }, '@/store/theme/hook': { useTheme: () => ({}) },
-    '@/lang': { useI18n: () => key => key }, '@/navigation': {}, '@/utils/tools': {}, '@/utils/filterTracks': trackSearch,
+    '@/lang': { useI18n: () => key => key }, '@/navigation': {
+      useNavigationComponentDidAppear: (_, fn) => { appear = fn },
+      useNavigationComponentDidDisappear: (_, fn) => { disappear = fn },
+    }, '@/utils/tools': {}, '@/utils/filterTracks': trackSearch,
     '@/theme/ui': { Q_UI: { motion: { settle: {} }, radius: { control: 12 } } },
     'react-native': { View: 'View', FlatList: 'List', useWindowDimensions: () => ({ width: 360, fontScale: 1 }), Keyboard: { dismiss() {} }, StyleSheet: { create: value => value, hairlineWidth: 0.5 },
       AppState: { addEventListener: () => ({ remove() {} }) },
@@ -615,13 +621,25 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
   assert.equal(button('play_history_play_results').props.disabled, true)
   assert.equal(button('play_history_clear'), undefined)
   assert.ok(nodes(list().ListEmptyComponent).some(node => node.props?.children === 'play_history_search_empty'))
-  tree().find(node => node.props?.accessibilityLabel === 'back').props.onPress()
+  menu().onClose()
+  tree()
+  disappear()
+  assert.equal(back(), false)
+  assert.ok(tree().some(node => node.type === 'Input'))
+  appear()
+  assert.equal(back(), true)
   assert.deepEqual(Array.from(list().data, row => row.track.id), ['x', 'p'])
+  assert.equal(back(), false)
+  assert.equal(button('play_history_clear'), undefined)
   entries = [{ ...entry('lost', '未播出歌曲', 'Album', 0, 0), failedAt: 50 }, ...entries]
   notify()
   assert.deepEqual(Array.from(list().data, row => row.track.id), ['x', 'p'])
   button('play_history_unplayed').props.onPress()
   const failed = list()
+  assert.ok(button('play_history_clear_unplayed'))
+  assert.equal(button('play_history_clear'), undefined)
+  button('play_history_clear_unplayed').props.onPress()
+  assert.equal(tree().find(node => node.type === 'Confirm').props.text, 'play_history_clear_unplayed_confirm')
   assert.deepEqual(Array.from(failed.data, row => row.track.id), ['lost'])
   failed.renderItem({ item: failed.data[0], index: 0 }).props.onPress()
   assert.deepEqual(calls.at(-1), ['play', 'lost', 0])
@@ -630,6 +648,7 @@ test('安卓播放历史筛选后按最近或全局排名播放、移除指定�
   assert.equal(list().data.length, 0)
   await new Promise(setImmediate)
   const downloaded = list()
+  assert.deepEqual(Array.from(downloaded.data, row => row.fileKind), ['play_history_downloaded', 'play_history_cached'])
   assert.deepEqual(Array.from(downloaded.data, row => row.track.id), ['x', 'p'])
   assert.equal(button('play_history_clear'), undefined)
   const selected = downloaded.renderItem({ item: downloaded.data[1], index: 1 })
@@ -662,6 +681,7 @@ test('安卓队列搜索保留原序号，普通、重复插播和下载歌曲�
   let finish
   const events = { on() {}, off() {} }
   const h = harness('src/components/player/PlayQueue/index.tsx', {
+    '@/components/MusicMultiAddModal': 'QueueSaveModal',
     './rows': rows, './DragRow': 'DragRow', '../PlayingWave': 'PlayingWave', '@/components/common/Input': 'Input', '@/components/SourceLogo': 'SourceLogo',
     '@/components/common/Button': 'Button', '@/components/common/BottomSheet': 'Sheet', '@/components/common/Text': 'Text',
     '@/components/common/Icon': { Icon: 'Icon' }, '@/lang': { useI18n: () => key => key }, '@/store/theme/hook': { useTheme: () => ({}) },
@@ -976,4 +996,60 @@ test('播放详情实际进出评论和应用前后台共同决定可见性', ()
   assert.equal(render(), false)
   updateApp('active')
   assert.equal(render(), true)
+})
+
+test('下载页搜索与状态筛选联动，进度刷新保留输入，播放和重试均限当前结果', async() => {
+  const lang = require('../src/lang/zh-cn.json')
+  const tasks = ['completed', 'error', 'run', 'waiting', 'completed', 'error'].map((status, id) => ({
+    id: String(id), status, musicInfo: { name: 'Morning', singer: '甲', meta: { albumName: id < 4 ? '夏日' : '冬日' } },
+  }))
+  const calls = [], nav = []
+  let update, back
+  const ids = items => Array.from(items, task => task.id)
+  const h = harness('src/screens/Home/Views/Download/index.tsx', {
+    'react-native': { View: 'View', ScrollView: 'ScrollView', FlatList: 'List', Keyboard: { dismiss() {} }, StyleSheet: {} },
+    '@/components/DownloadLocationEntry': 'Folder', '@/components/common/IconButton': 'IconButton',
+    '@/components/common/Text': 'Text', '@/components/common/Input': 'Input', '@/components/common/Button': 'Button',
+    '@/components/common/Icon': { Icon: 'Icon' }, '@/components/common/Badge': 'Badge', '@/components/TrackArtwork': 'Art',
+    '@/components/player/PlayingWave': {}, '@/components/SourceLogo': 'Logo', '@/config/constant': {}, '@/utils': {},
+    '@/store/player/hook': { useIsPlay: () => false, usePlayMusicInfo: () => ({}) },
+    '@/store/theme/hook': { useTheme: () => ({}) }, '@/lang': { useI18n: () => key => lang[key] },
+    '@/store/common/state': { navActiveId: 'download', componentIds: { home: 1 } },
+    '@/core/common': { setNavActiveId: id => nav.push(id) }, '@/components/common/DockInset': { useDockInset: () => 0 },
+    '@/utils/hooks/useBackHandler': { useBackHandler: fn => { back = fn } },
+    '@/utils/tools': { createStyle: style => style }, '@/utils/filterTracks': trackSearch,
+    '@/core/download/store': { getDownloadTasks: () => tasks, subscribeDownloadTasks: fn => { update = fn } },
+    '@/core/download/play': { playAllDownloads: async rows => { calls.push(['play', ...ids(rows)]) } },
+    '@/core/download/worker': { retryDownload: async rows => { calls.push(['retry', ...ids(rows)]) } },
+  })
+  const render = () => nodes(h.render())
+  const list = () => render().find(n => n.type == 'List').props
+  const input = () => render().find(n => n.type == 'Input')?.props
+  const tabs = () => render().filter(n => n.props?.accessibilityRole == 'tab')
+  const action = icon => render().find(n => n.type == 'Button' && nodes(n).some(item => item.props?.name == icon))
+  render().find(n => n.type == 'IconButton' && n.props.name == 'search-2').props.onPress()
+  input().onChangeText('MORN  甲 夏日')
+  update(tasks.map(task => task.id == '2' ? { ...task, progress: 33 } : task))
+  assert.equal(input().value, 'MORN  甲 夏日')
+  assert.deepEqual(ids(list().data), ['0', '1', '2', '3'])
+  assert.equal(list().data[2].progress, 33)
+  assert.deepEqual(tabs().map(tab => tab.props.children.props.children.at(-1)), [4, 2, 1, 1])
+  action('play-outline').props.onPress()
+  action('available_updates').props.onPress()
+  await new Promise(setImmediate)
+  assert.deepEqual(calls, [['play', '0'], ['retry', '1']])
+  tabs()[3].props.onPress()
+  assert.deepEqual(ids(list().data), ['1'])
+  assert.equal(action('play-outline'), undefined)
+  input().onChangeText('未命中')
+  assert.equal(list().data.length, 0)
+  assert.equal(action('available_updates'), undefined)
+  nodes(list().ListEmptyComponent).find(n => n.type == 'Button').props.onPress()
+  assert.equal(input().value, '')
+  assert.deepEqual(ids(list().data), ['1', '5'])
+  assert.equal(back(), true)
+  assert.equal(input(), undefined)
+  assert.deepEqual(nav, [])
+  assert.equal(back(), true)
+  assert.deepEqual(nav, ['nav_love'])
 })

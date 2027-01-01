@@ -2,9 +2,10 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { ActivityIndicator, FlatList, Keyboard, View } from 'react-native'
 import Button from '@/components/common/Button'
 import Input from '@/components/common/Input'
+import MusicMultiAddModal, { type MusicMultiAddModalType } from '@/components/MusicMultiAddModal'
 import SourceLogo from '@/components/SourceLogo'
 import DragRow from './DragRow'
-import { buildQueueRows, filterQueueRows, queueTrack, type QueueRow as Row } from './rows'
+import { buildQueueRows, filterQueueRows, queuePlaylistTracks, queueTrack, type QueueRow as Row } from './rows'
 
 import BottomSheet from '@/components/common/BottomSheet'
 import Text from '@/components/common/Text'
@@ -81,6 +82,7 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
   const [query, setQuery] = useState('')
   const [revision, refresh] = useState(0)
   const listRef = useRef<FlatList<Row>>(null)
+  const saveRef = useRef<MusicMultiAddModalType>(null)
   const pendingPlay = useRef(false)
   const pendingScroll = useRef(false)
   const [busyKey, setBusyKey] = useState('')
@@ -120,6 +122,12 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
   const changeQuery = (value: string) => {
     setQuery(value)
     listRef.current?.scrollToOffset({ offset: 0, animated: false })
+  }
+  const saveQueue = () => {
+    if (pendingPlay.current) return
+    const selectedList = queuePlaylistTracks(rows)
+    if (!selectedList.length) return
+    saveRef.current?.show({ selectedList, listId: playInfo.playerListId ?? '', isMove: false, fromQueue: true })
   }
   useImperativeHandle(ref, () => ({
     show() {
@@ -181,6 +189,7 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
           <Text size={11} style={styles.countText} color={theme['q-accent-text']}>{rows.length}</Text>
         </View>
       </View>
+      {rows.length > 0 && <Button accessibilityLabel={t('queue_save')} disabled={!!busyKey} onPress={saveQueue} style={styles.iconButton}><Icon accessible={false} name="save" rawSize={18} color={theme['q-text-secondary']} /></Button>}
       {rows.length > 0 && <Button accessibilityLabel={t('list_search')} onPress={() => { pendingScroll.current = false; setSorting(false); setSearching(true) }} style={styles.iconButton}><Icon name="search-2" rawSize={19} color={theme['q-text-secondary']} /></Button>}
       <Button accessibilityLabel={t('close')} onPress={close} style={styles.iconButton}><Icon name="close" rawSize={20} color={theme['q-text-secondary']} /></Button>
     </View>}
@@ -194,7 +203,7 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
           style={[styles.actionPill, { backgroundColor: theme[sorting ? 'q-surface-tint' : 'q-surface-base'] }]}
         >
           <Icon accessible={false} name="menu" rawSize={14} color={sorting ? theme['q-accent-text'] : theme['q-text-secondary']} />
-          <Text size={12} style={sorting ? styles.actionActiveText : undefined} color={sorting ? theme['q-accent-text'] : theme['q-text-primary']}>{t(sorting ? 'playlist_order_done' : 'playlist_order_title')}</Text>
+          <Text size={12} numberOfLines={1} adjustsFontSizeToFit style={[styles.actionText, sorting && styles.actionActiveText]} color={sorting ? theme['q-accent-text'] : theme['q-text-primary']}>{t(sorting ? 'playlist_order_done' : 'playlist_order_title')}</Text>
         </Button>
         <Button
           hitSlop={Q_TOUCH_HIT_SLOP}
@@ -202,7 +211,7 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
           style={[styles.actionPill, { backgroundColor: theme['q-surface-base'] }]}
         >
           <Icon accessible={false} name="music_time" rawSize={14} color={theme['q-text-secondary']} />
-          <Text size={12} color={theme['q-text-primary']}>{t('queue_locate')}</Text>
+          <Text size={12} numberOfLines={1} adjustsFontSizeToFit style={styles.actionText} color={theme['q-text-primary']}>{t('queue_locate')}</Text>
         </Button>
         <Button
           disabled={!!busyKey}
@@ -211,7 +220,7 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
           style={[styles.actionPill, styles.clearPill, { backgroundColor: theme['q-surface-base'] }]}
         >
           <Icon accessible={false} name="close" rawSize={13} color={theme['q-text-secondary']} />
-          <Text size={12} color={theme['q-text-secondary']}>{t('queue_clear')}</Text>
+          <Text size={12} numberOfLines={1} adjustsFontSizeToFit style={styles.actionText} color={theme['q-text-secondary']}>{t('queue_clear')}</Text>
         </Button>
       </View>
     </View>}
@@ -230,6 +239,7 @@ const PlayQueue = forwardRef<PlayQueueType>((_, ref) => {
           {!sorting && (row.kind == 'later' || row.kind == 'list') ? <Button disabled={!!busyKey} accessibilityLabel={t('queue_session_remove')} onPress={() => { void editQueue(row) }} style={styles.removeButton}><Icon accessible={false} name="close" rawSize={16} color={theme['q-text-secondary']} /></Button> : null}
         </DragRow>
       }} />
+    <MusicMultiAddModal ref={saveRef} />
   </BottomSheet>
 })
 
@@ -247,7 +257,8 @@ const styles = createStyle({
   toolbarWrap: { paddingHorizontal: 16, paddingBottom: 10, gap: 8, borderBottomWidth: 0.5 },
   hintText: { lineHeight: 16 },
   actionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  actionPill: { minHeight: 34, paddingHorizontal: 12, borderRadius: 17, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  actionPill: { flexShrink: 1, minHeight: 34, paddingHorizontal: 10, borderRadius: 17, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  actionText: { flexShrink: 1 },
   actionActiveText: { fontWeight: '600' },
   clearPill: { marginLeft: 'auto' },
   emptyWrap: { paddingVertical: 36, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center', gap: 10 },

@@ -17,17 +17,30 @@ const downloadedTrack = (task: NonNullable<ReturnType<typeof getDownloadTask>>):
   interval: task.musicInfo.interval,
   meta: { songId: task.filePath!, filePath: task.filePath!, ext: task.fileName.split('.').pop()?.toLowerCase() ?? '', albumName: task.musicInfo.meta.albumName, picUrl: task.musicInfo.meta.picUrl },
 })
-export const playAllDownloads = async() => playAllFromLoader('download-completed', async() => {
-  const tasks = getDownloadTasks().filter(task => task.status == 'completed' && task.filePath)
-  const tracks: LX.Music.MusicInfoLocal[] = []
-  let granted = false
-  for (const task of tasks) {
-    if (!granted && await needsSharedFileAccess(task.filePath!)) {
-      if (!await requestStoragePermission()) throw new Error('storage_all_files_unconfirmed')
-      granted = true
+// 按点击时的可见任务顺序加载，不把稍后完成的下载或其他筛选结果塞进队列。
+export const playAllDownloads = async(selection = getDownloadTasks()) => playAllFromLoader('download-completed', async() => {
+  const selected = selection.filter(task => task.status == 'completed' && task.filePath)
+  const playable: typeof selection = []
+  let granted: boolean | undefined
+  let restricted = 0
+  // 分批检查，只申请一次权限。拒绝共享目录权限时，应用目录中的歌曲仍可播放。
+  for (let offset = 0; offset < selected.length; offset += 8) {
+    let batch = selected.slice(offset, offset + 8)
+    if (!granted) {
+      const shared = await Promise.all(batch.map(async task => needsSharedFileAccess(task.filePath!)))
+      if (granted === undefined && shared.some(Boolean)) granted = !!await requestStoragePermission()
+      if (granted === false) {
+        const accessible = batch.filter((_, index) => !shared[index])
+        restricted += batch.length - accessible.length
+        batch = accessible
+      }
     }
-    if (await RNFS.exists(task.filePath!) && getDownloadTask(task.id) === task) tracks.push(downloadedTrack(task))
+    const exists = await Promise.all(batch.map(async task => RNFS.exists(task.filePath!).catch(() => false)))
+    batch.forEach((task, index) => { if (exists[index]) playable.push(task) })
   }
+  if (restricted && restricted == selected.length) throw new Error('storage_all_files_unconfirmed')
+  const current = new Set(getDownloadTasks())
+  const tracks = playable.filter(task => current.has(task)).map(downloadedTrack)
   if (!tracks.length) throw new Error('download_play_missing')
   return tracks
 })

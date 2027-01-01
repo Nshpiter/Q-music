@@ -11,9 +11,10 @@ import { createUserList } from '@/core/list'
 import listState from '@/store/list/state'
 import { Q_UI } from '@/theme/ui'
 
-export default ({ disabled = false, onBusyChange }: {
+export default ({ disabled = false, onBusyChange, onCreated }: {
   disabled?: boolean
   onBusyChange?: (busy: boolean) => void
+  onCreated?: (list: LX.List.UserListInfo) => void
 }) => {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
@@ -24,6 +25,7 @@ export default ({ disabled = false, onBusyChange }: {
   const inputRef = useRef<InputType>(null)
   const t = useI18n()
   const theme = useTheme()
+  const createLabel = t(onCreated ? 'queue_create_save' : 'list_create')
 
   useEffect(() => {
     mountedRef.current = true
@@ -49,20 +51,23 @@ export default ({ disabled = false, onBusyChange }: {
     setSaving(true)
     setError('')
     onBusyChange?.(true)
+    const list = { id: 'userlist_' + Date.now(), name, locationUpdateTime: null }
     try {
       if (listState.userList.some(list => list.name == name) && !(await confirmDialog({ message: t('list_duplicate_tip') }))) return
       if (!mountedRef.current) return
-      await createUserList(listState.userList.length, [{ id: 'userlist_' + Date.now(), name, locationUpdateTime: null }])
+      await createUserList(listState.userList.length, [list])
       if (!mountedRef.current) return
       Keyboard.dismiss()
       setEditing(false)
       setText('')
     } catch {
       if (mountedRef.current) setError(t('list_create_failed'))
+      return
     } finally {
       busyRef.current = false
       if (mountedRef.current) { setSaving(false); onBusyChange?.(false) }
     }
+    onCreated?.(list)
   }
 
   return editing
@@ -85,20 +90,20 @@ export default ({ disabled = false, onBusyChange }: {
           </Button>
           <Button
             pressScale={0.96}
-            accessibilityLabel={t('list_create')}
+            accessibilityLabel={createLabel}
             accessibilityState={{ busy: saving }}
             disabled={disabled || saving || !text.trim()}
             style={[styles.action, { backgroundColor: theme['q-surface-base'], borderWidth: StyleSheet.hairlineWidth, borderColor: theme['q-outline'] }]}
             onPress={() => { void save() }}
           >
             {saving ? <ActivityIndicator size="small" color={theme['q-accent-text']} /> : null}
-            <Text size={13.5} style={styles.createText} color={theme['q-accent-text']}>{t(saving ? 'list_create_saving' : 'list_create')}</Text>
+            <Text size={13.5} style={styles.createText} color={theme['q-accent-text']}>{saving ? t('list_create_saving') : createLabel}</Text>
           </Button>
         </View>
       </View>
     : <Button
         pressScale={0.985}
-        accessibilityLabel={t('list_create')}
+        accessibilityLabel={createLabel}
         disabled={disabled}
         style={[styles.create, { borderColor: theme['q-outline'], backgroundColor: theme['q-surface-base'] }]}
         onPress={() => { setEditing(true) }}
@@ -106,7 +111,7 @@ export default ({ disabled = false, onBusyChange }: {
         <View style={[styles.createIcon, { backgroundColor: theme['q-surface-tint'] }]}>
           <Icon accessible={false} name="add_folder" rawSize={17} color={theme['q-accent-text']} />
         </View>
-        <Text size={14} style={styles.createText} color={theme['q-accent-text']}>{t('list_create')}</Text>
+        <Text size={14} style={styles.createText} color={theme['q-accent-text']}>{createLabel}</Text>
       </Button>
 }
 

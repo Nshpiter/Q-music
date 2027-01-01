@@ -10,6 +10,21 @@ export interface QueueRow {
 
 export const queueTrack = (music: LX.Player.PlayMusic) => 'progress' in music ? music.metadata.musicInfo : music
 
+// 按面板中插播和普通曲目的实际顺序取快照，首次出现的位置优先。
+export const queuePlaylistTracks = (rows: QueueRow[]) => {
+  const tracks = new Map<string, LX.Music.MusicInfo>()
+  for (const row of rows) {
+    const track = queueTrack(row.music)
+    if (!track.id || tracks.has(track.id)) continue
+    const copy = { ...track }
+    copy.meta = { ...track.meta }
+    delete copy.offlinePlayback
+    delete copy.meta.toggleMusicInfo
+    tracks.set(copy.id, copy)
+  }
+  return Array.from(tracks.values())
+}
+
 export const buildQueueRows = (list: LX.Player.PlayMusic[], upcoming: LX.Player.PlayMusicInfo[], anchor: number, insertedTrack: LX.Player.PlayMusic | null): QueueRow[] => {
   const rows: QueueRow[] = []
   const insertAt = Math.min(list.length, Math.max(0, anchor + 1))

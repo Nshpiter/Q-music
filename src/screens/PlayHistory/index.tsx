@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, AppState, FlatList, Keyboard, StyleSheet, useWindowDimensions, View } from 'react-native'
 import PageContent from '@/components/PageContent'
 import StatusBar from '@/components/common/StatusBar'
@@ -9,6 +9,7 @@ import Input from '@/components/common/Input'
 import { Icon } from '@/components/common/Icon'
 import SongListRow from '@/components/SongListRow'
 import FloatingPlayerDock, { DockSpacer } from '@/components/player/FloatingPlayerDock'
+import { useDockInset } from '@/components/common/DockInset'
 import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
 import MusicAddModal, { type MusicAddModalType } from '@/components/MusicAddModal'
 import SongMenuSheet, { type SongMenuActionItem } from '@/components/SongMenuSheet'
@@ -24,18 +25,40 @@ import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { useStatusbarHeight } from '@/store/common/hook'
 import { useMotion } from '@/utils/useMotion'
+import { useBackHandler } from '@/utils/hooks/useBackHandler'
 import { Q_UI } from '@/theme/ui'
-import { pop } from '@/navigation'
+import { pop, useNavigationComponentDidAppear, useNavigationComponentDidDisappear } from '@/navigation'
 import { toast } from '@/utils/tools'
 import { filterTracks } from '@/utils/filterTracks'
 import { buildAndroidSongMenus } from '@/utils/songMenu'
 
-const formatPlayedTime = (timestamp: number) => {
+type FileKind = 'play_history_local' | 'play_history_downloaded' | 'play_history_cached'
+interface Removal { name: string, restore: () => Promise<void> }
+
+const pad = (value: number) => String(value).padStart(2, '0')
+const formatPlayedTime = (timestamp: number, t: ReturnType<typeof useI18n>) => {
   const date = new Date(timestamp)
   const now = new Date()
-  const sameDay = date.getFullYear() == now.getFullYear() && date.getMonth() == now.getMonth() && date.getDate() == now.getDate()
-  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  return sameDay ? time : `${date.toLocaleDateString([], { month: '2-digit', day: '2-digit' })} ${time}`
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const year = now.getFullYear() === date.getFullYear() ? '' : `${date.getFullYear()}/`
+  if (date.toDateString() === now.toDateString()) return `${t('play_history_today')} ${time}`
+  now.setDate(now.getDate() - 1)
+  if (date.toDateString() === now.toDateString()) return `${t('play_history_yesterday')} ${time}`
+  return `${year}${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${time}`
+}
+
+const HistoryUndo = ({ name, onUndo }: { name: string, onUndo: () => void }) => {
+  const inset = useDockInset()
+  const theme = useTheme()
+  const t = useI18n()
+  return <View accessibilityLiveRegion="polite" style={[styles.undoBar, {
+    bottom: inset + 12, backgroundColor: theme['q-surface-raised'], borderColor: theme['q-outline'],
+  }]}>
+    <Text size={13} style={styles.undoText} color={theme['q-text-primary']} numberOfLines={1}>{t('play_history_removed', { name })}</Text>
+    <Button onPress={onUndo} accessibilityLabel={t('play_history_undo')} style={styles.undoButton}>
+      <Text size={14} style={styles.segmentActiveText} color={theme['q-accent-text']}>{t('play_history_undo')}</Text>
+    </Button>
+  </View>
 }
 
 export default ({ componentId }: { componentId: string }) => {
@@ -49,7 +72,14 @@ export default ({ componentId }: { componentId: string }) => {
   const [view, setView] = useState<HistoryView>('play_history_recent')
   const ranked = view === 'play_history_rank'
   const offline = view === 'play_history_offline'
-  const [available, setAvailable] = useState<Set<string> | null>(null)
+  const unplayed = view === 'play_history_unplayed'
+  const [available, setAvailable] = useState<Map<string, FileKind> | null>(null)
+  const [lastRemoval, setLastRemoval] = useState<Removal | null>(null)
+  useEffect(() => {
+    if (!lastRemoval) return
+    const timer = setTimeout(() => { setLastRemoval(null) }, 6000)
+    return () => { clearTimeout(timer) }
+  }, [lastRemoval])
   const [refreshing, setRefreshing] = useState(false)
   const [revision, setRevision] = useState(0)
   const refreshOffline = () => { setRevision(value => value + 1) }
@@ -57,16 +87,26 @@ export default ({ componentId }: { componentId: string }) => {
   const { width, fontScale } = useWindowDimensions()
   const compact = width / Math.max(fontScale, 1) < 440
   const [query, setQuery] = useState<string | null>(null)
-  const closeSearch = () => {
+  const closeSearch = useCallback(() => {
     Keyboard.dismiss()
     setQuery(null)
-  }
+  }, [])
   const [segmentWidth, setSegmentWidth] = useState(0)
   const segmentProgress = useRef(new Animated.Value(0)).current
   const confirmRef = useRef<ConfirmAlertType>(null)
+  const [clearFailuresOnly, setClearFailuresOnly] = useState(false)
   const addRef = useRef<MusicAddModalType>(null)
   const [menuTrack, setMenuTrack] = useState<LX.Music.MusicInfo | null>(null)
   const [menuVisible, setMenuVisible] = useState(false)
+  const visible = useRef(true)
+  useNavigationComponentDidAppear(componentId, useCallback(() => { visible.current = true }, []))
+  useNavigationComponentDidDisappear(componentId, useCallback(() => { visible.current = false }, []))
+  const searching = query !== null
+  useBackHandler(useCallback(() => {
+    if (!visible.current || !searching || menuVisible) return false
+    closeSearch()
+    return true
+  }, [searching, menuVisible, closeSearch]))
   const openMenu = (track: LX.Music.MusicInfo) => {
     setMenuTrack(track)
     setMenuVisible(true)
@@ -83,8 +123,8 @@ export default ({ componentId }: { componentId: string }) => {
       includeDownload: false,
       includeMusicSourceDetail: menuTrack.source != 'local',
       includeRemove: true,
-    }).map(item => item.action == 'remove' ? { ...item, label: t('play_history_remove') } : item)
-  }, [menuTrack, t])
+    }).map(item => item.action == 'remove' ? { ...item, label: t(unplayed ? 'play_history_dismiss_failure' : 'play_history_remove') } : item)
+  }, [menuTrack, t, unplayed])
   const run = (action: Promise<void>) => { void action.catch(() => { toast(t('play_history_failed')) }) }
 
   useEffect(() => {
@@ -115,25 +155,26 @@ export default ({ componentId }: { componentId: string }) => {
     void resolveOfflinePlayback(tracks, controller.signal).then(files => {
       if (controller.signal.aborted) return
       const seen = new Set<string>()
-      const keys = new Set<string>()
+      const keys = new Map<string, FileKind>()
       for (const track of tracks) {
         const file = files.get(track)
         if (!file || seen.has(file.url)) continue
         seen.add(file.url)
-        keys.add(`${track.source}:${track.id}`)
+        keys.set(`${track.source}:${track.id}`, track.source === 'local' ? 'play_history_local' : file.isFromCache ? 'play_history_cached' : 'play_history_downloaded')
       }
       setAvailable(keys)
-    }).catch(() => { if (!controller.signal.aborted) setAvailable(new Set()) })
+    }).catch(() => { if (!controller.signal.aborted) setAvailable(new Map()) })
       .finally(() => { if (!controller.signal.aborted) setRefreshing(false) })
     return () => { controller.abort() }
   }, [offline, entries, revision])
 
   const orderedRows = useMemo(() => {
     const list = historyRows(entries, view)
-    const visible = offline ? list.filter(({ track }) => available?.has(`${track.source}:${track.id}`)) : list
-    return visible.map((entry, index) => ({
+    const matching = offline ? list.filter(({ track }) => available?.has(`${track.source}:${track.id}`)) : list
+    return matching.map((entry, index) => ({
       ...entry,
       failedAt: offline ? undefined : entry.failedAt,
+      fileKind: offline ? available?.get(`${entry.track.source}:${entry.track.id}`) : undefined,
       rank: index + 1,
       key: `${entry.track.source}:${entry.track.id}`,
     }))
@@ -165,7 +206,7 @@ export default ({ componentId }: { componentId: string }) => {
           onPress={() => { if (query !== null) closeSearch(); else void pop(componentId) }}
         />
         {query !== null ? <>
-          <Input autoFocus clearBtn value={query} onChangeText={text => {
+          <Input autoFocus clearBtn disableFullscreenUI value={query} onChangeText={text => {
             setQuery(text)
             listRef.current?.scrollToOffset({ offset: 0, animated: false })
           }} accessibilityLabel={t('track_search_hint')} placeholder={t('track_search_hint')} returnKeyType="search" containerStyle={styles.searchInput} />
@@ -174,13 +215,16 @@ export default ({ componentId }: { componentId: string }) => {
           </View>
         </> : <><View style={styles.titleWrap}>
           <Text size={20} style={styles.title} color={theme['q-text-primary']} numberOfLines={1}>{t('play_history_title')}</Text>
-          {entries.length > 0 ? <View style={[styles.countBadge, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
-            <Text size={11} style={styles.countBadgeText} color={theme['q-accent-text']}>{offline ? rows.length : entries.length}</Text>
+          {entries.length > 0 && (!offline || available) ? <View style={[styles.countBadge, { backgroundColor: theme['q-surface-tint'], borderColor: theme['q-outline'] }]}>
+            <Text size={11} style={styles.countBadgeText} color={theme['q-accent-text']}>{orderedRows.length}</Text>
           </View> : null}
         </View>
         {entries.length > 0 && <IconButton name="search-2" accessibilityLabel={t('track_search_hint')} size={44} iconSize={20} iconColor={theme['q-text-secondary']} onPress={() => { setQuery('') }} />}
-        {!offline && <Button pressScale={0.96} disabled={!entries.length} onPress={() => confirmRef.current?.setVisible(true)} style={styles.clearBtn}>
-          <Text size={13} style={styles.clearBtnText} color={entries.length ? theme['q-text-secondary'] : theme['c-font-label']}>{t('play_history_clear')}</Text>
+        {(unplayed || view === 'play_history_recent') && orderedRows.length > 0 && <Button pressScale={0.96} onPress={() => {
+          setClearFailuresOnly(unplayed)
+          confirmRef.current?.setVisible(true)
+        }} style={styles.clearBtn}>
+          <Text size={13} style={styles.clearBtnText} color={theme['q-text-secondary']} numberOfLines={1} adjustsFontSizeToFit>{t(unplayed ? 'play_history_clear_unplayed' : 'play_history_clear')}</Text>
         </Button>}</>}
       </View>
     </View>
@@ -230,6 +274,7 @@ export default ({ componentId }: { componentId: string }) => {
         refreshing={offline && refreshing}
         onRefresh={offline ? () => { setRefreshing(true); refreshOffline() } : undefined}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         key={view}
         keyExtractor={item => item.key}
         contentContainerStyle={[styles.listContent, !rows.length && styles.emptyContainer]}
@@ -268,11 +313,16 @@ export default ({ componentId }: { componentId: string }) => {
                     <Icon accessible={false} name="available_updates" rawSize={10} color={theme['q-warning-text']} />
                     <Text size={10.5} style={styles.unplayedText} color={theme['q-warning-text']} numberOfLines={1}>{t('play_history_unplayed')}</Text>
                   </View>}
-                  <Text size={11} style={styles.timeText} numberOfLines={1} color={theme['q-text-secondary']}>{formatPlayedTime(historyTime(item))}</Text>
+                  {item.fileKind && <Text size={11} style={styles.unplayedText} color={theme['q-accent-text']} numberOfLines={1}>{t(item.fileKind)}</Text>}
+                  <Text size={11} style={styles.timeText} numberOfLines={1} color={theme['q-text-secondary']} adjustsFontSizeToFit>{formatPlayedTime(historyTime(item), t)}</Text>
                 </View>}
           </SongListRow>
         }}
       />
+      {lastRemoval && <HistoryUndo name={lastRemoval.name} onUndo={() => {
+        setLastRemoval(null)
+        run(lastRemoval.restore())
+      }} />}
     </View></FloatingPlayerDock>
     <MusicAddModal ref={addRef} />
     <SongMenuSheet
@@ -309,12 +359,17 @@ export default ({ componentId }: { componentId: string }) => {
             void handleDislikeMusic(track as LX.Music.MusicInfoOnline)
             break
           case 'remove':
-            run(playHistory.remove(track))
+            run(playHistory.remove(track, unplayed).then(restore => {
+              if (restore) setLastRemoval({ name: track.name, restore })
+            }))
             break
         }
       }}
     />
-    <ConfirmAlert ref={confirmRef} text={t('play_history_clear_confirm')} onConfirm={() => { confirmRef.current?.setVisible(false); run(playHistory.clear().then(() => { setView('play_history_recent') })) }} />
+    <ConfirmAlert ref={confirmRef} text={t(clearFailuresOnly ? 'play_history_clear_unplayed_confirm' : 'play_history_clear_confirm')} onConfirm={() => {
+      confirmRef.current?.setVisible(false)
+      run((clearFailuresOnly ? playHistory.clearUnplayed() : playHistory.clear()).then(() => { setLastRemoval(null) }))
+    }} />
   </PageContent>
 }
 
@@ -365,6 +420,7 @@ const styles = StyleSheet.create({
   },
   clearBtn: {
     minHeight: 40,
+    maxWidth: '38%',
     paddingHorizontal: 12,
     borderRadius: 12,
     alignItems: 'center',
@@ -378,6 +434,28 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 960,
     alignSelf: 'center',
+  },
+  undoBar: {
+    position: 'absolute',
+    alignSelf: 'center',
+    maxWidth: '92%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 16,
+    paddingRight: 4,
+    gap: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 16,
+    elevation: 6,
+  },
+  undoText: { flexShrink: 1 },
+  undoButton: {
+    minHeight: 44,
+    minWidth: 52,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
   },
   toolbar: {
     flexDirection: 'row',
