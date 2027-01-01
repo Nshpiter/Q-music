@@ -5,11 +5,12 @@ import { updateSetting, persistSetting } from './common'
 import { getUserApiList, getUserApiScript, addUserApi } from '@/utils/data'
 import { setUserApiList } from './userApi'
 import { getProviderCookies, getQQCredentials } from './musicAccount/cookies'
+import { getKuwoLoginInfo } from './musicAccount/kuwo'
 import { readKugouSession, saveKugouSession } from './musicAccount/kugou'
 import { saveQQImportedCookies } from './musicAccount/qqImportedSession'
 import { clearOfficialUrlCache } from './musicAccount/cache'
 import { clearDailyCache } from './musicAccount/daily'
-import { parseCloudSnapshot, parseSnapshotAccounts, portableSettings, restoreSnapshotSources, snapshotSummary, type CloudSnapshot, type SnapshotSelection } from '@/utils/cloudSnapshot'
+import { kuwoAccountFields, parseCloudSnapshot, parseSnapshotAccounts, portableSettings, restoreSnapshotSources, serializeCloudSnapshot, snapshotSummary, type CloudSnapshot, type SnapshotSelection } from '@/utils/cloudSnapshot'
 import { getCloudConfig, putCloudBackup, readCloudBackup } from './cloudLibrary'
 
 const sources = async() => Promise.all((await getUserApiList()).map(async item => ({ id: item.id, name: item.name, script: await getUserApiScript(item.id) })))
@@ -21,6 +22,15 @@ const exportAccounts = async(): Promise<NonNullable<CloudSnapshot['accounts']>> 
   if (wy.MUSIC_U) accounts.wy = { MUSIC_U: wy.MUSIC_U, ...(wy.__csrf ? { __csrf: wy.__csrf } : {}) }
   const kg = await readKugouSession()
   if (kg) accounts.kg = { ...kg }
+  const kw = await getProviderCookies('kw')
+  if (getKuwoLoginInfo(kw)) {
+    const saved: Record<string, string> = {}
+    for (const key of kuwoAccountFields) {
+      const value = kw[key]
+      if (typeof value == 'string' && value) saved[key] = value
+    }
+    accounts.kw = saved
+  }
   return parseSnapshotAccounts(accounts)
 }
 export const uploadCloudConfig = async(password: string, selected: SnapshotSelection) => {
@@ -33,7 +43,7 @@ export const uploadCloudConfig = async(password: string, selected: SnapshotSelec
     snapshot.sourceSelection = { primary: ids.has(setting['common.apiSource']) ? setting['common.apiSource'] : '', backups: setting['common.apiBackupSources'].filter(id => ids.has(id)) }
   }
   if (selected.accounts) snapshot.accounts = await exportAccounts()
-  const raw = JSON.stringify(snapshot)
+  const raw = serializeCloudSnapshot(snapshot)
   parseCloudSnapshot(raw)
   return putCloudBackup(raw, password)
 }
@@ -62,6 +72,8 @@ export const previewCloudConfig = async(id: string, password: string) => {
         stage = '账号'
         if (selected.accounts && snapshot.accounts) {
           const accounts = parseSnapshotAccounts(snapshot.accounts)
+          // 单次原子写入本机凭证库，不逐条改写 WebView 的现有登录。
+          if (accounts.kw) await NativeModules.MusicCredentialModule.setKuwoAccount(JSON.stringify(accounts.kw))
           if (accounts.tx) await saveQQImportedCookies(accounts.tx)
           if (accounts.wy) await NativeModules.MusicCredentialModule.restoreNeteaseCookies(JSON.stringify(accounts.wy))
           if (accounts.kg) await saveKugouSession({ userId: accounts.kg.userId, token: accounts.kg.token, mid: accounts.kg.mid, nickname: accounts.kg.nickname ?? '', avatar: accounts.kg.avatar ?? '' })

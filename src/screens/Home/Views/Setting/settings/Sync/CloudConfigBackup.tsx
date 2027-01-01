@@ -8,12 +8,12 @@ import { useTheme } from '@/store/theme/hook'
 import { confirmDialog } from '@/utils/tools'
 import { generateCloudBackupKey, listCloudBackups, type CloudConfig } from '@/core/cloudLibrary'
 import { uploadCloudConfig, previewCloudConfig } from '@/core/cloudConfigBackup'
-import type { SnapshotSelection } from '@/utils/cloudSnapshot'
+import type { SnapshotProvider, SnapshotSelection } from '@/utils/cloudSnapshot'
 import InputItem from '../../components/InputItem'
 import Button from '../../components/Button'
 import SubTitle from '../../components/SubTitle'
 
-const names = { tx: 'QQ 音乐', wy: '网易云音乐', kg: '酷狗音乐' }
+const names: Record<SnapshotProvider, string> = { tx: 'QQ 音乐', wy: '网易云音乐', kg: '酷狗音乐', kw: '酷我音乐' }
 const choices = [{ key: 'settings', name: '通用设置' }, { key: 'sources', name: '音源与主备顺序' }, { key: 'accounts', name: '账号登录状态' }] as const
 export default memo(({ disabled, connection, onBusyChange, defaultExpanded = false }: { defaultExpanded?: boolean, disabled: boolean, connection: CloudConfig | null, onBusyChange: (value: boolean) => void }) => {
   const theme = useTheme()

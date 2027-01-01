@@ -287,6 +287,7 @@ test("安卓打开会话就掉登录时覆盖旧成功状态，公共歌单被�
   const states = {}; const userList = [{ id: "local", source: "wy", sourceListId: "account:123:7" }]
   let failSession = true; const writes = []
   const api = load("src/core/syncSourceList.ts", {
+    "./musicAccount/kuwo": {},
     "@/utils/data": { getListUpdateInfo: async () => ({}), setListUpdateTime: async () => {} },
     "@/store/list/state": { userList },
     "./musicAccount/syncState": { setPlaylistSyncState: (id,state) => {states[id]=state} },

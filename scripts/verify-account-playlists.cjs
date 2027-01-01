@@ -7,6 +7,7 @@ const crypto = require('node:crypto')
 const ts = require('typescript')
 const root = path.join(__dirname, '../src')
 function load(file, dependencies, globals = {}) {
+  if (file == 'core/musicAccount/playlists.ts') dependencies['./kuwo'] ??= {}
   if (file == 'core/musicAccount/playlists.ts') dependencies['@/utils/qqAccountCatalog'] = load('utils/qqAccountCatalog.ts', {})
   if (file == 'core/musicAccount/playlists.ts') dependencies['@/utils/qqPlaylistTarget'] = load('utils/qqPlaylistTarget.ts', {})
   if (file == 'core/musicAccount/cookies.ts') {

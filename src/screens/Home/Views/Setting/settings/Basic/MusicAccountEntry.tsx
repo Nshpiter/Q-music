@@ -8,7 +8,7 @@ import { useTheme } from '@/store/theme/hook'
 import { createStyle } from '@/utils/tools'
 import commonState from '@/store/common/state'
 import { pushMusicAccountScreen } from '@/navigation/navigation'
-import { verifyMusicAccountConnection } from '@/core/musicAccount'
+import { subscribeMusicAccountChange, verifyMusicAccountConnection } from '@/core/musicAccount'
 
 const MusicAccountEntry = memo(() => {
   const theme = useTheme()
@@ -16,14 +16,24 @@ const MusicAccountEntry = memo(() => {
   const [connected, setConnected] = useState<boolean | null>(null)
 
   useEffect(() => {
-    void Promise.all([
-      verifyMusicAccountConnection('tx'),
-      verifyMusicAccountConnection('wy'),
-      verifyMusicAccountConnection('kg'),
-      verifyMusicAccountConnection('bi'),
-    ])
-      .then(([tx, wy, kg, bi]) => { setConnected(tx || wy || kg || bi) })
-      .catch(() => { setConnected(false) })
+    let revision = 0
+    const refresh = () => {
+      const check = ++revision
+      const providers = ['tx', 'wy', 'kg', 'kw', 'bi'] as const
+      let remaining: number = providers.length
+      for (const provider of providers) {
+        void verifyMusicAccountConnection(provider).then(ok => {
+          if (check !== revision) return
+          remaining--
+          if (!ok && remaining) return
+          revision++
+          setConnected(ok)
+        })
+      }
+    }
+    refresh()
+    const unsubscribe = subscribeMusicAccountChange(refresh)
+    return () => { revision++; unsubscribe() }
   }, [])
 
   return (

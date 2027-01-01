@@ -3,14 +3,7 @@ import Button from '@/components/common/Button'
 import SourceLogo from '@/components/SourceLogo'
 import { useI18n } from '@/lang'
 import { useTheme } from '@/store/theme/hook'
-import type { DailyProvider } from '@/core/musicAccount/daily'
-
-const PROVIDERS: readonly DailyProvider[] = ['tx', 'wy', 'kg']
-const PROVIDER_LABEL_KEYS = {
-  tx: 'setting_music_account_qq',
-  wy: 'setting_music_account_netease',
-  kg: 'setting_music_account_kugou',
-} as const
+import { DAILY_PROVIDERS, type DailyProvider } from '@/core/musicAccount/daily'
 const CHIP_SIZE = 30
 const LOGO_SIZE = 16
 // 图标本身较小，上下扩展热区到约 48dp；左右不扩展，避免相邻图标热区重叠。
@@ -28,7 +21,7 @@ export default ({ provider, disabled, onChange }: DailyProviderSwitchProps) => {
   const t = useI18n()
   return (
     <View accessibilityRole="tablist" style={styles.track}>
-      {PROVIDERS.map(source => {
+      {DAILY_PROVIDERS.map(source => {
         const active = provider == source
         return (
           <Button
@@ -38,7 +31,7 @@ export default ({ provider, disabled, onChange }: DailyProviderSwitchProps) => {
             disabled={disabled}
             hitSlop={CHIP_HIT_SLOP}
             accessibilityRole="tab"
-            accessibilityLabel={t(PROVIDER_LABEL_KEYS[source])}
+            accessibilityLabel={source == 'kw' ? t('daily_kuwo_local') : t(`source_real_${source}`)}
             accessibilityState={{ selected: active }}
             onPress={() => { onChange(source) }}
             style={[

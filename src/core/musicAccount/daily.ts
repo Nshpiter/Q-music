@@ -8,7 +8,8 @@ import kgSongList from '@/utils/musicSdk/kg/songList'
 import wySongList from '@/utils/musicSdk/wy/songList'
 import { toNewMusicInfo } from '@/utils'
 import { getDailyRecommend } from '@/core/dailyRecommend'
-export type DailyProvider = 'tx' | 'wy' | 'kg'
+export const DAILY_PROVIDERS = ['tx', 'wy', 'kg', 'kw'] as const
+export type DailyProvider = typeof DAILY_PROVIDERS[number]
 
 export type DailyKind = 'official_daily' | 'radar' | 'netease_daily' | 'kugou_daily' | 'local'
 export type DailyReason = 'login_required' | 'unavailable' | 'official_unavailable' | ''
@@ -37,15 +38,23 @@ const verificationCache = new Map<string, QQDailyKeyVerification & { key: string
 const dayKey = () => new Date().toLocaleDateString('en-CA')
 const aborted = (signal?: AbortSignal) => { if (signal?.aborted) fail('cancelled') }
 
+// 快速切换时按选择顺序写入，返回首页先等最近一次保存，避免恢复旧平台。
+let providerWrite = Promise.resolve()
 export const getDailyProvider = async(): Promise<DailyProvider> => {
+  await providerWrite
   const saved = await AsyncStorage.getItem(PROVIDER_KEY).catch(() => null)
-  if (saved == 'tx' || saved == 'wy' || saved == 'kg') return saved
+  const selected = DAILY_PROVIDERS.find(provider => provider == saved)
+  if (selected) return selected
   const qq = await getProviderCookies('tx').catch(() => ({}))
   if (isQQLoginCookieValid(qq)) return 'tx'
   const wy = await getProviderCookies('wy').catch(() => ({}))
   return isNeteaseLoginCookieValid(wy) ? 'wy' : 'tx'
 }
-export const setDailyProvider = async(provider: DailyProvider) => { await AsyncStorage.setItem(PROVIDER_KEY, provider) }
+export const setDailyProvider = async(provider: DailyProvider) => {
+  const write = providerWrite.then(async() => { await AsyncStorage.setItem(PROVIDER_KEY, provider) })
+  providerWrite = write.catch(() => {})
+  return write
+}
 export const clearDailyCache = () => { cache.clear() }
 export const clearQQDailyKey = async() => {
   await credentialStore?.clearQQDailyKey()
@@ -232,6 +241,13 @@ const neteaseDaily = async(session: AccountSession, signal?: AbortSignal) => {
 }
 
 export const getAccountDaily = async(provider: DailyProvider, force = false, signal?: AbortSignal): Promise<DailyRecommendation> => {
+  aborted(signal)
+  // 酷我只支持在本地按收藏偏好和热度选歌，不经过任何平台的账号日推接口。
+  if (provider == 'kw') {
+    const list = await getDailyRecommend(provider, force, signal)
+    aborted(signal)
+    return { provider, kind: 'local', reason: '', list }
+  }
   let reason: DailyReason = 'unavailable'
   let session: AccountSession | undefined
   let identity = ''
@@ -291,7 +307,7 @@ export const getAccountDaily = async(provider: DailyProvider, force = false, sig
   aborted(signal)
   if (!result) {
     // 与 PC 一致保留本地兜底，但返回明确标记，绝不冒充平台日推。
-    const list = await getDailyRecommend(provider, force)
+    const list = await getDailyRecommend(provider, force, signal)
     aborted(signal)
     result = { provider, kind: 'local', reason, list }
   }

@@ -5,6 +5,7 @@ import { createSourceSnapshot, mergeSourcePlaylist } from '@/utils/playlistMerge
 import { getListDetailAll } from '@/core/songlist'
 import { getListDetailAll as getBoardListAll } from '@/core/leaderboard'
 import { openPlaylistSession } from './musicAccount/playlists'
+import { getKuwoPlaylistDetail } from './musicAccount/kuwo'
 import { parseAccountSourceId, syncAccountPlaylist } from './musicAccount/playlistSync'
 import listState from '@/store/list/state'
 import { setPlaylistSyncState } from './musicAccount/syncState'
@@ -19,6 +20,8 @@ const fetchList = async(id: string, source: LX.OnlineSource, sourceListId: strin
     const stillLinked = () => listState.userList.some(item => item.id == id && item.source == source && item.sourceListId == sourceListId)
     promise = bilibiliClient.importCollection(sourceListId, undefined, () => !stillLinked())
       .then(result => result.list.map(item => toNewMusicInfo(item as unknown as LX.Music.MusicInfoOnline)))
+  } else if (source == 'kw' && /^\d+$/.test(sourceListId)) {
+    promise = getKuwoPlaylistDetail(sourceListId).then(result => result.tracks)
   } else if (/^board__/.test(sourceListId)) {
     const id = sourceListId.replace(/^board__/, '')
     promise = id ? getBoardListAll(id, true) : Promise.reject(new Error('id not defined: ' + sourceListId))
@@ -36,7 +39,8 @@ const performSync = async(targetListInfo: LX.List.UserListInfo, automatic = fals
   const settings = (await getListUpdateInfo())[targetListInfo.id]
   if (automatic && (!settings?.isAutoUpdate || (targetListInfo.source == 'tx' && !settings.sourceAccountId))) return
   const account = parseAccountSourceId(targetListInfo.sourceListId)
-  if (account && (targetListInfo.source == 'tx' || targetListInfo.source == 'wy' || targetListInfo.source == 'kg' || targetListInfo.source == 'bi')) {
+  if (targetListInfo.source == 'kw' && targetListInfo.sourceListId.startsWith('account:') && !account) throw new Error('invalid_link')
+  if (account && (targetListInfo.source == 'tx' || targetListInfo.source == 'wy' || targetListInfo.source == 'kg' || targetListInfo.source == 'bi' || targetListInfo.source == 'kw')) {
     const session = await openPlaylistSession(targetListInfo.source)
     if (session.owner != account.owner) throw new Error('account_changed')
     await syncAccountPlaylist(session, { id: account.id, name: targetListInfo.name }, undefined, targetListInfo, automatic)

@@ -146,6 +146,7 @@ test('导入新歌单保存平台和歌单 ID，追加到已有歌单保留原�
   const song = { id: 'track' }
   let fetchPage = async () => ({ id: '1234', list: [song], total: 1, limit: 30 })
   const importer = load('src/screens/Home/Views/Mylist/importPlaylist.ts', {
+    '@/core/musicAccount/kuwo': {},
     '@/config/constant': { LIST_IDS: { LOVE: 'love' } },
     '@/core/list': { createList: async info => created.push(info), addListMusics: async id => added.push(id) },
     '@/core/songlist': { getListDetail: (...args) => fetchPage(...args) },

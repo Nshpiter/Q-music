@@ -17,6 +17,7 @@ test('B站新建导入歌单保存可刷新来源；失败不会建立空目录�
   const add = async(...args) => additions.push(args)
   const utils = { toNewMusicInfo: row => row, filterMusicList: rows => rows }
   const deps = mobile ? {
+    '@/core/musicAccount/kuwo': {},
     '@/config/constant': { LIST_IDS: { LOVE: 'love' } }, '@/core/list': { createList: create, addListMusics: add }, '@/core/songlist': {},
     '@/store/setting/state': { setting: { 'list.addMusicLocationType': 'bottom' } }, '@/utils': utils, '@/utils/musicSdk/bi': { bilibiliClient: client },
   } : {
@@ -45,6 +46,7 @@ test('B站刷新走公开收藏夹完整性校验，保留手工歌曲；请求�
   const merge = load(mobile ? 'src/utils/playlistMerge.ts' : 'src/common/utils/playlistMerge.ts')
   const listApi = { setFetchingListStatus() {}, getListMusics: async() => [track('old'), { id: 'manual', source: 'wy', meta: { songId: 'manual' } }], overwriteListMusics: async(...args) => { saved.push(args) } }
   const deps = mobile ? {
+    './musicAccount/kuwo': {},
     '@/utils/data': data, './list': listApi, '@/utils/playlistMerge': merge, '@/core/songlist': {}, '@/core/leaderboard': {}, './musicAccount/playlists': {},
     './musicAccount/playlistSync': { parseAccountSourceId: () => null }, '@/store/list/state': { userList: lists }, './musicAccount/syncState': { setPlaylistSyncState() {} },
     '@/utils/musicSdk/bi': { bilibiliClient: client }, '@/utils': { toNewMusicInfo: row => row },

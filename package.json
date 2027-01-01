@@ -31,7 +31,7 @@
     "clear:full": "git clean -fdx -e android/keystore.properties -e android/app/*.keystore",
     "build:theme": "node src/theme/themes/createThemes.js",
     "publish": "node publish",
-    "test:accounts": "node --test scripts/verify-music-accounts.cjs scripts/verify-playlist-import.cjs scripts/verify-migu-playlist.cjs scripts/verify-netease-favorite.cjs scripts/verify-kugou-favorite.cjs",
+    "test:accounts": "node --test scripts/verify-music-accounts.cjs scripts/verify-playlist-import.cjs scripts/verify-migu-playlist.cjs scripts/verify-netease-favorite.cjs scripts/verify-kugou-favorite.cjs scripts/verify-kuwo-playlists.cjs",
     "test:qq-sync": "node --test scripts/verify-qq-sync.cjs scripts/verify-qq-catalog.cjs scripts/verify-qq-catalog-web.cjs scripts/verify-qq-favorite-albums.cjs",
     "test:adaptive": "node --test scripts/verify-adaptive-layout.cjs scripts/verify-floating-navigation.cjs",
     "test:browse": "node --test scripts/verify-browse-navigation.cjs",

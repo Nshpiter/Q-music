@@ -5,6 +5,7 @@ import type { MusicAccountProvider, MusicAccountUrlResult } from './types'
 import { clearKugouSession, readKugouSession } from './kugou'
 import { clearBilibiliSession, readBilibiliSession } from './bilibili'
 import { bilibiliClient } from '@/utils/musicSdk/bi'
+import { resolveKuwoAccount } from './verify'
 
 export type { MusicAccountProvider, MusicAccountConnectionState, MusicAccountUrlResult } from './types'
 export { clearProviderCookies } from './cookies'
@@ -28,6 +29,7 @@ export const isMusicAccountConnected = async(provider: MusicAccountProvider): Pr
   try {
     if (provider == 'kg') return Boolean(await readKugouSession())
     if (provider == 'bi') return Boolean(await readBilibiliSession())
+    if (provider == 'kw') return (await resolveKuwoAccount('check')).connected
     return provider == 'tx' ? await hasQQLoginCookie() : await hasNeteaseLoginCookie()
   } catch (err) {
     console.warn('[musicAccount] cookie check failed', err)
@@ -57,6 +59,11 @@ export const logoutMusicAccount = async(provider: MusicAccountProvider) => {
   }
   const { clearProviderCookies } = await import('./cookies')
   await clearProviderCookies(provider)
+  if (provider == 'kw') {
+    clearLastKnownMusicAccountProfile(provider)
+    notifyMusicAccountChange(provider)
+    return
+  }
   clearOfficialUrlCache()
   const { clearDailyCache, clearQQDailyKey } = await import('./daily')
   clearDailyCache()
@@ -88,7 +95,7 @@ export const getMusicAccountMusicUrl = async(
     quality,
   })
 
-  if (provider == 'kg' || provider == 'bi') return unavailable('unavailable')
+  if (provider == 'kg' || provider == 'bi' || provider == 'kw') return unavailable('unavailable')
   if (!await isMusicAccountConnected(provider)) return unavailable('login_required')
 
   const cached = getOfficialUrlCache(provider, songId, mediaId, quality)

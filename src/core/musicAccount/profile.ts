@@ -5,11 +5,13 @@ import { bilibiliClient } from '@/utils/musicSdk/bi'
 import { getQQCredentials, getQQRequestComm, getQQWebCsrfTokens } from './qqCredentials'
 import { request, wyRequest } from './requests'
 import type { MusicAccountProvider } from './types'
-import { verifyProviderCookies } from './verify'
+import { invalidateMusicAccountVerification, resolveKuwoAccount, verifyProviderCookies } from './verify'
 
 export interface MusicAccountProfile {
   provider: MusicAccountProvider
   connected: boolean
+  issue?: 'expired' | 'unavailable'
+  webOnly?: boolean
   displayName: string
   avatar: string
   accountHint: string
@@ -49,6 +51,7 @@ export const notifyMusicAccountChange = (provider?: MusicAccountProvider) => {
 }
 
 export const invalidateMusicAccountProfile = (provider?: MusicAccountProvider) => {
+  if (!provider || provider == 'kw') invalidateMusicAccountVerification('kw')
   if (provider) {
     profileCache.delete(provider)
   } else {
@@ -57,11 +60,10 @@ export const invalidateMusicAccountProfile = (provider?: MusicAccountProvider) =
 }
 
 export const clearLastKnownMusicAccountProfile = (provider?: MusicAccountProvider) => {
+  invalidateMusicAccountProfile(provider)
   if (provider) {
-    profileCache.delete(provider)
     lastValidProfiles.delete(provider)
   } else {
-    profileCache.clear()
     lastValidProfiles.clear()
   }
 }
@@ -122,6 +124,22 @@ const disconnectedProfile = (provider: MusicAccountProvider): MusicAccountProfil
   isVip: false,
   checkedAt: Date.now(),
 })
+
+const kuwoProfile = async(mode: 'cached' | 'check' | 'refresh'): Promise<MusicAccountProfile> => {
+  const status = await resolveKuwoAccount(mode)
+  if (!status.connected) return { ...disconnectedProfile('kw'), issue: status.issue }
+  return {
+    provider: 'kw',
+    connected: true,
+    webOnly: status.webOnly,
+    displayName: status.info.nickname,
+    avatar: normalizeRemoteImageUrl(status.info.avatar),
+    accountHint: `酷我 · ${maskAccountId(status.info.uid)}`,
+    vipLabel: '',
+    isVip: false,
+    checkedAt: mode == 'cached' ? 0 : Date.now(),
+  }
+}
 
 const isAuthRejectedError = (error: unknown): boolean => {
   const msg = error instanceof Error
@@ -257,6 +275,8 @@ export const peekMusicAccountProfile = async(provider: MusicAccountProvider): Pr
         checkedAt: 0,
       }
     }
+
+    if (provider == 'kw') return await kuwoProfile('cached')
 
     const cookies = await getProviderCookies(provider)
     const hasLocal = provider == 'tx' ? isQQLoginCookieValid(cookies) : isNeteaseLoginCookieValid(cookies)
@@ -409,6 +429,8 @@ export const getMusicAccountProfile = async(
         return fallback
       }
     }
+
+    if (provider == 'kw') return await kuwoProfile(force ? 'refresh' : 'check')
 
     const cookies = await getProviderCookies(provider)
     const hasLocal = provider == 'tx' ? isQQLoginCookieValid(cookies) : isNeteaseLoginCookieValid(cookies)

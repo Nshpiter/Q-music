@@ -34,12 +34,14 @@ export default () => {
   const playMusicInfo = usePlayMusicInfo()
   const sourceRef = useRef<DailyProvider>('tx')
   const ready = useRef(false)
+  const preferenceRead = useRef(0)
   const requestIdRef = useRef(0)
   const request = useRef<AbortController>()
   const pendingSource = useRef<DailyProvider>()
   const shownSource = useRef<DailyProvider>()
   const isUnmountedRef = useRef(false)
-  const [provider, setProvider] = useState<DailyProvider>('tx')
+  const [selection, setProvider] = useState<DailyProvider>()
+  const provider = selection ?? 'tx'
   const [result, setResult] = useState<DailyRecommendation>()
   const [list, setList] = useState<LX.Music.MusicInfoOnline[]>([])
   const [loading, setLoading] = useState(true)
@@ -47,16 +49,9 @@ export default () => {
   const [detailVisible, setDetailVisible] = useState(false)
   const [settingsVisible, setSettingsVisible] = useState(false)
   const [startingPlayback, setStartingPlayback] = useState(false)
-  const [connectedMap, setConnectedMap] = useState<Record<DailyProvider, boolean>>({ tx: false, wy: false, kg: false })
+  const [showEyebrow, setShowEyebrow] = useState(false)
+  const [connected, setConnected] = useState<boolean>()
   const playbackPending = useRef(false)
-
-  const refreshConnections = useCallback(() => {
-    void Promise.all((['tx', 'wy', 'kg'] as const).map(async p => [p, await verifyMusicAccountConnection(p)] as const)).then(rows => {
-      if (!isUnmountedRef.current) {
-        setConnectedMap(Object.fromEntries(rows) as Record<DailyProvider, boolean>)
-      }
-    }).catch(() => {})
-  }, [])
 
   const load = useCallback(async(source: DailyProvider, force = false) => {
     if (!force && pendingSource.current == source && request.current && !request.current.signal.aborted) return
@@ -67,7 +62,17 @@ export default () => {
     const requestId = ++requestIdRef.current
     setLoading(true)
     setLoadError(false)
-    if (shownSource.current != source) { setResult(undefined); setList([]) }
+    if (shownSource.current != source) {
+      shownSource.current = undefined
+      setResult(undefined)
+      setConnected(undefined)
+      setList([])
+    }
+    if (source != 'kw') {
+      void verifyMusicAccountConnection(source).then(ok => {
+        if (!isUnmountedRef.current && requestId == requestIdRef.current) setConnected(ok)
+      }).catch(() => {})
+    }
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
       const next = await Promise.race([
@@ -92,38 +97,36 @@ export default () => {
       }
     }
   }, [])
-  useEffect(() => {
-    isUnmountedRef.current = false
-    refreshConnections()
+  const restoreProvider = useCallback(() => {
+    const token = ++preferenceRead.current
     void getDailyProvider().then(source => {
-      if (isUnmountedRef.current) return
+      if (isUnmountedRef.current || token !== preferenceRead.current) return
       sourceRef.current = source
       setProvider(source)
       ready.current = true
       void load(source)
     })
+  }, [load])
+  useEffect(() => {
+    isUnmountedRef.current = false
+    restoreProvider()
     const listener = AppState.addEventListener('change', state => {
       if (state == 'active' && ready.current && commonState.navActiveId == 'nav_discover') {
-        refreshConnections()
         void load(sourceRef.current)
       }
     })
     return () => { isUnmountedRef.current = true; ready.current = false; request.current?.abort(); listener.remove() }
-  }, [load, refreshConnections])
+  }, [load, restoreProvider])
   const resume = useCallback(() => {
     if (!ready.current || commonState.navActiveId != 'nav_discover') return
-    refreshConnections()
-    void getDailyProvider().then(source => {
-      if (isUnmountedRef.current) return
-      sourceRef.current = source
-      setProvider(source)
-      void load(source)
-    })
-  }, [load, refreshConnections])
+    restoreProvider()
+  }, [restoreProvider])
   useNavigationComponentDidAppear(commonState.componentIds.home ?? '', resume)
 
   const changeProvider = (source: DailyProvider) => {
-    if (!ready.current || source == sourceRef.current || playbackPending.current) return
+    if ((ready.current && source == sourceRef.current) || playbackPending.current) return
+    preferenceRead.current++
+    ready.current = true
     sourceRef.current = source
     setProvider(source)
     void setDailyProvider(source).catch(() => { toast(t('daily_preference_failed')) })
@@ -134,7 +137,7 @@ export default () => {
     setSettingsVisible(false)
     if (commonState.componentIds.home) pushMusicAccountScreen(commonState.componentIds.home, sourceRef.current)
   }
-  const sourceLabel = t(loading && !result ? 'search_daily_recommend_loading' : loadError ? 'load_failed' : result?.kind == 'official_daily' ? 'daily_official_daily' : result?.kind == 'radar' ? 'daily_radar' : result?.kind == 'netease_daily' ? 'daily_netease_daily' : result?.kind == 'kugou_daily' ? 'daily_kugou_daily' : 'daily_local')
+  const sourceLabel = t(loading && !result ? 'search_daily_recommend_loading' : loadError ? 'load_failed' : provider == 'kw' ? 'daily_kuwo_local' : result?.kind == 'official_daily' ? 'daily_official_daily' : result?.kind == 'radar' ? 'daily_radar' : result?.kind == 'netease_daily' ? 'daily_netease_daily' : result?.kind == 'kugou_daily' ? 'daily_kugou_daily' : 'daily_local')
   const playingDaily = list.some(item => item.id == playMusicInfo.musicInfo?.id)
   const refreshAction = getDailyRefreshAction(result)
 
@@ -162,7 +165,7 @@ export default () => {
 
   const renderCover = (item?: LX.Music.MusicInfoOnline) => <DailyArtwork item={item} />
   const openDetail = () => { setDetailVisible(true) }
-  const needsLogin = !connectedMap[provider] || result?.reason == 'login_required'
+  const needsLogin = provider != 'kw' && (connected === false || result?.reason == 'login_required')
   // 登录或降级提示只占标题区的一行文字链接，不再单独占一整行横幅。
   const notice = needsLogin
     ? { textKey: 'daily_fallback_login' as const, actionLabel: t('favorite_action_login'), onPress: openAccount }
@@ -192,10 +195,10 @@ export default () => {
           </View>
         </Button>
         <View style={styles.titleContent}>
-          <View style={styles.eyebrowRow}>
-            <View style={[styles.eyebrowPill, { backgroundColor: theme['q-surface-tint'] }]}>
+          <View style={styles.eyebrowRow} onLayout={({ nativeEvent }) => { setShowEyebrow(nativeEvent.layout.width >= 220) }}>
+            {showEyebrow ? <View style={[styles.eyebrowPill, { backgroundColor: theme['q-surface-tint'] }]}>
               <Text size={10} style={styles.eyebrow} color={theme['q-accent-text']} numberOfLines={1}>DAILY MIX</Text>
-            </View>
+            </View> : null}
             <DailyProviderSwitch provider={provider} disabled={startingPlayback} onChange={changeProvider} />
           </View>
           {/* 显式零圆角：Button 默认圆角裁切会吃掉副标题左下角首字 */}
@@ -231,7 +234,7 @@ export default () => {
       {loading && !list.length ? <View style={styles.state}><Skeleton width="68%" height={12} /><Skeleton width="42%" height={10} /></View>
         : loadError ? <View style={styles.state}><Text size={12} color={theme['q-text-secondary']}>{t('load_failed')}</Text><Button style={[styles.errorAction, { backgroundColor: theme['q-surface-tint'] }]} onPress={() => { void load(sourceRef.current, true) }}><Text size={12} color={theme['q-accent-text']}>{t('list_retry')}</Text></Button></View>
           : !list.length ? <Text size={12} style={styles.collectionHint} color={theme['q-text-secondary']}>{t('search_daily_recommend_empty')}</Text> : null}
-      <DailySettings visible={settingsVisible} provider={provider} onClose={() => { setSettingsVisible(false) }} onChanged={refresh} onLogin={openAccount} />
+      {provider != 'kw' ? <DailySettings visible={settingsVisible} provider={provider} onClose={() => { setSettingsVisible(false) }} onChanged={refresh} onLogin={openAccount} /> : null}
       <Modal visible={detailVisible} animationType="slide" onRequestClose={() => { setDetailVisible(false) }}>
         <ModalBackHandler onBack={() => { setDetailVisible(false) }} />
         <SafeAreaView style={{ flex: 1, backgroundColor: theme['c-content-background'] }}>
@@ -296,7 +299,7 @@ export default () => {
         </SafeAreaView>
       </Modal>
     </View>
-    <DiscoveryPlaylists key={provider} provider={provider} />
+    {selection ? <DiscoveryPlaylists key={selection} provider={selection} /> : null}
     </>
   )
 }
@@ -327,7 +330,8 @@ const styles = createStyle({
   wideActions: { width: '40%', maxWidth: 400 },
   mosaic: {
     width: 104,
-    height: 104,
+    maxWidth: '38%',
+    aspectRatio: 1,
     flexDirection: 'row',
     flexWrap: 'wrap',
     borderRadius: Q_UI.radius.cover + 4,

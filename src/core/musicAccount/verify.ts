@@ -2,6 +2,7 @@ import { getProviderCookies, isNeteaseLoginCookieValid, isQQLoginCookieValid } f
 import { kugouApi, readKugouSession } from './kugou'
 import { getBilibiliSessionRevision, readBilibiliSession } from './bilibili'
 import { bilibiliClient } from '@/utils/musicSdk/bi'
+import { getKuwoLoginInfo, getKuwoWebLogin, kuwoIdentity, verifyKuwoCookie, type KuwoLoginInfo } from './kuwo'
 import { getQQCredentials } from './qqCredentials'
 import { qqRequest, wyRequest } from './requests'
 import type { MusicAccountProvider } from './types'
@@ -14,12 +15,56 @@ const validationCache = new Map<MusicAccountProvider, {
   expiresAt: number
 }>()
 
+type KuwoResult = { connected: true, info: KuwoLoginInfo, webOnly?: boolean } | { connected: false, issue?: 'expired' | 'unavailable' }
+let kuwoCheck: { identity: string, expiresAt: number, result?: KuwoResult, pending?: Promise<KuwoResult> } | undefined
+let kuwoRevision = 0
+
 export const invalidateMusicAccountVerification = (provider?: MusicAccountProvider) => {
+  if (!provider || provider == 'kw') {
+    kuwoRevision++
+    kuwoCheck = undefined
+  }
   if (provider) {
     validationCache.delete(provider)
   } else {
     validationCache.clear()
   }
+}
+
+// 账号页、设置与「我的」共享校验结果；断开和切号时丢弃仍在路上的旧响应。
+export const resolveKuwoAccount = async(mode: 'cached' | 'check' | 'refresh'): Promise<KuwoResult> => {
+  const revision = kuwoRevision
+  const cookies = await getProviderCookies('kw')
+  if (revision !== kuwoRevision) return { connected: false }
+  if (!getKuwoLoginInfo(cookies)) {
+    kuwoCheck = undefined
+    const info = await getKuwoWebLogin(cookies)
+    return info && revision === kuwoRevision && !kuwoCheck ? { connected: true, info, webOnly: true } : { connected: false }
+  }
+  const identity = kuwoIdentity(cookies)
+  if (kuwoCheck?.identity !== identity) kuwoCheck = { identity, expiresAt: 0 }
+  const check = kuwoCheck
+  if (mode == 'cached') return check.result ?? { connected: false }
+  if (check.pending) return check.pending
+  if (mode != 'refresh' && check.result && check.expiresAt > Date.now()) return check.result
+  check.pending = (async(): Promise<KuwoResult> => {
+    let result: KuwoResult
+    try {
+      result = { connected: true, info: await verifyKuwoCookie(cookies) }
+    } catch (error) {
+      const rejected = error instanceof Error && (error.message == 'login_required' || error.message == 'account_changed')
+      // 歌单服务暂时不可用不代表网页已经退出；网站登录不等于服务端校验通过。
+      const web = !rejected && await getKuwoWebLogin(cookies)
+      result = web ? { connected: true, info: web, webOnly: true } : { connected: false, issue: rejected ? 'expired' : 'unavailable' }
+    }
+    if (check !== kuwoCheck) return { connected: false }
+    const current = await getProviderCookies('kw')
+    if (check !== kuwoCheck || kuwoIdentity(current) !== identity) return { connected: false }
+    check.result = result
+    check.expiresAt = Date.now() + (result.connected ? result.webOnly ? 3_000 : 30_000 : result.issue == 'expired' ? 10_000 : 3_000)
+    return result
+  })().finally(() => { check.pending = undefined })
+  return check.pending
 }
 
 /**
@@ -138,6 +183,11 @@ export const verifyMusicAccountConnection = async(
         if (revision == getBilibiliSessionRevision()) validationCache.set('bi', { identity, connected: false, expiresAt: Date.now() + 3_000 })
         return false
       }
+    }
+
+    if (provider == 'kw') {
+      const status = await resolveKuwoAccount(force ? 'refresh' : 'check')
+      return status.connected && !status.webOnly
     }
 
     const cookies = await getProviderCookies(provider)
